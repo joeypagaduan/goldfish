@@ -2,7 +2,7 @@
 import { $, esc, toast, modal, closeModal } from './ui.js';
 import * as D from './decks.js';
 import { FORMATS, newGame } from './engine.js';
-import { STYLES, botCards, botSeat } from './bot.js';
+import { botSeat } from './bot.js';
 import { openTable } from './table.js';
 import { APP_VERSION } from './config.js';
 
@@ -56,34 +56,52 @@ function click(e) {
     remove: () => modal('<h2>Remove ' + esc(d.name) + '?</h2><p class="soft">It\u2019s only removed from Goldfish in this browser.</p><div class="row"><button class="go" data-do="yes">Remove</button><button data-do="close">Cancel</button></div>', { yes: async () => { closeModal(); await D.deleteDeck(id); home(); } }),
   })[b.dataset.do]();
 }
+/** Every deck there is for an opponent: yours in this browser, and everyone's from Archidekt. */
+function library() {
+  const own = decks.map(d => ({ id: d.id, name: d.name, cmd: d.commanders.map(i => d.cards[i].name), n: d.main.length + d.commanders.length, who: 'In this browser' })), have = new Set(own.map(d => d.id));
+  const by = (a, b) => a.name.localeCompare(b.name);
+  return own.concat(index.players.flatMap(p => p.decks.filter(x => !have.has('a' + x.id)).map(x => ({ id: 'a' + x.id, name: x.name, cmd: x.cmd || [], n: x.n || 0, who: p.name, src: x })).sort(by)));
+}
 function setup(d) {
-  const cmd = d.commanders.length > 0, last = JSON.parse(localStorage.getItem('gf_setup') || 'null') || { os: ['sim:any', 'sim:any', 'sim:any'], ag: [1, 1, 1], it: [1, 1, 1], first: 'any' };
-  const opts = '<option value="">No one</option><option value="life">Life total only</option><optgroup label="Simulated"><option value="sim:any">Surprise me</option>' + Object.entries(STYLES).map(([k, x]) => '<option value="sim:' + k + '">' + x.name + ': ' + x.about + '</option>').join('') + '</optgroup><optgroup label="You play both sides">' + decks.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('') + '</optgroup>';
+  const cmd = d.commanders.length > 0, kept = JSON.parse(localStorage.getItem('gf_setup') || 'null'), last = kept && kept.v === 2 ? kept : { os: ['bot:any', 'bot:any', 'bot:any'], ag: [1, 1, 1], it: [1, 1, 1], first: 'any' };
+  const all = library(), off = new Set(JSON.parse(localStorage.getItem('gf_off') || '[]')), groups = [...new Set(all.map(x => x.who))];
+  const usable = fmt => all.filter(x => !off.has(x.id) && (fmt !== 'commander' ? x.n > 39 : x.cmd.length && x.n > 85));
+  const line = x => esc(x.name) + (x.cmd.length ? ' (' + esc(x.cmd.map(n => n.split(' // ')[0]).join(' + ')) + ')' : '') + (x.n < 86 ? ', ' + x.n + ' cards' : '');
+  const opts = fmt => '<option value="">No one</option><option value="life">Life total only</option><optgroup label="Played by the computer"><option value="bot:any">Random deck</option>' + all.filter(x => !off.has(x.id) && (fmt !== 'commander' || x.cmd.length)).map(x => '<option value="bot:' + esc(x.id) + '">' + line(x) + '</option>').join('') + '</optgroup><optgroup label="You play both sides">' + decks.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('') + '</optgroup>';
   const pick = (cls, label, names, v) => '<label>' + label + '<select class="' + cls + '">' + names.map((n, k) => '<option value="' + k + '"' + (k === +v ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>';
   const m = modal('<h2>Play ' + esc(d.name) + '</h2><div class="setup"><label>Format<select id="fmt">' + Object.entries(FORMATS).map(([k, f]) => '<option value="' + k + '"' + (k === (cmd ? 'commander' : d.main.length < 55 ? 'limited' : 'sixty') ? ' selected' : '') + '>' + f.name + '</option>').join('') + '</select></label><label>Starting life<input id="life" type="number" min="1" value="' + (cmd ? 40 : 20) + '"></label><label>Who goes first<select id="first"><option value="any">Random</option><option value="me">You</option><option value="them">An opponent</option></select></label></div><div class="oppset">' +
-    [0, 1, 2].map(n => '<div class="opprow"><label>Opponent ' + (n + 1) + '<select class="os">' + opts + '</select></label>' + pick('ag', 'Aggression', ['Cautious', 'Balanced', 'Reckless'], last.ag[n]) + pick('it', 'Interaction', ['None', 'Some', 'Lots'], last.it[n]) + '</div>').join('') + '</div>' +
-    (saved ? '<p class="soft">This replaces your game in progress.</p>' : '') + '<div class="row"><button class="go" data-do="ok">Shuffle up</button><button data-do="close">Cancel</button></div>', { ok: async b => {
-    if (b.disabled) return; b.disabled = true; b.textContent = 'Shuffling\u2026';
+    [0, 1, 2].map(n => '<div class="opprow"><label>Opponent ' + (n + 1) + '<select class="os"></select></label>' + pick('ag', 'Aggression', ['Cautious', 'Balanced', 'Reckless'], last.ag[n]) + pick('it', 'Interaction', ['None', 'Some', 'Lots'], last.it[n]) + '</div>').join('') + '</div>' +
+    '<details class="pool"><summary>Decks opponents can use <span class="soft" id="pn"></span></summary><div class="row"><button class="plain" data-do="allon">Allow all</button><button class="plain" data-do="alloff">Allow none</button></div><div class="list">' + groups.map(g => '<b>' + esc(g) + '</b>' + all.filter(x => x.who === g).map(x => '<label><input type="checkbox" data-deck="' + esc(x.id) + '"' + (off.has(x.id) ? '' : ' checked') + '><span>' + line(x) + '</span></label>').join('')).join('') + '</div></details>' +
+    (saved ? '<p class="soft">This replaces your game in progress.</p>' : '') + '<p class="bad" id="sx" role="alert"></p><div class="row"><button class="go" data-do="ok">Shuffle up</button><button data-do="close">Cancel</button></div>', { allon: () => tick(true), alloff: () => tick(false), ok: async b => {
+    if (b.disabled) return; const fail = t => { $('#sx', m).textContent = t; b.disabled = false; b.textContent = 'Shuffle up'; }; b.disabled = true; $('#sx', m).textContent = ''; b.textContent = 'Shuffling\u2026';
     const rows = [...m.querySelectorAll('.opprow')].map(r => ({ v: $('.os', r).value, ag: +$('.ag', r).value, it: +$('.it', r).value })), fmt = $('#fmt', m).value, life = +$('#life', m).value || 20, first = $('#first', m).value;
-    localStorage.setItem('gf_setup', JSON.stringify({ os: rows.map((r, k) => (r.v === '' && fmt !== 'commander' ? last.os[k] : r.v)), ag: rows.map(r => r.ag), it: rows.map(r => r.it), first }));
+    localStorage.setItem('gf_setup', JSON.stringify({ v: 2, os: rows.map((r, k) => (r.v === '' && fmt !== 'commander' ? last.os[k] : r.v)), ag: rows.map(r => r.ag), it: rows.map(r => r.it), first }));
     const seats = [{ name: d.name, kind: 'deck', deck: { commanders: d.commanders, main: d.main } }], defs = Object.assign({}, d.cards), toks = [d.tokens], roll = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
-    if (rows.some(r => r.v.startsWith('sim:'))) Object.assign(defs, await D.dressed(botCards()));
-    const used = rows.map(r => r.v.slice(4)); let n = 0;
-    rows.forEach(r => {
-      if (!r.v) return; n++; const x = decks.find(y => y.id === r.v);
-      if (r.v.startsWith('sim:')) { let k = r.v.slice(4); if (k === 'any') { const left = Object.keys(STYLES).filter(y => !used.includes(y)); k = left[roll(left.length)]; used.push(k); } const seat = botSeat(k, r.ag, r.it, fmt === 'commander'), twins = seats.filter(y => y.name.startsWith(seat.name)).length; if (twins) seat.name += ' ' + (twins + 1); seats.push(seat); toks.push([]); }
-      else if (x) { Object.assign(defs, x.cards); seats.push({ name: x.name, kind: 'deck', deck: { commanders: x.commanders, main: x.main } }); toks.push(x.tokens); } else { seats.push({ name: 'Opponent ' + n, kind: 'life' }); toks.push([]); }
-    });
+    const used = new Set(rows.map(r => r.v.slice(4)).concat(d.id)); let n = 0;
+    try {
+      for (const r of rows) {
+        if (!r.v) continue; n++; const x = decks.find(y => y.id === r.v);
+        if (r.v.startsWith('bot:')) {
+          let id = r.v.slice(4); if (id === 'any') { const can = usable(fmt); let left = can.filter(y => !used.has(y.id)); if (!left.length) left = can; if (!left.length) return fail('Opponents have no deck to use. Allow at least one full deck' + (fmt === 'commander' ? ' with a commander' : '') + ' below.'); id = left[roll(left.length)].id; used.add(id); }
+          const e = all.find(y => y.id === id), deck = decks.find(y => y.id === id) || await D.borrow(e.src, (a, z) => { b.textContent = 'Loading ' + e.name.slice(0, 24) + ': ' + a + ' of ' + z; });
+          const seat = botSeat(deck, r.ag, r.it, fmt === 'commander'), twins = seats.filter(y => y.name.startsWith(seat.name)).length; if (twins) seat.name += ' ' + (twins + 1); Object.assign(defs, deck.cards); seats.push(seat); toks.push(deck.tokens);
+        } else if (x) { Object.assign(defs, x.cards); seats.push({ name: x.name, kind: 'deck', deck: { commanders: x.commanders, main: x.main } }); toks.push(x.tokens); } else { seats.push({ name: 'Opponent ' + n, kind: 'life' }); toks.push([]); }
+      }
+    } catch (e) { return fail(e.message === 'Failed to fetch' ? 'Couldn\u2019t load an opponent\u2019s deck. Check your connection and try again.' : e.message); }
     const able = seats.map((x, k) => k).filter(k => seats[k].kind === 'deck'), others = able.filter(k => k), goes = first === 'me' || !others.length ? 0 : first === 'them' ? others[roll(others.length)] : able[roll(able.length)];
     // in a duel, whoever goes first skips their first draw
     const o = { format: fmt, life: life, first: goes, skipFirstDraw: seats.length === 2 && (goes !== 0 || others.length > 0 || first === 'me') };
-    if (!$('.dlg')) return; closeModal(); openTable({ state: newGame(seats, Object.assign({ seed: roll(4294967295) }, o)), defs, toks, start: { seats, opts: o } }, home);
+    if (!m.isConnected && !$('.dlg')) return; closeModal(); openTable({ state: newGame(seats, Object.assign({ seed: roll(4294967295) }, o)), defs, toks, start: { seats, opts: o } }, home);
   } });
   $('#first', m).value = last.first;
-  const show = () => m.querySelectorAll('.opprow').forEach(r => r.classList.toggle('sim', $('.os', r).value.startsWith('sim:')));
+  const boxes = () => [...m.querySelectorAll('[data-deck]')], show = () => m.querySelectorAll('.opprow').forEach(r => r.classList.toggle('sim', $('.os', r).value.startsWith('bot:')));
+  // redraws the lists of decks, keeping what was picked when it's still allowed
+  const lists = want => { const fmt = $('#fmt', m).value; m.querySelectorAll('.os').forEach((x, k) => { const v = want ? want[k] : x.value; x.innerHTML = opts(fmt); x.value = v; if (x.selectedIndex < 0) x.value = 'bot:any'; }); $('#pn', m).textContent = (all.length - off.size) + ' of ' + all.length; show(); };
+  const keepOff = () => { off.clear(); boxes().forEach(x => { if (!x.checked) off.add(x.dataset.deck); }); localStorage.setItem('gf_off', JSON.stringify([...off])); $('#sx', m).textContent = ''; lists(); };
+  function tick(v) { boxes().forEach(x => { x.checked = v; }); keepOff(); }
+  $('.pool', m).onchange = keepOff;
   // Commander is a four-player pod, everything else a duel
-  const fill = k => { m.querySelectorAll('.os').forEach((x, n) => { x.value = n && k !== 'commander' ? '' : last.os[n]; if (x.selectedIndex < 0) x.value = 'sim:any'; }); show(); };
-  fill($('#fmt', m).value); $('#fmt', m).onchange = e => { $('#life', m).value = FORMATS[e.target.value].life; fill(e.target.value); };
-  m.querySelectorAll('.os').forEach(x => { x.onchange = () => { const k = STYLES[x.value.slice(4)], r = x.closest('.opprow'); if (k) { $('.ag', r).value = k.aggro; $('.it', r).value = k.inter; } show(); }; });
+  const fill = () => lists(last.os.map((v, n) => (n && $('#fmt', m).value !== 'commander' ? '' : v)));
+  fill(); $('#fmt', m).onchange = e => { $('#life', m).value = FORMATS[e.target.value].life; fill(); }; m.querySelectorAll('.os').forEach(x => { x.onchange = show; });
 }
 home().catch(e => { app.innerHTML = '<div class="home"><h1>Goldfish can\u2019t open its storage</h1><p class="soft">' + esc(e.message || e) + '. Private browsing windows can block it.</p></div>'; });

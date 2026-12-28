@@ -20,16 +20,6 @@ export const deleteDeck = id => tx('decks', 'readwrite', s => s.delete(id));
 export const getKv = k => tx('kv', 'readonly', s => s.get(k));
 export const setKv = (k, v) => tx('kv', 'readwrite', s => (v == null ? s.delete(k) : s.put(v, k)));
 
-/** Pictures and full text for the simulated opponents' cards, kept after the first time. They can play without them. */
-export async function dressed(cards) {
-  let kept = await getKv('sim').catch(() => null);
-  if (!kept) {
-    const names = Object.values(cards).map(c => ({ name: c.name }));
-    try { const r = await Promise.race([lookup(names), new Promise((ok, no) => setTimeout(no, 7000))]); kept = {}; r.found.forEach(c => { kept[c.name] = trim(c); }); setKv('sim', kept).catch(() => {}); } catch (e) { return cards; }
-  }
-  const out = {}; Object.values(cards).forEach(c => { const k = kept[c.name]; out[c.id] = k ? Object.assign({}, k, { id: c.id, cmc: c.cmc, tokens: undefined }, c.fx ? { fx: c.fx } : {}) : c; }); return out;
-}
-
 /* ---------- Archidekt ---------- */
 // GitHub copies the decks of everyone in archidekt.json into data/ every few hours (scripts/fetch-decks.mjs).
 const data = async p => { const r = await fetch('data/' + p, { cache: 'no-cache' }); if (!r.ok) throw new Error('Couldn\u2019t load that deck. Try again in a minute.'); return r.json(); };
@@ -37,6 +27,11 @@ const data = async p => { const r = await fetch('data/' + p, { cache: 'no-cache'
 export const archidektIndex = () => data('index.json').catch(() => ({ players: [] }));
 export async function loadArchidekt(id, onProgress) { return build(fromArchidekt(await data('decks/' + id + '.json')), onProgress); }
 
+/** A deck an opponent uses without it being added to this browser's decks. Kept, so the next game starts quickly. */
+export async function borrow(d, onProgress) {
+  const k = 'deck:' + d.id, kept = await getKv(k).catch(() => null); if (kept && kept.updatedAt === d.updatedAt) return kept;
+  const deck = await loadArchidekt(d.id, onProgress); deck.updatedAt = d.updatedAt; setKv(k, deck).catch(() => {}); return deck;
+}
 /** An Archidekt deck as a plain list. A card counts under its first category; categories can be left out of the deck. */
 export function fromArchidekt(d) {
   const out = {}; (d.categories || []).forEach(c => { if (c.includedInDeck === false) out[c.name] = true; });

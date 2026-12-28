@@ -3,6 +3,7 @@
 // Decks that haven't changed come from the copy already on the site (SITE_URL), so Archidekt is only asked for what's new.
 import fs from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { fromArchidekt } from '../js/decks.js';
 
 const API = 'https://archidekt.com/api/', wait = ms => new Promise(r => setTimeout(r, ms));
 async function get(url) {
@@ -17,6 +18,9 @@ async function get(url) {
 export const slim = d => ({ id: d.id, name: d.name, updatedAt: d.updatedAt, categories: (d.categories || []).map(c => ({ name: c.name, includedInDeck: c.includedInDeck })),
   cards: (d.cards || []).filter(c => c.card && !c.deletedAt).map(c => ({ quantity: c.quantity, categories: c.categories, card: { uid: c.card.uid, oracleCard: { name: (c.card.oracleCard || {}).name } } })) });
 
+/** For picking opponents' decks without loading them: the commanders and the number of cards. */
+export const outline = deck => { const l = fromArchidekt(deck).rows; return { cmd: l.filter(r => r.commander).map(r => r.name), n: l.reduce((n, r) => n + r.qty, 0) }; };
+
 async function main() {
   const [cfgFile = 'archidekt.json', out = 'data'] = process.argv.slice(2), site = (process.env.SITE_URL || '').replace(/\/?$/, '/');
   const cfg = JSON.parse(await fs.readFile(cfgFile, 'utf8')), problems = [];
@@ -29,7 +33,7 @@ async function main() {
     let deck = same || fresh;
     if (!deck) try { await wait(700); deck = slim(await get(API + 'decks/' + d.id + '/')); } catch (e) { problems.push('Deck ' + d.id + ' ' + e.message); deck = await live('decks/' + d.id + '.json'); }
     if (!deck) return null;
-    await fs.writeFile(out + '/decks/' + d.id + '.json', JSON.stringify(deck)); return { id: String(d.id), name: deck.name, updatedAt: deck.updatedAt };
+    await fs.writeFile(out + '/decks/' + d.id + '.json', JSON.stringify(deck)); return Object.assign({ id: String(d.id), name: deck.name, updatedAt: deck.updatedAt }, outline(deck));
   };
   for (const name of cfg.players || []) {
     let list = [];
