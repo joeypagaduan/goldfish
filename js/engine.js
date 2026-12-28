@@ -85,20 +85,23 @@ function put(s, c, to, a) {
   else if (a.before && l.indexOf(a.before) !== -1) l.splice(l.indexOf(a.before), 0, c.i);
   else l.push(c.i);
 }
-function startTurn(s, stopAtUpkeep) {
+function startTurn(s, a) {
   const seat = s.seats[s.turn.seat];
   s.seats.forEach(x => { x.mana = {}; });
   seat.battlefield.forEach(i => { if (!s.cards[i].frozen) s.cards[i].tapped = false; });
   s.turn.drew = false; s.turn.phase = 'upkeep';
   log(s, s.turn.seat, 'Turn ' + s.turn.n + ': ' + seat.name);
-  if (!stopAtUpkeep) { drawStep(s); s.turn.phase = 'main1'; }
+  if (!a.stopAtUpkeep) { s.turn.phase = 'draw'; if (drawStep(s, a.manualDraw)) s.turn.phase = 'main1'; }
 }
-function drawStep(s) {
-  if (s.turn.drew) return;
-  s.turn.drew = true;
-  if (s.skipFirstDraw && s.turn.n === 1 && s.turn.seat === s.first) return log(s, s.turn.seat, 'No draw: going first');
-  drawCards(s, s.turn.seat, 1);
+/** The turn's draw. On turn one (or always, with manual) it waits for the player to draw. Returns true once it's dealt with. */
+function drawStep(s, manual) {
+  if (s.turn.drew) return true;
+  if (s.skipFirstDraw && s.turn.n === 1 && s.turn.seat === s.first) { s.turn.drew = true; log(s, s.turn.seat, 'No draw: going first'); return true; }
+  if (manual || s.turn.n === 1) return false;
+  s.turn.drew = true; drawCards(s, s.turn.seat, 1); return true;
 }
+/** True while the turn's draw is waiting for the player. */
+export const drawWaiting = s => s.started && s.turn.phase === 'draw' && !s.turn.drew;
 function drawCards(s, p, n) {
   const got = take(s, p, n);
   if (got) log(s, p, 'Drew ' + got + (got === 1 ? ' card' : ' cards'));
@@ -113,7 +116,10 @@ export function reduce(state, a, defs) {
   const names = l => (l.length > 3 ? l.length + ' cards' : l.map(nm).join(', '));
   if (!seat) return state;
   switch (a.t) {
-    case 'draw': drawCards(s, p, a.n || 1); break;
+    case 'draw': {
+      const forTurn = drawWaiting(s) && p === s.turn.seat;
+      drawCards(s, p, a.n || 1); if (forTurn) { s.turn.drew = true; s.turn.phase = 'main1'; } break;
+    }
     case 'shuffle': shuffle(s, seat.library); log(s, p, 'Shuffled'); break;
     case 'mulligan':
       if (seat.kept) return state;
@@ -124,7 +130,7 @@ export function reduce(state, a, defs) {
       if (seat.kept) return state;
       cards.filter(c => c.z === 'hand' && c.o === p).forEach(c => put(s, c, 'library', { pos: 'bottom' }));
       seat.kept = true; log(s, p, 'Kept ' + seat.hand.length);
-      if (s.seats.every(x => x.kept)) { s.started = true; s.first = s.turn.seat; s.turn.n = 1; startTurn(s, a.stopAtUpkeep); }
+      if (s.seats.every(x => x.kept)) { s.started = true; s.first = s.turn.seat; s.turn.n = 1; startTurn(s, a); }
       break;
     }
     case 'move': {
@@ -168,12 +174,12 @@ export function reduce(state, a, defs) {
     case 'phase':
       if (!PHASES.some(x => x[0] === a.to)) return state;
       if (a.to !== s.turn.phase) s.seats.forEach(x => { x.mana = {}; });
-      s.turn.phase = a.to; if (a.to === 'draw') drawStep(s); break;
+      s.turn.phase = a.to; if (a.to === 'draw') drawStep(s, a.manualDraw); break;
     case 'nextTurn': {
       if (!s.started) return state;
       let n = s.turn.seat;
       for (let k = 0; k < s.seats.length; k++) { n = (n + 1) % s.seats.length; if (n === s.first) s.turn.n++; if (s.seats[n].kind === 'deck' && !s.seats[n].lost) break; }
-      s.turn.seat = n; startTurn(s, a.stopAtUpkeep); break;
+      s.turn.seat = n; startTurn(s, a); break;
     }
     case 'life': seat.life += a.d; log(s, p, 'Life ' + (a.d > 0 ? '+' : '') + a.d + ' (' + seat.life + ')'); break;
     case 'cmdDamage': { // commander damage also costs that much life

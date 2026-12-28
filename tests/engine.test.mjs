@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { newGame, reduce, ptOf } from '../js/engine.js';
+import { newGame, reduce, ptOf, drawWaiting } from '../js/engine.js';
 import { fromText, fromArchidekt } from '../js/decks.js';
 const defs = { cmdr: { name: 'Boss', type: 'Legendary Creature', p: '3', q: '3', cmc: 4 }, land: { name: 'Forest', type: 'Basic Land', cmc: 0 }, bear: { name: 'Bear', type: 'Creature', p: '2', q: '2', cmc: 2 }, bolt: { name: 'Bolt', type: 'Instant', cmc: 1 }, tok: { name: 'Treasure', type: 'Token Artifact' },
   wolf: { name: 'Day // Night', type: 'Creature', faces: [{ name: 'Day', type: 'Creature', p: '1', q: '1' }, { name: 'Night', type: 'Creature', p: '4', q: '4' }] } };
@@ -18,7 +18,11 @@ test('deal, London mulligan, keep, first turn', () => {
   let s = game(); assert.equal(s.seats[0].hand.length, 7); assert.equal(s.seats[0].library.length, 92);
   s = go(s, { t: 'mulligan' }); assert.equal(s.seats[0].hand.length, 7);
   s = go(s, { t: 'keep', ids: [s.seats[0].hand[0]] }); sane(s);
-  assert.equal(s.seats[0].hand.length, 7); assert.equal(s.turn.n, 1); assert.equal(s.turn.phase, 'main1'); // 6 kept + 1 drawn
+  assert.equal(s.seats[0].hand.length, 6); assert.equal(s.turn.n, 1); assert(drawWaiting(s)); // turn one waits for you to draw
+  const w = go(s, { t: 'draw' }); assert.equal(w.seats[0].hand.length, 7); assert.equal(w.turn.phase, 'main1'); assert(!drawWaiting(w));
+  assert.equal(go(w, { t: 'phase', to: 'draw' }).seats[0].hand.length, 7); // no second draw
+  assert.equal(go(w, { t: 'nextTurn' }).seats[0].hand.length, 8); assert(drawWaiting(go(w, { t: 'nextTurn', manualDraw: true })));
+  assert.equal(go(w, { t: 'nextTurn', stopAtUpkeep: true }).turn.phase, 'upkeep');
   assert.equal(go(s, { t: 'mulligan' }), s);
   const t = go(game({ skipFirstDraw: true }), { t: 'keep' }); assert.equal(t.seats[0].hand.length, 7); assert.equal(go(t, { t: 'nextTurn' }).seats[0].hand.length, 8);
 });

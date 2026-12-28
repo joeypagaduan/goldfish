@@ -1,20 +1,27 @@
 // The table: draws the game and turns clicks, drags and keys into engine actions.
 import { $, esc, toast, modal, modalOpen, modalStays, closeModal, menu, closeMenu } from './ui.js';
-import { reduce, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent } from './engine.js';
+import { reduce, drawWaiting, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent } from './engine.js';
 import { searchCards } from './cards.js';
 import { setKv } from './decks.js';
+import { snapshot, glide, fly, pop, riffle, bump, dragGhost } from './motion.js';
 
 const app = $('#app');
 const COLORS = [['W', '#f3ecd0'], ['U', '#7cc0ee'], ['B', '#b3a5b8'], ['R', '#f0826a'], ['G', '#79c795'], ['C', '#c9ced0']];
+/** Table colors: the mat's light and dark, and a bright one for that player's name and highlights. */
+const MATS = { Lagoon: ['#1d6166', '#0c2a2e', '#74ddd2'], Plum: ['#64305f', '#2a1329', '#eeaae6'], Indigo: ['#34478c', '#141c3f', '#a5b8ff'], Moss: ['#4c6329', '#1d2811', '#c3e27c'], Ember: ['#7c3a26', '#33160d', '#ffac8a'], Brass: ['#6e5922', '#2c230b', '#f2d272'], Slate: ['#4a535f', '#1b2027', '#c9d4e2'] };
+const mat = p => MATS[(G.mats || [])[p]] || MATS[Object.keys(MATS)[p % 7]];
+const tint = p => { const m = mat(p); return '--m1:' + m[0] + ';--m2:' + m[1] + ';--ac:' + m[2]; };
+const svg = d => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
 const COUNTERS = ['+1/+1', '-1/-1', 'loyalty', 'charge', 'lore', 'time', 'shield', 'stun'];
+let shown = null, dropped = null; // what the last redraw showed, and where a dragged card was let go
 let G = null, past = [], future = [], me = 0, sel = new Set(), hover = null, aim = null, els = {}, leave = null, saveT = null, viewer = null;
-const opt = Object.assign({ stopAtUpkeep: false, stackAll: false }, JSON.parse(localStorage.getItem('gf_opts') || '{}'));
+const opt = Object.assign({ stopAtUpkeep: false, stackAll: false, manualDraw: false }, JSON.parse(localStorage.getItem('gf_opts') || '{}'));
 const st = () => G.state, card = i => st().cards[i], def = c => G.defs[c.d] || {}, f = c => faceOf(def(c), c), my = () => st().seats[me];
 /** Whose card it is to act with: its controller on the battlefield, its owner anywhere else. */
 const whose = c => (c.z === 'battlefield' || c.z === 'stack' ? c.c : c.o);
 
 export function openTable(game, onLeave) {
-  G = game; past = []; future = []; sel.clear(); els = {}; leave = onLeave; aim = null; hover = null; viewer = null;
+  G = game; past = []; future = []; sel.clear(); els = {}; leave = onLeave; aim = null; hover = null; viewer = null; shown = null;
   me = Math.max(0, st().seats.findIndex(s => s.kind === 'deck' && !s.kept)); if (st().started) me = st().turn.seat;
   if (!G.toks) G.toks = [];
   app.onsubmit = null; app.onclick = click;
@@ -23,16 +30,16 @@ export function openTable(game, onLeave) {
 }
 /* ---------- doing things ---------- */
 function act(a) {
-  const before = st(), next = reduce(before, a, G.defs);
+  const before = st(), next = [].concat(a).reduce((x, y) => reduce(x, y, G.defs), before);
   if (next === before) return false;
   past.push(before); if (past.length > 150) past.shift(); future = [];
-  G.state = next; after(); return true;
+  G.state = next; after(); if (a.t === 'shuffle' && a.seat === me) riffle($('[data-pile="library"]')); return true;
 }
 function after() {
   sel = new Set([...sel].filter(i => card(i))); if (hover && !card(hover)) hover = null;
   render(); clearTimeout(saveT); saveT = setTimeout(save, 400);
 }
-const save = () => setKv('game', { state: G.state, defs: G.defs, toks: G.toks }).catch(() => {});
+const save = () => setKv('game', { state: G.state, defs: G.defs, toks: G.toks, mats: G.mats }).catch(() => {});
 function undo() { if (!past.length) return; future.push(st()); G.state = past.pop(); after(); if (!st().started) opening(); }
 function redo() { if (!future.length) return; past.push(st()); G.state = future.pop(); after(); }
 const targets = i => (sel.has(i) ? [...sel] : [i]);
@@ -48,11 +55,11 @@ function move(ids, to, extra) {
 function play(i, face) {
   const c = card(i), x = (def(c).faces || [])[face || 0] || def(c);
   if (rowOf(x) === 2) return act({ t: 'move', ids: [i], to: 'battlefield', face: face, seat: c.o });
-  if (!act({ t: 'cast', id: i, face: face, seat: c.o })) return;
-  if (!opt.stackAll && isPermanent(x)) { G.state = reduce(st(), { t: 'resolve', id: i, seat: c.o }, G.defs); after(); }
+  const cast = { t: 'cast', id: i, face: face, seat: c.o };
+  act(!opt.stackAll && isPermanent(x) ? [cast, { t: 'resolve', id: i, seat: c.o }] : cast);
 }
-function nextTurn() { if (!st().started) return; act({ t: 'nextTurn', stopAtUpkeep: opt.stopAtUpkeep }); if (st().seats[st().turn.seat].kind === 'deck') focus(st().turn.seat); }
-function nextPhase() { const k = PHASES.findIndex(x => x[0] === st().turn.phase); if (k === PHASES.length - 1) nextTurn(); else act({ t: 'phase', to: PHASES[k + 1][0], seat: st().turn.seat }); }
+function nextTurn() { if (!st().started) return; act({ t: 'nextTurn', stopAtUpkeep: opt.stopAtUpkeep, manualDraw: opt.manualDraw }); if (st().seats[st().turn.seat].kind === 'deck') focus(st().turn.seat); }
+function nextPhase() { const k = PHASES.findIndex(x => x[0] === st().turn.phase); if (k === PHASES.length - 1) nextTurn(); else act({ t: 'phase', to: PHASES[k + 1][0], seat: st().turn.seat, manualDraw: opt.manualDraw }); }
 function focus(p) { if (me === p) return; me = p; sel.clear(); render(); }
 
 /* ---------- drawing ---------- */
@@ -67,6 +74,7 @@ function cardEl(i, fresh) {
     const show = !c.down || c.o === me;
     el.innerHTML = (show ? (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '" draggable="false">' : '<div class="noimg"><b>' + esc(x.name) + '</b><br>' + esc(x.type) + '</div>') : '') + (tags ? '<div class="tags">' + tags + '</div>' : '') + (pt && (pt.changed || c.down) ? '<div class="pt' + (pt.changed ? ' changed' : '') + '">' + esc(pt.p + '/' + pt.q) + '</div>' : '');
   }
+  if (!fresh) el._rot = c.z === 'battlefield' && c.tapped ? 90 : 0;
   el.className = 'card' + (c.tapped ? ' tapped' : '') + (c.down ? ' down peek' : '') + (sel.has(i) ? ' sel' : '');
   return el;
 }
@@ -99,34 +107,43 @@ function fit() {
       const over = s.length > 1 ? Math.min(0, (r.clientWidth - 6 - total) / (s.length - 1)) : 0; s.forEach((x, k) => { x.style.marginLeft = (k ? 4 + over : 4) + 'px'; });
     });
   });
-  const h = $('#hd'); if (!h) return; const hs = h.querySelectorAll('.card'), ov = hs.length > 1 ? Math.min(0, (h.clientWidth - 150 - hs.length * 114) / (hs.length - 1)) : 0; hs.forEach((x, k) => { x.style.cssText = 'margin-left:' + (k ? 3 + ov : 3) + 'px'; });
+  // the hand: a shallow fan, overlapping when it's full
+  const h = $('#hd'); if (!h) return; const hs = h.querySelectorAll('.card'), n = hs.length, ov = n > 1 ? Math.min(0, (h.clientWidth - 170 - n * 122) / (n - 1)) : 0, turn = Math.min(2.2, 14 / n);
+  hs.forEach((x, k) => { const o = k - (n - 1) / 2; x._rot = o * turn; x.style.marginLeft = (k ? 3 + ov : 3) + 'px'; x.style.setProperty('--r', o * turn + 'deg'); x.style.setProperty('--y', Math.min(34, o * o * turn * .9) + 'px'); });
 }
+const short = c => def(c).name.split(/[, ]/)[0];
+const chip = (label, title, v, d) => '<span class="chip' + (v ? ' has' : '') + '"><span>' + esc(label) + '</span>' + num(title, v, d + ' data-v="-1"', d + ' data-v="1"') + '</span>';
+const dot = p => '<button class="dot" data-do="color" data-p="' + p + '" aria-label="Change ' + esc(st().seats[p].name) + '\u2019s table color" title="Change table color"></button>';
 function render() {
-  const s = st(), T = s.turn, S = my();
-  $('#tp').innerHTML = '<button class="plain" data-do="home">\u2039 Decks</button><span class="turn">' + (s.started ? 'Turn ' + T.n + (s.seats.filter(x => x.kind === 'deck').length > 1 ? ', ' + esc(s.seats[T.seat].name.slice(0, 22)) : '') : 'Opening hands') + '</span><div class="phases">' + PHASES.map(x => '<button data-do="phase" data-v="' + x[0] + '" class="' + (x[0] === T.phase ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
-    '<button data-do="undo"' + (past.length ? '' : ' disabled') + ' title="Ctrl+Z">Undo</button><button data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Ctrl+Y">Redo</button><button data-do="tokens" title="W">Tokens</button><button data-do="more">More</button><button class="go" data-do="next" title="N">Next turn</button>';
+  const s = st(), T = s.turn, S = my(), decks = s.seats.filter(x => x.kind === 'deck').length, waiting = drawWaiting(s);
+  // the same player's table as last time: cards can travel from where they were
+  const from = shown && shown.me === me && shown.G === G ? snapshot(els, i => (shown.s.cards[i] || {}).z) : null;
+  if (from && dropped) dropped.ids.forEach(i => { const f = from.get(i); if (f) Object.assign(f, dropped.at); }); dropped = null;
+  $('.table').style.cssText = tint(me);
+  $('#tp').innerHTML = '<button class="plain" data-do="home">' + svg('M15 5l-7 7 7 7') + 'Decks</button><div class="turn" style="' + tint(T.seat) + '"><b>' + (s.started ? 'Turn ' + T.n : 'Opening hands') + '</b>' + (s.started && decks > 1 ? '<span>' + esc(s.seats[T.seat].name) + '</span>' : '') + '</div><div class="phases">' + PHASES.map(x => '<button data-do="phase" data-v="' + x[0] + '" class="' + (x[0] === T.phase ? 'on' : '') + '"' + (x[0] === T.phase ? ' aria-current="step"' : '') + '>' + x[1] + '</button>').join('') + '</div>' +
+    '<button class="icon" data-do="undo"' + (past.length ? '' : ' disabled') + ' title="Undo (Ctrl+Z)" aria-label="Undo">' + svg('M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3') + '</button><button class="icon" data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Redo (Ctrl+Y)" aria-label="Redo">' + svg('M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3') + '</button><button class="plain" data-do="tokens" title="W">Tokens</button><button class="plain" data-do="more">More</button><button class="go" data-do="next" title="N">Next turn</button>';
   const o = $('#ot'), others = s.seats.map((x, p) => p).filter(p => p !== me); o.className = 'others' + (others.some(p => s.seats[p].kind === 'deck') ? ' boards' : ''); o.hidden = !others.length;
   const myCmds = Object.values(s.cards).filter(c => c.cmd && c.o === me);
   o.replaceChildren(...others.map(p => {
-    const x = s.seats[p], d = document.createElement('div'); d.className = 'opp' + (x.kind === 'deck' ? ' full' : '') + (T.seat === p && s.started ? ' now' : '');
-    d.innerHTML = '<div class="head"><b title="' + esc(x.name) + '">' + esc(x.name) + '</b>' + num('Life', x.life, 'data-do="life" data-p="' + p + '" data-v="-1"', 'data-do="life" data-p="' + p + '" data-v="1"') +
-      myCmds.map(c => '<span class="pair"><span class="small">' + esc(def(c).name.split(/[, ]/)[0]) + '</span>' + num('Commander damage from ' + def(c).name, x.cmd[c.i] || 0, 'data-do="cdmg" data-p="' + p + '" data-i="' + c.i + '" data-v="-1"', 'data-do="cdmg" data-p="' + p + '" data-i="' + c.i + '" data-v="1"') + '</span>').join('') +
-      '<span class="pair"><span class="small">Poison</span>' + num('Poison', x.counters.Poison || 0, 'data-do="poison" data-p="' + p + '" data-v="-1"', 'data-do="poison" data-p="' + p + '" data-v="1"') + '</span>' +
-      (x.kind === 'deck' ? '<span class="small">Hand ' + x.hand.length + ', library ' + x.library.length + '</span><button class="plain" data-do="zone" data-p="' + p + '" data-v="graveyard">Graveyard ' + x.graveyard.length + '</button><button data-do="focus" data-p="' + p + '">Play this side</button>' : '') + '</div>';
+    const x = s.seats[p], d = document.createElement('div'); d.className = 'opp' + (x.kind === 'deck' ? ' full' : '') + (T.seat === p && s.started ? ' now' : ''); d.style.cssText = tint(p); d.dataset.opp = p;
+    const who = 'data-p="' + p + '"';
+    d.innerHTML = '<div class="head">' + dot(p) + '<b class="who" title="' + esc(x.name) + '">' + esc(x.name) + '</b><span class="big" data-life="' + p + '">' + num('Life', x.life, 'data-do="life" ' + who + ' data-v="-1"', 'data-do="life" ' + who + ' data-v="1"') + '</span>' +
+      myCmds.map(c => chip(short(c), 'Commander damage from ' + def(c).name, x.cmd[c.i] || 0, 'data-do="cdmg" ' + who + ' data-i="' + c.i + '"')).join('') + chip('Poison', 'Poison', x.counters.Poison || 0, 'data-do="poison" ' + who) +
+      (x.kind === 'deck' ? '<span class="small">' + x.hand.length + ' in hand, ' + x.library.length + ' in library</span><button class="plain" data-do="zone" ' + who + ' data-v="graveyard">Graveyard ' + x.graveyard.length + '</button><button class="take" data-do="focus" ' + who + '>Play this side</button>' : '') + '</div>';
     if (x.kind === 'deck') d.append(board(p)); return d;
   }));
   const mn = $('#mn'); mn.className = 'mine' + (T.seat === me ? ' now' : ''); mn.replaceChildren(board(me));
-  const hd = $('#hd'); hd.innerHTML = '<span class="count">Hand: ' + S.hand.length + '</span><button class="plain sort" data-do="sort">Sort</button>'; hd.append(...S.hand.map(i => cardEl(i)));
-  // piles
+  const hd = $('#hd'); hd.innerHTML = '<span class="count"><b>' + S.hand.length + '</b> in hand</span><button class="plain sort" data-do="sort">Sort hand</button>'; hd.append(...S.hand.map(i => cardEl(i)));
+  // your side: life, mana, command zone, piles
   const pl = $('#pl'), foes = Object.values(s.cards).filter(c => c.cmd && c.o !== me), anon = s.format === 'commander' ? s.seats.map((x, p) => [x, p]).filter(([x, p]) => p !== me && x.kind === 'life') : [];
-  const foe = (id, n) => '<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span>' + esc(n) + '</span>' + num('Commander damage from ' + n, S.cmd[id] || 0, 'data-do="cdmg" data-p="' + me + '" data-i="' + id + '" data-v="-1"', 'data-do="cdmg" data-p="' + me + '" data-i="' + id + '" data-v="1"') + '</div>';
-  pl.innerHTML = '<div class="life"><output aria-label="Your life">' + S.life + '</output><div class="row">' + [-5, -1, 1, 5].map(v => '<button data-do="life" data-p="' + me + '" data-v="' + v + '">' + (v > 0 ? '+' : '\u2212') + Math.abs(v) + '</button>').join('') + '</div></div>' +
-    '<div class="mana" title="Click to add mana, right-click to spend it">' + COLORS.map(([c, h]) => '<button data-do="mana" data-v="' + c + '" class="' + (S.mana[c] ? 'has' : '') + '" style="background:' + h + '" aria-label="' + c + ' mana">' + (S.mana[c] || c) + '</button>').join('') + '</div>' +
-    '<div><div class="small">Command zone</div><div class="cmds" data-drop="command" data-p="' + me + '" id="cz"></div>' + myCmds.filter(c => S.tax[c.i]).map(c => '<div class="small">' + esc(def(c).name.split(/[, ]/)[0]) + ' tax: ' + S.tax[c.i] * 2 + '</div>').join('') + '</div>' +
-    ['library', 'graveyard', 'exile'].map(z => '<div class="pile" data-drop="' + z + '" data-p="' + me + '"><div class="face" data-pile="' + z + '" ' + (z === 'library' ? 'data-do="draw" title="Click to draw, right-click for more"' : '') + '>' + (z === 'library' && S.library.length ? '<div class="back"></div>' : '') + '</div><div><b>' + S[z].length + '</b><small>' + z[0].toUpperCase() + z.slice(1) + '</small><br><button class="plain" style="padding:0;font-size:12.5px" data-do="zone" data-p="' + me + '" data-v="' + z + '">' + (z === 'library' ? 'Search' : 'View') + '</button></div></div>').join('') +
-    '<div class="row small" style="justify-content:space-between"><span>Poison</span>' + num('Poison', S.counters.Poison || 0, 'data-do="poison" data-p="' + me + '" data-v="-1"', 'data-do="poison" data-p="' + me + '" data-v="1"') + '</div>' +
-    Object.entries(S.counters).filter(x => x[0] !== 'Poison').map(([k, v]) => '<div class="row small" style="justify-content:space-between"><span>' + esc(k) + '</span>' + num(k, v, 'data-do="pcount" data-n="' + esc(k) + '" data-v="-1"', 'data-do="pcount" data-n="' + esc(k) + '" data-v="1"') + '</div>').join('') +
-    (foes.length || anon.length ? '<div class="small">Commander damage to you</div>' + foes.map(c => foe(c.i, def(c).name.split(/[, ]/)[0])).join('') + anon.map(([x, p]) => foe('p' + p, x.name)).join('') : '');
+  const mine = 'data-p="' + me + '"', foe = (id, n) => chip(n, 'Commander damage from ' + n, S.cmd[id] || 0, 'data-do="cdmg" ' + mine + ' data-i="' + id + '"');
+  const pile = z => '<div class="pile" data-drop="' + z + '" ' + mine + '><div class="face" data-pile="' + z + '" ' + (z === 'library' ? 'data-do="draw" title="Click to draw, right-click for more"' : '') + '>' + (z === 'library' ? '<div class="back"></div>'.repeat(Math.min(3, Math.ceil(S.library.length / 25))) : '') + '</div><button class="plain" data-do="zone" ' + mine + ' data-v="' + z + '" aria-label="' + (z === 'library' ? 'Search library' : 'View ' + z) + '"><b>' + S[z].length + '</b> ' + z[0].toUpperCase() + z.slice(1) + '</button></div>';
+  pl.innerHTML = '<div class="life"><div class="whose">' + dot(me) + '<span title="' + esc(S.name) + '">' + esc(S.name) + '</span></div><output aria-label="Your life" data-life="' + me + '">' + S.life + '</output><div class="steps">' + [-5, -1, 1, 5].map(v => '<button data-do="life" ' + mine + ' data-v="' + v + '">' + (v > 0 ? '+' : '\u2212') + Math.abs(v) + '</button>').join('') + '</div></div>' +
+    '<div class="mana" title="Click to add mana, right-click to spend it">' + COLORS.map(([c, h]) => '<button data-do="mana" data-v="' + c + '" class="' + (S.mana[c] ? 'has' : '') + '" style="background:' + h + '" aria-label="' + c + ' mana, ' + (S.mana[c] || 0) + '">' + (S.mana[c] || c) + '</button>').join('') + '</div>' +
+    '<div class="cz"><div class="cmds" data-drop="command" ' + mine + ' id="cz"></div>' + (myCmds.length ? '<div class="small">Command zone' + myCmds.filter(c => S.tax[c.i]).map(c => ', ' + esc(short(c)) + ' tax: ' + S.tax[c.i] * 2).join('') + '</div>' : '') + '</div>' +
+    '<div class="pilegrid' + (waiting && T.seat === me ? ' draw' : '') + '">' + ['library', 'graveyard', 'exile'].map(pile).join('') + '</div>' + (waiting && T.seat === me ? '<button class="go drawbtn" data-do="draw" title="D">Draw for the turn</button>' : '') +
+    '<div class="chips">' + chip('Poison', 'Poison', S.counters.Poison || 0, 'data-do="poison" ' + mine) + Object.entries(S.counters).filter(x => x[0] !== 'Poison').map(([k, v]) => chip(k, k, v, 'data-do="pcount" data-n="' + esc(k) + '"')).join('') + '</div>' +
+    (foes.length || anon.length ? '<div class="chips"><div class="small">Commander damage to you</div>' + foes.map(c => foe(c.i, short(c))).join('') + anon.map(([x, p]) => foe('p' + p, x.name)).join('') + '</div>' : '');
   $('#cz').append(...S.command.map(i => cardEl(i)));
   ['graveyard', 'exile'].forEach(z => { const i = S[z][S[z].length - 1]; if (i) $('[data-pile="' + z + '"]').append(cardEl(i)); });
   // stack
@@ -135,10 +152,34 @@ function render() {
     const d = document.createElement('div'); d.className = 'stack'; d.innerHTML = '<b>Stack: ' + s.stack.length + '</b><div class="cards"></div><div class="row"><button class="go" data-do="resolve" title="Space">Resolve</button><button data-do="counterspell">Counter</button></div>';
     $('.cards', d).append(...s.stack.map(i => cardEl(i))); $('#md').append(d);
   }
-  const lg = $('#lg'); lg.innerHTML = s.log.slice(-150).map(l => '<p' + (/^Turn \d/.test(l.text) ? ' class="t"' : '') + '>' + (s.seats.length > 1 && !/^Turn \d/.test(l.text) ? '<b>' + esc(s.seats[l.p].name.slice(0, 14)) + '</b> ' : '') + esc(l.text) + '</p>').join(''); lg.scrollTop = 1e6;
+  const lg = $('#lg'); lg.innerHTML = s.log.slice(-150).map(l => '<p' + (/^Turn \d/.test(l.text) ? ' class="t"' : '') + ' style="--ac:' + mat(l.p)[2] + '">' + (decks > 1 && !/^Turn \d/.test(l.text) ? '<b>' + esc(s.seats[l.p].name.slice(0, 22).trim()) + '</b> ' : '') + esc(l.text) + '</p>').join(''); lg.scrollTop = 1e6;
   $('.table').classList.toggle('aim', !!aim);
-  Object.keys(els).forEach(i => { if (!s.cards[i]) delete els[i]; });
-  fit(); if (viewer) viewer();
+  Object.keys(els).forEach(i => { if (!s.cards[i]) { if (!from || !from.has(i)) delete els[i]; } });
+  fit(); if (from) travel(from, shown.s); else if (shown && shown.G === G) $('#mn').animate([{ opacity: .35 }, { opacity: 1 }], { duration: 240 });
+  shown = { me: me, s: s, G: G }; Object.keys(els).forEach(i => { if (!s.cards[i]) delete els[i]; });
+  if (viewer) viewer();
+}
+/** Plays the change from the last redraw to this one. */
+function travel(from, was) {
+  const s = st(), size = { w: 60, rot: 0 };
+  const spot = (z, p) => { const e = p === me ? $('[data-pile="' + z + '"]') || $('#hd') : $('[data-opp="' + p + '"] .head'); if (!e) return null; const r = e.getBoundingClientRect(); return Object.assign({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, size); };
+  let dealt = 0, made = 0, tapped = 0, left = 0;
+  Object.entries(els).forEach(([i, el]) => {
+    const c = s.cards[i], b = was.cards[i], f = from.get(i);
+    if (!c || !el.isConnected) {
+      if (!f || (b && c && b.z === c.z) || left > 14) return; // covered in its pile, or nothing to see
+      const to = c ? spot(c.z, whose(c)) : { x: f.x, y: f.y, w: f.w * .6, rot: 0 };
+      if (to) fly(i, el, f, to, { vanish: true, delay: left++ * 20 }); return;
+    }
+    if (f) { if (f.z === c.z) glide(el, f, 280, el._rot !== f.rot && c.z === 'battlefield' ? Math.min(tapped++, 12) * 14 : 0); else fly(i, el, f); return; }
+    if (!b) return pop(el, Math.min(made++, 14) * 35);
+    if (b.z === c.z && b.c === c.c) return; // uncovered when the card above it left
+    const o = spot(b.z, b.z === 'battlefield' ? b.c : b.o); if (o && dealt < 24) fly(i, el, o, null, { turn: b.z === 'library' && !c.down, delay: dealt++ * 70 });
+  });
+  s.seats.forEach((x, p) => { const d = x.life - was.seats[p].life; if (d) bump($(p === me ? '.life [data-life]' : '[data-life="' + p + '"] output'), d); });
+}
+function colors(p) {
+  modal('<h2>' + esc(st().seats[p].name) + '\u2019s table color</h2><div class="swatches">' + Object.entries(MATS).map(([n, m]) => '<button data-do="set" data-n="' + n + '" class="' + (mat(p) === m ? 'on' : '') + '" style="background:radial-gradient(circle at 50% 30%,' + m[0] + ',' + m[1] + ')">' + n + '</button>').join('') + '</div><button data-do="close">Cancel</button>', { set: b => { G.mats = G.mats || []; G.mats[p] = b.dataset.n; closeModal(); render(); save(); } });
 }
 addEventListener('resize', () => { if ($('.table')) fit(); });
 function preview(i, d) {
@@ -152,7 +193,7 @@ function click(e) {
   const v = b.dataset.v, p = b.dataset.p != null ? +b.dataset.p : me;
   ({
     home: () => { clearTimeout(saveT); save().then(() => { const go = leave; app.onclick = null; go(); }); }, undo, redo, next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
-    phase: () => act({ t: 'phase', to: v, seat: st().turn.seat }), life: () => act({ t: 'life', seat: p, d: +v }), poison: () => act({ t: 'seatCounter', name: 'Poison', seat: p, d: +v }), pcount: () => act({ t: 'seatCounter', name: b.dataset.n, seat: me, d: +v }),
+    phase: () => act({ t: 'phase', to: v, seat: st().turn.seat, manualDraw: opt.manualDraw }), color: () => colors(p), life: () => act({ t: 'life', seat: p, d: +v }), poison: () => act({ t: 'seatCounter', name: 'Poison', seat: p, d: +v }), pcount: () => act({ t: 'seatCounter', name: b.dataset.n, seat: me, d: +v }),
     cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1 }), draw: () => { if (st().started) act({ t: 'draw', seat: me }); }, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }),
     resolve: () => act({ t: 'resolve', seat: me }), counterspell: () => { const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
   })[b.dataset.do]();
@@ -181,15 +222,16 @@ document.addEventListener('pointermove', e => {
   if (!drag.on) {
     if (drag.still || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return; drag.on = true;
     if (drag.box) { drag.m = document.createElement('div'); drag.m.className = 'marquee'; document.body.append(drag.m); }
-    else { drag.ids = targets(drag.i); const g = drag.g = drag.el.cloneNode(true), r = drag.el; g.className = 'card ghost'; g.style.cssText = '--w:' + r.offsetWidth + 'px'; g.removeAttribute('data-i'); document.body.append(g); drag.ids.forEach(i => els[i] && els[i].classList.add('away')); if (drag.ids.length > 1) g.insertAdjacentHTML('beforeend', '<div class="pt changed">' + drag.ids.length + '</div>'); }
+    else { drag.ids = targets(drag.i); const g = drag.g = drag.el.cloneNode(true), r = drag.el; g.getAnimations().forEach(x => x.cancel()); g.className = 'card ghost'; g.style.cssText = '--w:' + r.offsetWidth + 'px'; g.removeAttribute('data-i'); document.body.append(g); drag.mv = dragGhost(g, drag.x, drag.y); drag.ids.forEach(i => els[i] && els[i].classList.add('away')); if (drag.ids.length > 1) g.insertAdjacentHTML('beforeend', '<div class="pt changed">' + drag.ids.length + '</div>'); }
   }
   if (drag.box) { const x = Math.min(e.clientX, drag.x), y = Math.min(e.clientY, drag.y); drag.m.style.cssText = 'left:' + x + 'px;top:' + y + 'px;width:' + Math.abs(e.clientX - drag.x) + 'px;height:' + Math.abs(e.clientY - drag.y) + 'px'; return; }
-  drag.g.style.left = e.clientX - drag.g.offsetWidth / 2 + 'px'; drag.g.style.top = e.clientY - drag.g.offsetHeight / 2 + 'px';
+  drag.mv.to(e.clientX, e.clientY);
   document.querySelectorAll('.over').forEach(x => x.classList.remove('over')); const z = dropAt(e); if (z) z.classList.add('over');
 });
 const dropAt = e => { const t = document.elementFromPoint(e.clientX, e.clientY); return t && t.closest('[data-drop]'); };
-function endDrag() { document.querySelectorAll('.over').forEach(x => x.classList.remove('over')); document.querySelectorAll('.away').forEach(x => x.classList.remove('away')); if (drag && drag.g) drag.g.remove(); if (drag && drag.m) drag.m.remove(); drag = null; }
-document.addEventListener('pointerup', e => {
+function endDrag() { document.querySelectorAll('.over').forEach(x => x.classList.remove('over')); document.querySelectorAll('.away').forEach(x => x.classList.remove('away')); if (drag && drag.g) { const w = drag.g.offsetWidth; dropped = { ids: drag.ids, at: Object.assign(drag.mv.stop(), { w: w * 1.06 }) }; drag.g.remove(); } if (drag && drag.m) drag.m.remove(); drag = null; }
+document.addEventListener('pointerup', e => { drop(e); settle(); });
+function drop(e) {
   const d = drag; if (!d) return;
   if (!d.on) { drag = null; if (d.box) { if (aim) { aim = null; render(); } sel.clear(); marks(); } else clickCard(d.i, e); return; }
   if (d.box) {
@@ -212,8 +254,10 @@ document.addEventListener('pointerup', e => {
   }
   if (to === 'hand' && c.z === 'hand') return act({ t: 'handOrder', id: ids[0], before: before, seat: me });
   if (to !== c.z) { if (to === 'command' && !ids.every(i => card(i).cmd)) return toast('Only commanders go there by dragging. Right-click for more.'); move(ids, to); }
-});
-document.addEventListener('pointercancel', endDrag);
+}
+document.addEventListener('pointercancel', () => { endDrag(); settle(); });
+/** A dragged card that didn't go anywhere glides back. */
+function settle() { const d = dropped; dropped = null; if (d) d.ids.forEach(i => { if (els[i] && els[i].isConnected) glide(els[i], d.at, 320); }); }
 document.addEventListener('pointerover', e => {
   if (!G || !$('.table') || (drag && drag.on)) return;
   const el = e.target.closest && e.target.closest('.card[data-i]'); hover = el && card(el.dataset.i) ? el.dataset.i : null; if (hover) preview(hover);
@@ -223,7 +267,7 @@ document.addEventListener('pointerover', e => {
 /* ---------- menus ---------- */
 document.addEventListener('contextmenu', e => {
   if (!$('.table') || e.target.closest('input, textarea')) return;
-  e.preventDefault(); if (drag) endDrag();
+  e.preventDefault(); if (drag) { endDrag(); settle(); }
   const el = e.target.closest('.card[data-i]'), m = e.target.closest('[data-do="mana"]');
   if (m) return act({ t: 'mana', seat: me, c: m.dataset.v, d: -1 });
   if (e.target.closest('.dlg [data-nomenu]')) return;
@@ -264,10 +308,10 @@ function libraryMenu(x, y) {
 }
 const mill = () => ask('Mill how many?', 1, n => act({ t: 'mill', n: n, seat: me }));
 function moreMenu(x, y) {
-  const flip = k => () => { opt[k] = !opt[k]; localStorage.setItem('gf_opts', JSON.stringify(opt)); toast(k === 'stackAll' ? (opt[k] ? 'Every spell now waits on the stack.' : 'Permanents now resolve right away.') : opt[k] ? 'Turns now stop at upkeep.' : 'Turns now go straight to main phase.'); };
+  const flip = k => () => { opt[k] = !opt[k]; localStorage.setItem('gf_opts', JSON.stringify(opt)); toast(k === 'stackAll' ? (opt[k] ? 'Every spell now waits on the stack.' : 'Permanents now resolve right away.') : k === 'manualDraw' ? (opt[k] ? 'Every turn now waits for you to draw.' : 'After turn one, cards are drawn for you.') : opt[k] ? 'Turns now stop at upkeep.' : 'Turns no longer stop at upkeep.'); };
   menu(x, y, [['Untap everything', 'U', () => act({ t: 'untapAll', seat: me })], ['Make tokens\u2026', 'W', tokens], ['Find any card\u2026', '', () => tokens(true)], ['Add a counter to yourself\u2026', '', () => askText('Counter name', 'Energy', n => act({ t: 'seatCounter', name: n, d: 1, seat: me }))], null,
     ['Roll a d20', 'R', () => roll(20)], ['Roll a d6', '', () => roll(6)], ['Roll another die\u2026', '', () => ask('How many sides?', 12, roll)], ['Flip a coin', '', () => roll(2)], null,
-    [(opt.stackAll ? '\u2713 ' : '') + 'Use the stack for every spell', '', flip('stackAll')], [(opt.stopAtUpkeep ? '\u2713 ' : '') + 'Stop at upkeep each turn', '', flip('stopAtUpkeep')], null, ['Restart this game\u2026', '', restart], ['Keyboard shortcuts', '?', help]]);
+    [(opt.stackAll ? '\u2713 ' : '') + 'Use the stack for every spell', '', flip('stackAll')], [(opt.stopAtUpkeep ? '\u2713 ' : '') + 'Stop at upkeep each turn', '', flip('stopAtUpkeep')], [(opt.manualDraw ? '\u2713 ' : '') + 'Draw by hand every turn', '', flip('manualDraw')], null, ['Restart this game\u2026', '', restart], ['Keyboard shortcuts', '?', help]]);
 }
 function roll(n) { if (n < 2) return; act({ t: 'roll', sides: n, seat: me }); toast(st().log[st().log.length - 1].text); }
 
@@ -318,7 +362,7 @@ function opening() {
   const p = st().seats.findIndex((s, k) => s.kind === 'deck' && !s.kept); if (p < 0) return; focus(p);
   const S = my(), free = st().format === 'commander' && st().seats.length !== 2 ? 1 : 0, owe = Math.min(7, Math.max(0, S.mulls - free)), back = new Set();
   const m = modal('<h2>' + (st().seats.filter(x => x.kind === 'deck').length > 1 ? esc(S.name) + ': o' : 'O') + 'pening hand</h2><p class="soft">' + (owe ? 'If you keep, click ' + owe + (owe === 1 ? ' card' : ' cards') + ' to put on the bottom first.' : S.mulls ? 'That mulligan was free, so you keep all seven.' : 'Keep these seven, or shuffle them back for a new hand.') + '</p><div class="grid hands"></div><div class="row"><button class="go" data-do="keep">Keep</button><button data-do="mull">Mulligan</button><button class="plain" data-do="out">Back to decks</button></div>', {
-    keep: () => { closeModal(); act({ t: 'keep', seat: p, ids: [...back], stopAtUpkeep: opt.stopAtUpkeep }); if (st().started) focus(st().turn.seat); else opening(); }, mull: () => { closeModal(); act({ t: 'mulligan', seat: p }); opening(); }, out: () => { closeModal(); leave(); }
+    keep: () => { closeModal(); act({ t: 'keep', seat: p, ids: [...back], stopAtUpkeep: opt.stopAtUpkeep, manualDraw: opt.manualDraw }); if (st().started) focus(st().turn.seat); else opening(); }, mull: () => { closeModal(); act({ t: 'mulligan', seat: p }); opening(); }, out: () => { closeModal(); leave(); }
   }, { stay: true });
   const go = $('[data-do=keep]', m), upd = () => { go.disabled = back.size !== owe; }; upd();
   S.hand.forEach(i => { const e = cardEl(i, true); delete e.dataset.i; e.tabIndex = 0; e.onmouseenter = () => preview(i); e.onclick = () => { if (!owe) return; if (back.has(i)) back.delete(i); else if (back.size < owe) back.add(i); e.classList.toggle('sel', back.has(i)); upd(); }; e.onkeydown = ev => { if (ev.key === 'Enter') e.onclick(); }; $('.grid', m).append(e); });
@@ -327,7 +371,7 @@ function restart() {
   modal('<h2>Restart this game?</h2><p class="soft">Every deck is shuffled again and you get new opening hands.</p><div class="row"><button class="go" data-do="ok">Restart</button><button data-do="close">Cancel</button></div>', { ok: async () => {
     closeModal(); const { newGame } = await import('./engine.js'), s = st(), first = Object.values(s.cards).filter(c => !c.token);
     const seats = s.seats.map((x, p) => ({ name: x.name, kind: x.kind, deck: { commanders: first.filter(c => c.o === p && c.cmd).map(c => c.d), main: first.filter(c => c.o === p && !c.cmd).map(c => c.d) } }));
-    openTable({ state: newGame(seats, { format: s.format, life: s.startLife, skipFirstDraw: s.skipFirstDraw, seed: crypto.getRandomValues(new Int32Array(1))[0] }), defs: G.defs, toks: G.toks }, leave);
+    openTable({ state: newGame(seats, { format: s.format, life: s.startLife, skipFirstDraw: s.skipFirstDraw, seed: crypto.getRandomValues(new Int32Array(1))[0] }), defs: G.defs, toks: G.toks, mats: G.mats }, leave);
   } });
 }
 function help() {

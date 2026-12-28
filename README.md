@@ -12,6 +12,7 @@ The app doesn't enforce Magic's rules or read card text: players apply effects t
 
 ## Files
 - `js/engine.js` the game: `reduce(state, action, cardDefs)` gives the next state. No screen code and no outside randomness, so opponents and live games can use it as is
+- `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
 - `js/decks.js` Archidekt and pasted lists, saved in the browser (IndexedDB); `js/cards.js` Scryfall
 - `scripts/fetch-decks.mjs` copies decks from Archidekt, run by GitHub

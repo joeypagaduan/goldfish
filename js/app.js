@@ -6,7 +6,7 @@ import { openTable } from './table.js';
 import { APP_VERSION } from './config.js';
 
 const app = $('#app');
-let decks = [], index = { players: [] }, busy = '', saved = null;
+let decks = [], index = { players: [] }, busy = '', saved = null, find = '';
 
 async function home() {
   document.title = 'Goldfish';
@@ -16,22 +16,23 @@ async function home() {
 const art = d => { const c = d.cards[d.commanders[0]] || d.cards[d.main.find(i => !/Land/.test(d.cards[i].type))] || {}; return (c.img || '').replace('/normal/', '/art_crop/'); };
 function draw() {
   const who = index.players.find(p => p.name === localStorage.getItem('gf_who')) || index.players[0], newer = d => index.players.some(p => p.decks.some(x => 'a' + x.id === d.id && x.updatedAt !== d.updatedAt));
-  app.onclick = click; app.onsubmit = submit; app.onchange = e => { if (e.target.id === 'who') { localStorage.setItem('gf_who', e.target.value); draw(); } };
+  app.onclick = click; app.onsubmit = submit; app.oninput = e => { if (e.target.id === 'dq') { find = e.target.value; sift(); } }; app.onchange = e => { if (e.target.id === 'who') { localStorage.setItem('gf_who', e.target.value); draw(); } };
   app.innerHTML = '<div class="home"><header><h1>gold<i>fish</i></h1><span class="soft">Playtest your Archidekt decks</span></header>' +
     (saved ? '<div class="box resume"><div><b>Game in progress</b><div class="soft">' + esc(saved.state.seats.map(s => s.name).join(', ')) + ', turn ' + saved.state.turn.n + '</div></div><button class="go" data-do="resume">Resume</button></div>' : '') +
-    '<div class="cols"><main>' + (decks.length ? '<div class="decks">' + decks.map(d => '<article class="deck"><div class="art" style="background-image:url(\'' + esc(art(d)) + '\')"></div><div class="in"><b>' + esc(d.name) + '</b><small>' +
+    '<div class="cols"><main>' + (decks.length ? '<div class="decks">' + decks.map(d => '<article class="deck"><div class="art" style="background-image:url(\'' + esc(art(d)) + '\')"></div><div class="in"><b title="' + esc(d.name) + '">' + esc(d.name) + '</b><small>' +
       esc(d.commanders.map(i => d.cards[i].name).join(' + ') || 'No commander') + '</small><small>' + (d.main.length + d.commanders.length) + ' cards' + (d.missing.length ? ', <span class="bad">' + d.missing.length + ' not found</span>' : '') + '</small></div>' +
       '<div class="row"><button class="go" data-do="play" data-id="' + esc(d.id) + '">Play</button>' + (newer(d) ? '<button class="plain" data-do="refresh" data-id="' + esc(d.id) + '">Update</button>' : '') + '<button class="plain" data-do="remove" data-id="' + esc(d.id) + '">Remove</button></div></article>').join('') + '</div>'
       : '<div class="box"><h2>Add your first deck</h2><p class="soft">On Archidekt, open a deck, choose Export, copy the text, and paste it here. Categories are read too, so your commander is set for you.</p></div>') + '</main><aside>' +
     '<section class="box"><h2>From Archidekt</h2>' + (who
-      ? '<label>Whose decks<select id="who">' + index.players.map(p => '<option' + (p === who ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select></label><div class="found">' +
+      ? '<label>Whose decks<select id="who">' + index.players.map(p => '<option' + (p === who ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select></label>' + (who.decks.length > 8 ? '<label style="margin-top:10px">Find a deck<input id="dq" type="search" autocomplete="off" value="' + esc(find) + '"></label>' : '') + '<div class="found">' +
         (who.decks.map(x => { const have = decks.find(d => d.id === 'a' + x.id); return '<button data-do="add" data-id="' + esc(x.id) + '"><span>' + esc(x.name) + '</span><span class="soft">' + (!have ? 'Add' : have.updatedAt !== x.updatedAt ? 'Update' : 'Added') + '</span></button>'; }).join('') || '<p class="soft">No public decks here.</p>') +
         '</div><p class="soft" style="margin-top:10px">Changes on Archidekt show up here within about six hours. Last checked ' + esc(new Date(index.fetchedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })) + '.</p>'
       : '<p class="soft">No players are set up yet. Add Archidekt usernames to archidekt.json on GitHub, and their public decks appear here.</p>') + '</section>' +
     '<section class="box"><h2>Paste a decklist</h2><form data-f="text"><label>Deck name<input name="name" autocomplete="off" required></label><label>Cards<textarea name="text" rows="7" required placeholder="1x Sol Ring (cmm) 396 [Ramp]&#10;1x Krenko, Mob Boss [Commander]"></textarea></label><button>Add deck</button></form></section>' +
     '<p class="soft" role="status">' + esc(busy) + '</p></aside></div>' +
-    '<footer>Goldfish ' + APP_VERSION + '. Card data and images come from Scryfall, decks from Archidekt. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</footer></div>';
+    '<footer>Goldfish ' + APP_VERSION + '. Card data and images come from Scryfall, decks from Archidekt. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</footer></div>'; sift();
 }
+const sift = () => app.querySelectorAll('.found button').forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(find.toLowerCase().trim()); });
 /** Shows progress without redrawing, so nothing being typed is lost. */
 function say(t) { busy = t; const el = $('[role=status]', app); if (el) el.textContent = t; }
 async function adding(fn) {
