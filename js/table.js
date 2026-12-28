@@ -1,0 +1,356 @@
+// The table: draws the game and turns clicks, drags and keys into engine actions.
+import { $, esc, toast, modal, modalOpen, modalStays, closeModal, menu, closeMenu } from './ui.js';
+import { reduce, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent } from './engine.js';
+import { searchCards } from './cards.js';
+import { setKv } from './decks.js';
+
+const app = $('#app');
+const COLORS = [['W', '#f3ecd0'], ['U', '#7cc0ee'], ['B', '#b3a5b8'], ['R', '#f0826a'], ['G', '#79c795'], ['C', '#c9ced0']];
+const COUNTERS = ['+1/+1', '-1/-1', 'loyalty', 'charge', 'lore', 'time', 'shield', 'stun'];
+let G = null, past = [], future = [], me = 0, sel = new Set(), hover = null, aim = null, els = {}, leave = null, saveT = null, viewer = null;
+const opt = Object.assign({ stopAtUpkeep: false, stackAll: false }, JSON.parse(localStorage.getItem('gf_opts') || '{}'));
+const st = () => G.state, card = i => st().cards[i], def = c => G.defs[c.d] || {}, f = c => faceOf(def(c), c), my = () => st().seats[me];
+/** Whose card it is to act with: its controller on the battlefield, its owner anywhere else. */
+const whose = c => (c.z === 'battlefield' || c.z === 'stack' ? c.c : c.o);
+
+export function openTable(game, onLeave) {
+  G = game; past = []; future = []; sel.clear(); els = {}; leave = onLeave; aim = null; hover = null; viewer = null;
+  me = Math.max(0, st().seats.findIndex(s => s.kind === 'deck' && !s.kept)); if (st().started) me = st().turn.seat;
+  if (!G.toks) G.toks = [];
+  app.onsubmit = null; app.onclick = click;
+  app.innerHTML = '<div class="table"><div class="top" id="tp"></div><aside class="side"><div class="preview" id="pv"><p>Point at a card to see it here.<br><br>Right-click for everything you can do.</p></div><div class="cardtext" id="pt"></div><div class="log" id="lg" aria-label="Game log"></div></aside><section class="mid" id="md"><div class="others" id="ot"></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside></div>';
+  render(); if (!st().started) opening();
+}
+/* ---------- doing things ---------- */
+function act(a) {
+  const before = st(), next = reduce(before, a, G.defs);
+  if (next === before) return false;
+  past.push(before); if (past.length > 150) past.shift(); future = [];
+  G.state = next; after(); return true;
+}
+function after() {
+  sel = new Set([...sel].filter(i => card(i))); if (hover && !card(hover)) hover = null;
+  render(); clearTimeout(saveT); saveT = setTimeout(save, 400);
+}
+const save = () => setKv('game', { state: G.state, defs: G.defs, toks: G.toks }).catch(() => {});
+function undo() { if (!past.length) return; future.push(st()); G.state = past.pop(); after(); if (!st().started) opening(); }
+function redo() { if (!future.length) return; past.push(st()); G.state = future.pop(); after(); }
+const targets = i => (sel.has(i) ? [...sel] : [i]);
+function move(ids, to, extra) {
+  const c = card(ids[0]); if (!c) return;
+  // several cards going on top of a library: the first one picked ends up on top
+  const list = to === 'library' && !(extra && extra.pos === 'bottom') ? ids.slice().reverse() : ids;
+  const cmds = ids.filter(i => card(i).cmd && (to === 'graveyard' || to === 'exile'));
+  act(Object.assign({ t: 'move', ids: list, to: to, seat: whose(c) }, extra)); sel.clear(); marks();
+  if (cmds.length) toast('Your commander can go to the command zone instead.', 'Move it', () => act({ t: 'move', ids: cmds, to: 'command', seat: card(cmds[0]).o }));
+}
+/** Playing a card: lands are put down; spells are cast, and permanents resolve right away unless you use the stack for everything. */
+function play(i, face) {
+  const c = card(i), x = (def(c).faces || [])[face || 0] || def(c);
+  if (rowOf(x) === 2) return act({ t: 'move', ids: [i], to: 'battlefield', face: face, seat: c.o });
+  if (!act({ t: 'cast', id: i, face: face, seat: c.o })) return;
+  if (!opt.stackAll && isPermanent(x)) { G.state = reduce(st(), { t: 'resolve', id: i, seat: c.o }, G.defs); after(); }
+}
+function nextTurn() { if (!st().started) return; act({ t: 'nextTurn', stopAtUpkeep: opt.stopAtUpkeep }); if (st().seats[st().turn.seat].kind === 'deck') focus(st().turn.seat); }
+function nextPhase() { const k = PHASES.findIndex(x => x[0] === st().turn.phase); if (k === PHASES.length - 1) nextTurn(); else act({ t: 'phase', to: PHASES[k + 1][0], seat: st().turn.seat }); }
+function focus(p) { if (me === p) return; me = p; sel.clear(); render(); }
+
+/* ---------- drawing ---------- */
+/** One element per card, kept and updated, so pictures never flicker. */
+function cardEl(i, fresh) {
+  const c = card(i), x = f(c); let el = !fresh && els[i];
+  if (!el) { el = document.createElement('div'); el.dataset.i = i; if (!fresh) els[i] = el; }
+  const pt = c.z === 'battlefield' ? ptOf(c, def(c)) : null, tags = Object.entries(c.counters).map(([k, v]) => '<span>' + esc(k === '+1/+1' || k === '-1/-1' ? k + ' \u00d7' + v : v + ' ' + k) + '</span>').join('') + (c.frozen ? '<span class="stay">stays tapped</span>' : '');
+  const key = [c.d, c.face, c.down, tags, pt && pt.p + '/' + pt.q, c.o === me].join('|');
+  if (el._key !== key) {
+    el._key = key;
+    const show = !c.down || c.o === me;
+    el.innerHTML = (show ? (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '" draggable="false">' : '<div class="noimg"><b>' + esc(x.name) + '</b><br>' + esc(x.type) + '</div>') : '') + (tags ? '<div class="tags">' + tags + '</div>' : '') + (pt && (pt.changed || c.down) ? '<div class="pt' + (pt.changed ? ' changed' : '') + '">' + esc(pt.p + '/' + pt.q) + '</div>' : '');
+  }
+  el.className = 'card' + (c.tapped ? ' tapped' : '') + (c.down ? ' down peek' : '') + (sel.has(i) ? ' sel' : '');
+  return el;
+}
+function marks() { Object.entries(els).forEach(([i, el]) => el.classList.toggle('sel', sel.has(i))); }
+const num = (label, v, minus, plus) => '<span class="num" title="' + esc(label) + '"><button ' + minus + ' aria-label="' + esc(label) + ' down">\u2212</button><output>' + v + '</output><button ' + plus + ' aria-label="' + esc(label) + ' up">+</button></span>';
+function board(p) {
+  const b = document.createElement('div'); b.className = 'board'; b.dataset.p = p;
+  const order = p === me ? [0, 1, 2] : [2, 1, 0]; // across the table, lands are at the far side
+  const rows = order.map(r => { const d = document.createElement('div'); d.className = 'brow'; d.dataset.drop = 'battlefield'; d.dataset.row = r; d.dataset.p = p; b.append(d); return d; });
+  st().seats[p].battlefield.forEach(i => {
+    const c = card(i); if (c.att) return;
+    const slot = document.createElement('div'); slot.className = 'slot'; slot._tapped = c.tapped;
+    const att = Object.values(st().cards).filter(x => x.att === i); slot._att = att.length;
+    att.forEach((x, k) => { const e = cardEl(x.i); const w = document.createElement('div'); w.className = 'att'; w._k = att.length - k; w.append(e); slot.append(w); });
+    slot.append(cardEl(i)); rows[order.indexOf(c.row != null ? c.row : c.down ? 0 : rowOf(f(c)))].append(slot);
+  });
+  return b;
+}
+/** Sizes cards to the space there is, and overlaps them when a row is full. */
+function fit() {
+  document.querySelectorAll('.board').forEach(b => {
+    const rowH = b.clientHeight / 3, carried = Math.min(2, Math.max(0, ...[...b.querySelectorAll('.slot')].map(x => x._att))), w = Math.max(30, Math.min(150, (rowH - 8) / (1.394 + carried * .15))); b.style.setProperty('--w', w + 'px');
+    b.querySelectorAll('.brow').forEach(r => {
+      const s = [...r.children], up = w * .15; let total = 0;
+      s.forEach(x => {
+        const sw = x._tapped ? w * 1.394 : w; x.style.width = sw + 'px'; x.style.height = w * 1.394 + x._att * up + 'px'; total += sw + 8;
+        const main = x.lastChild; main.style.cssText = 'margin-left:' + (sw - w) / 2 + 'px;top:' + x._att * up + 'px';
+        x.querySelectorAll('.att').forEach(a => { a.style.top = (x._att - a._k) * up + 'px'; a.style.left = (sw - w) / 2 + 'px'; });
+      });
+      const over = s.length > 1 ? Math.min(0, (r.clientWidth - 6 - total) / (s.length - 1)) : 0; s.forEach((x, k) => { x.style.marginLeft = (k ? 4 + over : 4) + 'px'; });
+    });
+  });
+  const h = $('#hd'); if (!h) return; const hs = h.querySelectorAll('.card'), ov = hs.length > 1 ? Math.min(0, (h.clientWidth - 150 - hs.length * 114) / (hs.length - 1)) : 0; hs.forEach((x, k) => { x.style.cssText = 'margin-left:' + (k ? 3 + ov : 3) + 'px'; });
+}
+function render() {
+  const s = st(), T = s.turn, S = my();
+  $('#tp').innerHTML = '<button class="plain" data-do="home">\u2039 Decks</button><span class="turn">' + (s.started ? 'Turn ' + T.n + (s.seats.filter(x => x.kind === 'deck').length > 1 ? ', ' + esc(s.seats[T.seat].name.slice(0, 22)) : '') : 'Opening hands') + '</span><div class="phases">' + PHASES.map(x => '<button data-do="phase" data-v="' + x[0] + '" class="' + (x[0] === T.phase ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
+    '<button data-do="undo"' + (past.length ? '' : ' disabled') + ' title="Ctrl+Z">Undo</button><button data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Ctrl+Y">Redo</button><button data-do="tokens" title="W">Tokens</button><button data-do="more">More</button><button class="go" data-do="next" title="N">Next turn</button>';
+  const o = $('#ot'), others = s.seats.map((x, p) => p).filter(p => p !== me); o.className = 'others' + (others.some(p => s.seats[p].kind === 'deck') ? ' boards' : ''); o.hidden = !others.length;
+  const myCmds = Object.values(s.cards).filter(c => c.cmd && c.o === me);
+  o.replaceChildren(...others.map(p => {
+    const x = s.seats[p], d = document.createElement('div'); d.className = 'opp' + (x.kind === 'deck' ? ' full' : '') + (T.seat === p && s.started ? ' now' : '');
+    d.innerHTML = '<div class="head"><b title="' + esc(x.name) + '">' + esc(x.name) + '</b>' + num('Life', x.life, 'data-do="life" data-p="' + p + '" data-v="-1"', 'data-do="life" data-p="' + p + '" data-v="1"') +
+      myCmds.map(c => '<span class="pair"><span class="small">' + esc(def(c).name.split(/[, ]/)[0]) + '</span>' + num('Commander damage from ' + def(c).name, x.cmd[c.i] || 0, 'data-do="cdmg" data-p="' + p + '" data-i="' + c.i + '" data-v="-1"', 'data-do="cdmg" data-p="' + p + '" data-i="' + c.i + '" data-v="1"') + '</span>').join('') +
+      '<span class="pair"><span class="small">Poison</span>' + num('Poison', x.counters.Poison || 0, 'data-do="poison" data-p="' + p + '" data-v="-1"', 'data-do="poison" data-p="' + p + '" data-v="1"') + '</span>' +
+      (x.kind === 'deck' ? '<span class="small">Hand ' + x.hand.length + ', library ' + x.library.length + '</span><button class="plain" data-do="zone" data-p="' + p + '" data-v="graveyard">Graveyard ' + x.graveyard.length + '</button><button data-do="focus" data-p="' + p + '">Play this side</button>' : '') + '</div>';
+    if (x.kind === 'deck') d.append(board(p)); return d;
+  }));
+  const mn = $('#mn'); mn.className = 'mine' + (T.seat === me ? ' now' : ''); mn.replaceChildren(board(me));
+  const hd = $('#hd'); hd.innerHTML = '<span class="count">Hand: ' + S.hand.length + '</span><button class="plain sort" data-do="sort">Sort</button>'; hd.append(...S.hand.map(i => cardEl(i)));
+  // piles
+  const pl = $('#pl'), foes = Object.values(s.cards).filter(c => c.cmd && c.o !== me), anon = s.format === 'commander' ? s.seats.map((x, p) => [x, p]).filter(([x, p]) => p !== me && x.kind === 'life') : [];
+  const foe = (id, n) => '<div class="row small" style="justify-content:space-between;flex-wrap:nowrap"><span>' + esc(n) + '</span>' + num('Commander damage from ' + n, S.cmd[id] || 0, 'data-do="cdmg" data-p="' + me + '" data-i="' + id + '" data-v="-1"', 'data-do="cdmg" data-p="' + me + '" data-i="' + id + '" data-v="1"') + '</div>';
+  pl.innerHTML = '<div class="life"><output aria-label="Your life">' + S.life + '</output><div class="row">' + [-5, -1, 1, 5].map(v => '<button data-do="life" data-p="' + me + '" data-v="' + v + '">' + (v > 0 ? '+' : '\u2212') + Math.abs(v) + '</button>').join('') + '</div></div>' +
+    '<div class="mana" title="Click to add mana, right-click to spend it">' + COLORS.map(([c, h]) => '<button data-do="mana" data-v="' + c + '" class="' + (S.mana[c] ? 'has' : '') + '" style="background:' + h + '" aria-label="' + c + ' mana">' + (S.mana[c] || c) + '</button>').join('') + '</div>' +
+    '<div><div class="small">Command zone</div><div class="cmds" data-drop="command" data-p="' + me + '" id="cz"></div>' + myCmds.filter(c => S.tax[c.i]).map(c => '<div class="small">' + esc(def(c).name.split(/[, ]/)[0]) + ' tax: ' + S.tax[c.i] * 2 + '</div>').join('') + '</div>' +
+    ['library', 'graveyard', 'exile'].map(z => '<div class="pile" data-drop="' + z + '" data-p="' + me + '"><div class="face" data-pile="' + z + '" ' + (z === 'library' ? 'data-do="draw" title="Click to draw, right-click for more"' : '') + '>' + (z === 'library' && S.library.length ? '<div class="back"></div>' : '') + '</div><div><b>' + S[z].length + '</b><small>' + z[0].toUpperCase() + z.slice(1) + '</small><br><button class="plain" style="padding:0;font-size:12.5px" data-do="zone" data-p="' + me + '" data-v="' + z + '">' + (z === 'library' ? 'Search' : 'View') + '</button></div></div>').join('') +
+    '<div class="row small" style="justify-content:space-between"><span>Poison</span>' + num('Poison', S.counters.Poison || 0, 'data-do="poison" data-p="' + me + '" data-v="-1"', 'data-do="poison" data-p="' + me + '" data-v="1"') + '</div>' +
+    Object.entries(S.counters).filter(x => x[0] !== 'Poison').map(([k, v]) => '<div class="row small" style="justify-content:space-between"><span>' + esc(k) + '</span>' + num(k, v, 'data-do="pcount" data-n="' + esc(k) + '" data-v="-1"', 'data-do="pcount" data-n="' + esc(k) + '" data-v="1"') + '</div>').join('') +
+    (foes.length || anon.length ? '<div class="small">Commander damage to you</div>' + foes.map(c => foe(c.i, def(c).name.split(/[, ]/)[0])).join('') + anon.map(([x, p]) => foe('p' + p, x.name)).join('') : '');
+  $('#cz').append(...S.command.map(i => cardEl(i)));
+  ['graveyard', 'exile'].forEach(z => { const i = S[z][S[z].length - 1]; if (i) $('[data-pile="' + z + '"]').append(cardEl(i)); });
+  // stack
+  const old = $('.stack'); if (old) old.remove(); $('#md').classList.toggle('stacking', s.stack.length > 0);
+  if (s.stack.length) {
+    const d = document.createElement('div'); d.className = 'stack'; d.innerHTML = '<b>Stack: ' + s.stack.length + '</b><div class="cards"></div><div class="row"><button class="go" data-do="resolve" title="Space">Resolve</button><button data-do="counterspell">Counter</button></div>';
+    $('.cards', d).append(...s.stack.map(i => cardEl(i))); $('#md').append(d);
+  }
+  const lg = $('#lg'); lg.innerHTML = s.log.slice(-150).map(l => '<p' + (/^Turn \d/.test(l.text) ? ' class="t"' : '') + '>' + (s.seats.length > 1 && !/^Turn \d/.test(l.text) ? '<b>' + esc(s.seats[l.p].name.slice(0, 14)) + '</b> ' : '') + esc(l.text) + '</p>').join(''); lg.scrollTop = 1e6;
+  $('.table').classList.toggle('aim', !!aim);
+  Object.keys(els).forEach(i => { if (!s.cards[i]) delete els[i]; });
+  fit(); if (viewer) viewer();
+}
+addEventListener('resize', () => { if ($('.table')) fit(); });
+function preview(i, d) {
+  const c = i && card(i), x = d || (c && f(c)); if (!x || (c && c.down && c.o !== me)) return;
+  const p = $('#pv'); if (!p) return; p.innerHTML = x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '">' : '<p>' + esc(x.name) + '</p>'; $('#pt').textContent = x.text || '';
+}
+
+/* ---------- clicks ---------- */
+function click(e) {
+  const b = e.target.closest('[data-do]'); if (!b || !$('.table')) return;
+  const v = b.dataset.v, p = b.dataset.p != null ? +b.dataset.p : me;
+  ({
+    home: () => { clearTimeout(saveT); save().then(() => { const go = leave; app.onclick = null; go(); }); }, undo, redo, next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
+    phase: () => act({ t: 'phase', to: v, seat: st().turn.seat }), life: () => act({ t: 'life', seat: p, d: +v }), poison: () => act({ t: 'seatCounter', name: 'Poison', seat: p, d: +v }), pcount: () => act({ t: 'seatCounter', name: b.dataset.n, seat: me, d: +v }),
+    cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1 }), draw: () => { if (st().started) act({ t: 'draw', seat: me }); }, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }),
+    resolve: () => act({ t: 'resolve', seat: me }), counterspell: () => { const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
+  })[b.dataset.do]();
+}
+function clickCard(i, e) {
+  const c = card(i); if (!c) return;
+  if (aim) { const a = aim; aim = null; toast(''); if (c.z === 'battlefield') act({ t: 'attach', id: a, to: i, seat: whose(card(a)) }); render(); return; }
+  if (e.shiftKey || e.ctrlKey || e.metaKey) { if (sel.has(i)) sel.delete(i); else sel.add(i); return marks(); }
+  if (c.z === 'battlefield') { const t = targets(i); act({ t: 'tap', ids: t, seat: whose(c) }); }
+  else if (c.z === 'hand' && st().started) play(i);
+  else if (c.z === 'command') play(i);
+  else if ((c.z === 'graveyard' || c.z === 'exile') && !modalOpen()) view(c.o, c.z);
+}
+
+/* ---------- dragging: cards between zones, or a box around cards to select them ---------- */
+let drag = null;
+document.addEventListener('pointerdown', e => {
+  if (!$('.table') || e.button !== 0 || e.target.closest('button, input, select, #menu')) return;
+  const el = e.target.closest('.card[data-i]');
+  if (el) { drag = { i: el.dataset.i, x: e.clientX, y: e.clientY, el: el, still: !!el.closest('#modal') }; return; }
+  if (e.target.closest('#modal')) return;
+  if (e.target.closest('.mine, .opp .board')) { drag = { box: true, x: e.clientX, y: e.clientY }; }
+});
+document.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (!drag.on) {
+    if (drag.still || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return; drag.on = true;
+    if (drag.box) { drag.m = document.createElement('div'); drag.m.className = 'marquee'; document.body.append(drag.m); }
+    else { drag.ids = targets(drag.i); const g = drag.g = drag.el.cloneNode(true), r = drag.el; g.className = 'card ghost'; g.style.cssText = '--w:' + r.offsetWidth + 'px'; g.removeAttribute('data-i'); document.body.append(g); drag.ids.forEach(i => els[i] && els[i].classList.add('away')); if (drag.ids.length > 1) g.insertAdjacentHTML('beforeend', '<div class="pt changed">' + drag.ids.length + '</div>'); }
+  }
+  if (drag.box) { const x = Math.min(e.clientX, drag.x), y = Math.min(e.clientY, drag.y); drag.m.style.cssText = 'left:' + x + 'px;top:' + y + 'px;width:' + Math.abs(e.clientX - drag.x) + 'px;height:' + Math.abs(e.clientY - drag.y) + 'px'; return; }
+  drag.g.style.left = e.clientX - drag.g.offsetWidth / 2 + 'px'; drag.g.style.top = e.clientY - drag.g.offsetHeight / 2 + 'px';
+  document.querySelectorAll('.over').forEach(x => x.classList.remove('over')); const z = dropAt(e); if (z) z.classList.add('over');
+});
+const dropAt = e => { const t = document.elementFromPoint(e.clientX, e.clientY); return t && t.closest('[data-drop]'); };
+function endDrag() { document.querySelectorAll('.over').forEach(x => x.classList.remove('over')); document.querySelectorAll('.away').forEach(x => x.classList.remove('away')); if (drag && drag.g) drag.g.remove(); if (drag && drag.m) drag.m.remove(); drag = null; }
+document.addEventListener('pointerup', e => {
+  const d = drag; if (!d) return;
+  if (!d.on) { drag = null; if (d.box) { if (aim) { aim = null; render(); } sel.clear(); marks(); } else clickCard(d.i, e); return; }
+  if (d.box) {
+    const r = d.m.getBoundingClientRect(); if (!e.shiftKey) sel.clear();
+    document.querySelectorAll('.board .card').forEach(x => { const q = x.getBoundingClientRect(); if (q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top) sel.add(x.dataset.i); });
+    endDrag(); return marks();
+  }
+  const z = dropAt(e); const ids = d.ids.filter(i => card(i)); endDrag(); if (!z || !ids.length) return;
+  const to = z.dataset.drop, c = card(ids[0]);
+  // the card just right of where it was let go
+  const after = [...z.querySelectorAll('.card')].filter(x => !ids.includes(x.dataset.i) && !card(x.dataset.i).att).find(x => { const r = x.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; }), before = after && after.dataset.i;
+  if (to === 'battlefield') {
+    const p = +z.dataset.p, row = +z.dataset.row;
+    if (c.z === 'battlefield') { if (c.c !== p) return act({ t: 'control', ids: ids, to: p }); return act({ t: 'order', ids: ids, row: row, before: before, seat: p }); }
+    if (c.z === 'hand' && !st().started) return;
+    const x = f(c), natural = rowOf(x);
+    if (!isPermanent(x)) return act({ t: 'cast', id: ids[0], seat: c.o });
+    if (c.z === 'command' || (c.z === 'hand' && natural !== 2 && p === c.o)) { if (ids.length === 1) return play(ids[0]); }
+    return act({ t: 'move', ids: ids, to: to, seat: p, row: row === natural ? null : row, before: before });
+  }
+  if (to === 'hand' && c.z === 'hand') return act({ t: 'handOrder', id: ids[0], before: before, seat: me });
+  if (to !== c.z) { if (to === 'command' && !ids.every(i => card(i).cmd)) return toast('Only commanders go there by dragging. Right-click for more.'); move(ids, to); }
+});
+document.addEventListener('pointercancel', endDrag);
+document.addEventListener('pointerover', e => {
+  if (!G || !$('.table') || (drag && drag.on)) return;
+  const el = e.target.closest && e.target.closest('.card[data-i]'); hover = el && card(el.dataset.i) ? el.dataset.i : null; if (hover) preview(hover);
+  const t = e.target.closest && e.target.closest('[data-def]'); if (t && G.defs[t.dataset.def]) preview(null, G.defs[t.dataset.def]);
+});
+
+/* ---------- menus ---------- */
+document.addEventListener('contextmenu', e => {
+  if (!$('.table') || e.target.closest('input, textarea')) return;
+  e.preventDefault(); if (drag) endDrag();
+  const el = e.target.closest('.card[data-i]'), m = e.target.closest('[data-do="mana"]');
+  if (m) return act({ t: 'mana', seat: me, c: m.dataset.v, d: -1 });
+  if (e.target.closest('.dlg [data-nomenu]')) return;
+  if (el && card(el.dataset.i)) return cardMenu(el.dataset.i, e.clientX, e.clientY);
+  if (e.target.closest('[data-pile="library"]')) return libraryMenu(e.clientX, e.clientY);
+  if (!modalOpen()) moreMenu(e.clientX, e.clientY);
+});
+function cardMenu(i, x, y) {
+  const c = card(i), ids = targets(i), s = whose(c), bf = c.z === 'battlefield', d = def(c), n = ids.length > 1 ? ' (' + ids.length + ')' : '';
+  const to = (z, label, key, extra) => (c.z !== z || extra ? [label + n, key, () => move(ids, z, extra)] : false);
+  if (!st().started) return;
+  menu(x, y, [
+    bf && [c.tapped ? 'Untap' + n : 'Tap' + n, 'T', () => act({ t: 'tap', ids: ids, val: !c.tapped, seat: s })],
+    !bf && c.z !== 'stack' && [rowOf(f(c)) === 2 ? 'Play' : 'Cast', '', () => play(i)],
+    !bf && c.z !== 'stack' && d.faces && ['Play ' + d.faces[1].name, '', () => play(i, 1)],
+    !bf && c.z !== 'stack' && isPermanent(f(c)) && ['Put onto the battlefield' + n, 'B', () => move(ids, 'battlefield')],
+    !bf && c.z !== 'stack' && ['Put onto the battlefield tapped' + n, '', () => move(ids, 'battlefield', { tapped: true })],
+    !bf && c.z !== 'stack' && ['Play face down', 'V', () => move(ids, 'battlefield', { down: true })],
+    c.z === 'stack' && ['Resolve', 'Space', () => act({ t: 'resolve', id: i, seat: s })],
+    null,
+    bf && ['Add +1/+1 counter' + n, '+', () => count(ids, '+1/+1', 1)], bf && ['Remove +1/+1 counter' + n, '\u2212', () => count(ids, '+1/+1', -1)], bf && ['Counters\u2026', 'O', () => counters(ids)], bf && ['Change power/toughness\u2026', '', () => modPt(ids)],
+    null,
+    bf && (c.att ? ['Detach', 'A', () => act({ t: 'detach', ids: ids, seat: s })] : ['Attach to\u2026', 'A', () => startAim(i)]), d.faces && bf && ['Turn over' + n, 'F', () => act({ t: 'flip', ids: ids, seat: s })], bf && [(c.down ? 'Turn face up' : 'Turn face down') + n, 'V', () => act({ t: 'down', ids: ids, seat: s })],
+    (bf || c.z === 'stack') && ['Copy' + n, 'X', () => act({ t: 'copy', ids: ids, seat: s })], bf && [c.frozen ? 'Untaps normally' : 'Doesn\u2019t untap' + n, '', () => act({ t: 'freeze', ids: ids, seat: s })],
+    bf && st().seats.filter(q => q.kind === 'deck').length > 1 && ['Give control\u2026', '', () => give(ids)],
+    null,
+    to('hand', 'To hand', 'H'), to('graveyard', bf ? 'To graveyard' : c.z === 'hand' ? 'Discard' : 'To graveyard', 'G'), to('exile', 'Exile', 'E'), to('library', 'Top of library', 'L', { pos: 0 }), to('library', 'Bottom of library', 'K', { pos: 'bottom' }), ['Into library, from the top\u2026', '', () => ask('How many cards from the top?', 2, v => move(ids, 'library', { pos: Math.max(0, v - 1) }))],
+    (c.cmd || d.type && /Legendary/.test(d.type)) && to('command', 'To command zone', 'C'),
+    c.cmd && null, c.cmd && ['Commander tax +2', '', () => act({ t: 'tax', id: i, d: 1, seat: c.o })], c.cmd && ['Commander tax \u22122', '', () => act({ t: 'tax', id: i, d: -1, seat: c.o })]
+  ].filter(q => q !== false && q !== undefined && q !== ''));
+}
+const count = (ids, name, d) => act({ t: 'counter', ids: ids, name: name, d: d, seat: whose(card(ids[0])) });
+function startAim(i) { closeMenu(); aim = i; render(); toast('Click the card to attach it to. Esc to stop.'); }
+function give(ids) { const c = card(ids[0]); const m = modal('<h2>Give control to</h2><div class="row">' + st().seats.map((q, p) => (q.kind === 'deck' && p !== c.c ? '<button data-do="to" data-p="' + p + '">' + esc(q.name) + '</button>' : '')).join('') + '</div>', { to: b => { closeModal(); act({ t: 'control', ids: ids, to: +b.dataset.p }); } }); return m; }
+function libraryMenu(x, y) {
+  menu(x, y, [['Draw', 'D', () => act({ t: 'draw', seat: me })], ['Draw several\u2026', '', () => ask('Draw how many?', 7, n => act({ t: 'draw', n: n, seat: me }))], null, ['Look at the top\u2026', 'Y', look], ['Search', '/', () => view(me, 'library')], ['Shuffle', 'S', () => act({ t: 'shuffle', seat: me })], null,
+    ['Mill\u2026', 'M', mill], ['Exile from the top\u2026', '', () => ask('Exile how many?', 1, n => act({ t: 'mill', n: n, to: 'exile', seat: me }))], ['Put the top card onto the battlefield', '', () => { const i = my().library[0]; if (i) act({ t: 'move', ids: [i], to: 'battlefield', seat: me }); }]]);
+}
+const mill = () => ask('Mill how many?', 1, n => act({ t: 'mill', n: n, seat: me }));
+function moreMenu(x, y) {
+  const flip = k => () => { opt[k] = !opt[k]; localStorage.setItem('gf_opts', JSON.stringify(opt)); toast(k === 'stackAll' ? (opt[k] ? 'Every spell now waits on the stack.' : 'Permanents now resolve right away.') : opt[k] ? 'Turns now stop at upkeep.' : 'Turns now go straight to main phase.'); };
+  menu(x, y, [['Untap everything', 'U', () => act({ t: 'untapAll', seat: me })], ['Make tokens\u2026', 'W', tokens], ['Find any card\u2026', '', () => tokens(true)], ['Add a counter to yourself\u2026', '', () => askText('Counter name', 'Energy', n => act({ t: 'seatCounter', name: n, d: 1, seat: me }))], null,
+    ['Roll a d20', 'R', () => roll(20)], ['Roll a d6', '', () => roll(6)], ['Roll another die\u2026', '', () => ask('How many sides?', 12, roll)], ['Flip a coin', '', () => roll(2)], null,
+    [(opt.stackAll ? '\u2713 ' : '') + 'Use the stack for every spell', '', flip('stackAll')], [(opt.stopAtUpkeep ? '\u2713 ' : '') + 'Stop at upkeep each turn', '', flip('stopAtUpkeep')], null, ['Restart this game\u2026', '', restart], ['Keyboard shortcuts', '?', help]]);
+}
+function roll(n) { if (n < 2) return; act({ t: 'roll', sides: n, seat: me }); toast(st().log[st().log.length - 1].text); }
+
+/* ---------- dialogs ---------- */
+function ask(q, v, fn) { const m = modal('<h2>' + esc(q) + '</h2><form><input type="number" min="1" max="999" value="' + v + '" autofocus></form><div class="row"><button class="go" data-do="ok">OK</button><button data-do="close">Cancel</button></div>', { ok }); const inp = $('input', m); inp.select(); function ok() { const n = Math.floor(+inp.value); closeModal(); if (n > 0) fn(n); } $('form', m).onsubmit = e => { e.preventDefault(); ok(); }; }
+function askText(q, v, fn) { const m = modal('<h2>' + esc(q) + '</h2><form><input value="' + esc(v) + '" maxlength="24" autofocus></form><div class="row"><button class="go" data-do="ok">OK</button><button data-do="close">Cancel</button></div>', { ok }); const inp = $('input', m); inp.select(); function ok() { const n = inp.value.trim(); closeModal(); if (n) fn(n); } $('form', m).onsubmit = e => { e.preventDefault(); ok(); }; }
+function counters(ids) {
+  const draw = () => { const have = card(ids[0]) ? card(ids[0]).counters : {}; return [...new Set(COUNTERS.concat(Object.keys(have)))].map(n => '<div class="row" style="justify-content:space-between"><span>' + esc(n) + '</span>' + num(n, have[n] || 0, 'data-do="c" data-n="' + esc(n) + '" data-v="-1"', 'data-do="c" data-n="' + esc(n) + '" data-v="1"') + '</div>').join(''); };
+  const m = modal('<h2>Counters</h2><div id="cl" style="display:grid;gap:7px">' + draw() + '</div><div class="row"><input id="cn" placeholder="Another kind" maxlength="24" style="flex:1;width:auto"><button data-do="new">Add</button></div><button class="go" data-do="close">Done</button>', { c: b => { count(ids, b.dataset.n, +b.dataset.v); $('#cl', m).innerHTML = draw(); }, new: () => { const n = $('#cn', m).value.trim(); if (n) { count(ids, n, 1); $('#cl', m).innerHTML = draw(); $('#cn', m).value = ''; } } });
+}
+function modPt(ids) { const s = whose(card(ids[0])); const m = modal('<h2>Change power/toughness</h2><p class="soft">For effects like \u201cgets +3/+3\u201d. Remove it when it wears off.</p><div class="row"><label style="flex:1">Power<input id="mp" type="number" value="1" autofocus></label><label style="flex:1">Toughness<input id="mq" type="number" value="1"></label></div><div class="row"><button class="go" data-do="ok">Apply</button><button data-do="clr">Remove changes</button><button data-do="close">Cancel</button></div>', { ok: () => { const a = +$('#mp', m).value || 0, b = +$('#mq', m).value || 0; closeModal(); act({ t: 'mod', ids: ids, p: a, q: b, seat: s }); }, clr: () => { closeModal(); act({ t: 'clearMod', ids: ids, seat: s }); } }); }
+/** Every card in a zone, live: it follows moves made from here. The library is listed by name, so its order stays unknown. */
+function view(p, z) {
+  const lib = z === 'library';
+  const m = modal('<h2></h2><input id="vq" placeholder="Filter by name, type or text" autofocus autocomplete="off"><div class="grid"></div><p class="soft">Right-click a card, or point at it and press a key: ' + '<kbd>H</kbd> hand, <kbd>B</kbd> battlefield, <kbd>G</kbd> graveyard, <kbd>E</kbd> exile.</p><div class="row">' + (lib ? '<button class="go" data-do="shuf">Shuffle and close</button>' : '') + '<button data-do="close">Close</button></div>', { shuf: () => { closeModal(); act({ t: 'shuffle', seat: p }); } }, { onclose: () => { viewer = null; } });
+  m.style.width = '1000px'; const q = $('#vq', m);
+  viewer = () => {
+    const w = q.value.toLowerCase(); let l = st().seats[p][z].slice(); $('h2', m).textContent = st().seats[p].name + '\u2019s ' + ZONE_NAMES[z] + ' (' + l.length + ')';
+    if (lib) l.sort((a, b) => String(def(card(a)).name).localeCompare(def(card(b)).name)); else l.reverse();
+    if (w) l = l.filter(i => { const d = def(card(i)); return (d.name + ' ' + d.type + ' ' + d.text).toLowerCase().includes(w); });
+    $('.grid', m).replaceChildren(...l.map(i => cardEl(i, true)));
+  };
+  q.oninput = viewer; viewer();
+}
+function look() {
+  ask('Look at how many cards?', 1, n => {
+    const ids = my().library.slice(0, n), to = {}; if (!ids.length) return toast('Your library is empty.'); ids.forEach(i => { to[i] = 'top'; });
+    const m = modal('<h2>Top of your library</h2><p class="soft">The first card is on top. Use the arrows to change the order.</p><div class="grid" data-nomenu></div><div class="row"><button class="go" data-do="ok">Done</button><button data-do="bot">Rest on the bottom</button></div>', {
+      l: b => swap(+b.dataset.k, -1), r: b => swap(+b.dataset.k, 1), bot: () => { ids.forEach(i => { if (to[i] === 'top') to[i] = 'bottom'; }); draw(); },
+      ok: () => { const a = { t: 'arrange', n: ids.length, seat: me }; ids.forEach(i => { (a[to[i]] = a[to[i]] || []).push(i); }); closeModal(); act(a); }
+    }, { stay: true });
+    const swap = (k, d) => { if (ids[k + d]) { [ids[k], ids[k + d]] = [ids[k + d], ids[k]]; draw(); } };
+    const draw = () => { $('.grid', m).replaceChildren(...ids.map((i, k) => { const w = document.createElement('div'); w.className = 'look'; w.append(cardEl(i, true)); w.insertAdjacentHTML('beforeend', '<select aria-label="Where it goes">' + [['top', 'Keep on top'], ['bottom', 'Bottom'], ['hand', 'Hand'], ['graveyard', 'Graveyard'], ['exile', 'Exile'], ['battlefield', 'Battlefield']].map(o => '<option value="' + o[0] + '"' + (to[i] === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select><div class="row"><button data-do="l" data-k="' + k + '" aria-label="Move earlier">\u2190</button><button data-do="r" data-k="' + k + '" aria-label="Move later">\u2192</button></div>'); $('select', w).onchange = e => { to[i] = e.target.value; }; return w; })); };
+    draw();
+  });
+}
+function tokens(any) {
+  any = any === true; const own = (G.toks[me] || []).map(i => G.defs[i]).filter(Boolean); let list = own;
+  const m = modal('<h2>' + (any ? 'Find any card' : 'Make tokens') + '</h2><form class="row"><input id="tq" placeholder="' + (any ? 'Search all of Magic' : 'Search every token, such as soldier or treasure') + '" autofocus autocomplete="off" style="flex:1;width:auto"><button>Search</button><label class="row" style="width:130px;flex-wrap:nowrap">How many<input id="tn" type="number" min="1" max="100" value="1" style="margin:0"></label></form><div class="grid" data-nomenu></div><p class="soft" id="ts"></p><div class="row"><label class="tick"><input type="checkbox" id="tt"> Tapped</label><button data-do="close">Close</button></div>', {
+    mk: b => { const d = list[+b.dataset.k]; G.defs[d.id] = d; act({ t: 'token', def: d.id, n: Math.floor(+$('#tn', m).value) || 1, tapped: $('#tt', m).checked, seat: me }); closeModal(); } });
+  m.style.width = '900px';
+  const draw = t => { $('.grid', m).innerHTML = list.map((d, k) => '<button class="card" style="padding:0;border:0" data-do="mk" data-k="' + k + '" data-def="' + esc(d.id) + '" aria-label="' + esc(d.name) + '">' + (d.img ? '<img src="' + esc(d.img) + '" alt="' + esc(d.name) + '">' : esc(d.name)) + '</button>').join(''); $('#ts', m).textContent = t; };
+  draw(any ? '' : own.length ? 'Tokens your deck makes. Click one to make it.' : 'No known tokens for this deck. Search for one.');
+  $('form', m).onsubmit = async e => { e.preventDefault(); const q = $('#tq', m).value.trim(); if (!q) { list = any ? [] : own; return draw(''); } $('#ts', m).textContent = 'Searching\u2026'; try { list = await searchCards(q, !any); draw(list.length ? 'Click one to make it.' : 'Nothing found.'); } catch (err) { $('#ts', m).textContent = 'The search didn\u2019t work. ' + err.message; } };
+}
+/** Opening hands: keep, or mulligan and put cards back (London mulligan; the first one is free in Commander with more than two players or on your own). */
+function opening() {
+  const p = st().seats.findIndex((s, k) => s.kind === 'deck' && !s.kept); if (p < 0) return; focus(p);
+  const S = my(), free = st().format === 'commander' && st().seats.length !== 2 ? 1 : 0, owe = Math.min(7, Math.max(0, S.mulls - free)), back = new Set();
+  const m = modal('<h2>' + (st().seats.filter(x => x.kind === 'deck').length > 1 ? esc(S.name) + ': o' : 'O') + 'pening hand</h2><p class="soft">' + (owe ? 'If you keep, click ' + owe + (owe === 1 ? ' card' : ' cards') + ' to put on the bottom first.' : S.mulls ? 'That mulligan was free, so you keep all seven.' : 'Keep these seven, or shuffle them back for a new hand.') + '</p><div class="grid hands"></div><div class="row"><button class="go" data-do="keep">Keep</button><button data-do="mull">Mulligan</button><button class="plain" data-do="out">Back to decks</button></div>', {
+    keep: () => { closeModal(); act({ t: 'keep', seat: p, ids: [...back], stopAtUpkeep: opt.stopAtUpkeep }); if (st().started) focus(st().turn.seat); else opening(); }, mull: () => { closeModal(); act({ t: 'mulligan', seat: p }); opening(); }, out: () => { closeModal(); leave(); }
+  }, { stay: true });
+  const go = $('[data-do=keep]', m), upd = () => { go.disabled = back.size !== owe; }; upd();
+  S.hand.forEach(i => { const e = cardEl(i, true); delete e.dataset.i; e.tabIndex = 0; e.onmouseenter = () => preview(i); e.onclick = () => { if (!owe) return; if (back.has(i)) back.delete(i); else if (back.size < owe) back.add(i); e.classList.toggle('sel', back.has(i)); upd(); }; e.onkeydown = ev => { if (ev.key === 'Enter') e.onclick(); }; $('.grid', m).append(e); });
+}
+function restart() {
+  modal('<h2>Restart this game?</h2><p class="soft">Every deck is shuffled again and you get new opening hands.</p><div class="row"><button class="go" data-do="ok">Restart</button><button data-do="close">Cancel</button></div>', { ok: async () => {
+    closeModal(); const { newGame } = await import('./engine.js'), s = st(), first = Object.values(s.cards).filter(c => !c.token);
+    const seats = s.seats.map((x, p) => ({ name: x.name, kind: x.kind, deck: { commanders: first.filter(c => c.o === p && c.cmd).map(c => c.d), main: first.filter(c => c.o === p && !c.cmd).map(c => c.d) } }));
+    openTable({ state: newGame(seats, { format: s.format, life: s.startLife, skipFirstDraw: s.skipFirstDraw, seed: crypto.getRandomValues(new Int32Array(1))[0] }), defs: G.defs, toks: G.toks }, leave);
+  } });
+}
+function help() {
+  const k = [['D', 'Draw'], ['N', 'Next turn'], ['P', 'Next phase'], ['Space', 'Resolve the top of the stack'], ['U', 'Untap everything'], ['S', 'Shuffle'], ['Y', 'Look at the top cards'], ['/', 'Search your library'], ['M', 'Mill'], ['W', 'Make tokens'], ['R', 'Roll a d20'], ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Esc', 'Clear selection'],
+    ['T', 'Tap or untap'], ['H', 'To hand'], ['B', 'To battlefield'], ['G', 'To graveyard'], ['E', 'Exile'], ['L', 'Top of library'], ['K', 'Bottom of library'], ['C', 'To command zone'], ['+ \u2212', '+1/+1 counters'], ['O', 'Other counters'], ['A', 'Attach or detach'], ['F', 'Turn over'], ['V', 'Face down'], ['X', 'Copy']];
+  modal('<h2>Keyboard shortcuts</h2><p class="soft">From T on, they act on the card you\u2019re pointing at, or on all selected cards. Drag a box, or Shift-click, to select.</p><div class="keys">' + k.map(x => '<div><span>' + esc(x[1]) + '</span><kbd>' + esc(x[0]) + '</kbd></div>').join('') + '</div><button class="go" data-do="close">Close</button>');
+}
+
+/* ---------- keys ---------- */
+document.addEventListener('keydown', e => {
+  if (!$('.table')) { if (e.key === 'Escape' && modalOpen()) closeModal(); return; }
+  if (e.key === 'Escape') { closeMenu(); if (modalOpen()) { if (!modalStays()) closeModal(); return; } aim = null; sel.clear(); return render(); }
+  // while a dialog is open only the card keys work, and only when you aren't typing
+  if (e.target.matches('textarea, select') || (e.target.matches('input') && !(viewer && hover && e.target.value === '' && /^[hbge]$/i.test(e.key)))) return;
+  const key = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) { if (modalOpen()) return; if (key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); } if (key === 'y') { e.preventDefault(); redo(); } return; }
+  if (e.altKey || !st().started) return;
+  const c = hover && card(hover), ids = c ? targets(hover) : [...sel], on = ids.length && card(ids[0]), s = on && whose(on), bf = on && on.z === 'battlefield';
+  const cardKeys = on && { h: () => move(ids, 'hand'), g: () => move(ids, 'graveyard'), e: () => move(ids, 'exile'), b: () => on.z !== 'battlefield' && move(ids, 'battlefield'), l: () => move(ids, 'library', { pos: 0 }), k: () => move(ids, 'library', { pos: 'bottom' }), c: () => move(ids, 'command'),
+    t: () => bf && act({ t: 'tap', ids: ids, seat: s }), '+': () => bf && count(ids, '+1/+1', 1), '=': () => bf && count(ids, '+1/+1', 1), '-': () => bf && count(ids, '+1/+1', -1), o: () => bf && counters(ids), a: () => bf && (on.att ? act({ t: 'detach', ids: ids, seat: s }) : startAim(ids[0])),
+    f: () => bf && act({ t: 'flip', ids: ids, seat: s }), v: () => (bf ? act({ t: 'down', ids: ids, seat: s }) : move(ids, 'battlefield', { down: true })), x: () => (bf || on.z === 'stack') && act({ t: 'copy', ids: ids, seat: s }) };
+  if (cardKeys && cardKeys[key] && (!modalOpen() || (viewer && /^[hbgelk]$/.test(key)))) { e.preventDefault(); return cardKeys[key](); }
+  if (modalOpen()) return;
+  const keys = { d: () => act({ t: 'draw', seat: me }), n: nextTurn, p: nextPhase, u: () => act({ t: 'untapAll', seat: me }), s: () => act({ t: 'shuffle', seat: me }), y: look, '/': () => view(me, 'library'), m: mill, w: () => tokens(), r: () => roll(20), '?': help, ' ': () => act({ t: 'resolve', seat: me }) };
+  if (keys[key] && !(key === ' ' && e.target.matches('button'))) { e.preventDefault(); keys[key](); }
+});
