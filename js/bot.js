@@ -104,7 +104,7 @@ function removal(s, defs, p, picky, among, instant) {
   });
   return out && out.act;
 }
-const kindFits = (what, type) => !what || (what === 'noncreature' ? !/creature/i.test(type) : what === 'nonland' ? !/land/i.test(type) : what === 'historic' ? /legendary|artifact|saga/i.test(type) : what === 'permanent' || what.split(/ or |, /).some(w => type.toLowerCase().includes(w.replace(/^(other|nontoken) /, ''))));
+export const kindFits = (what, type) => !what || (what === 'noncreature' ? !/creature/i.test(type) : what === 'nonland' ? !/land/i.test(type) : what === 'historic' ? /legendary|artifact|saga/i.test(type) : what === 'permanent' || what.split(/ or |, /).some(w => type.toLowerCase().includes(w.replace(/^(other|nontoken) /, ''))));
 /** A counterspell for the spell on top of the stack, or null. Also asked before a player's permanent resolves on its own. */
 export function counterFor(s, defs, id) {
   const c = s.cards[id]; if (!c || !isHuman(s.seats[c.c])) return null;

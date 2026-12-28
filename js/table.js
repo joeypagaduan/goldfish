@@ -5,7 +5,9 @@ import { think, counterFor, weakest } from './bot.js';
 import { searchCards } from './cards.js';
 import { setKv } from './decks.js';
 import { opt, keepOpts, openSettings } from './settings.js';
-import { snapshot, glide, fly, pop, riffle, bump, dragGhost } from './motion.js';
+import { answer, noBlocks } from './answers.js';
+import { counterDie, throwDie } from './dice.js';
+import { snapshot, glide, fly, pop, riffle, bump, dragGhost, spotlight, showing } from './motion.js';
 
 const app = $('#app');
 const COLORS = [['W', '#f3ecd0'], ['U', '#7cc0ee'], ['B', '#b3a5b8'], ['R', '#f0826a'], ['G', '#79c795'], ['C', '#c9ced0']];
@@ -17,6 +19,7 @@ const svg = d => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const COUNTERS = ['+1/+1', '-1/-1', 'loyalty', 'charge', 'lore', 'time', 'shield', 'stun'];
 // opponents that play themselves: the pause before their next move, whether they're held, and whether you're ending your turn
 let botT = null, held = false, ending = false, skip = false, calm = 0, asked = '', coming = null, atk = null, pick = null;
+let star = null, why = ''; // the card just played, and what you could respond with
 let shown = null, dropped = null; // what the last redraw showed, and where a dragged card was let go
 let G = null, past = [], future = [], me = 0, sel = new Set(), hover = null, aim = null, els = {}, leave = null, saveT = null, viewer = null;
 const st = () => G.state, card = i => st().cards[i], def = c => G.defs[c.d] || {}, f = c => faceOf(def(c), c), my = () => st().seats[me];
@@ -35,10 +38,10 @@ export function openTable(game, onLeave) {
 /* ---------- doing things ---------- */
 /** auto: an opponent's move. Undo goes back to your own last decision, not through each of theirs. */
 function act(a, auto) {
-  const before = st(), next = [].concat(a).reduce((x, y) => reduce(x, y, G.defs), before);
+  const before = st(), hit = [].concat(a).find(x => (x.t === 'cast' && !x.down) || (x.t === 'move' && x.to === 'battlefield' && !x.down && (x.ids || []).length === 1 && /^(hand|command)$/.test((before.cards[x.ids[0]] || {}).z))), next = [].concat(a).reduce((x, y) => reduce(x, y, G.defs), before);
   if (next === before) return false;
   if (!auto) { past.push(before); if (past.length > 150) past.shift(); future = []; }
-  G.state = next; after(); if (a.t === 'shuffle' && a.seat === me) riffle($('[data-pile="library"]')); news(before, next); return true;
+  star = hit ? hit.id || hit.ids[0] : null; G.state = next; after(); star = null; if (a.t === 'shuffle' && a.seat === me) riffle($('[data-pile="library"]')); news(before, next); return true;
 }
 function after() {
   sel = new Set([...sel].filter(i => card(i))); if (hover && !card(hover)) hover = null;
@@ -61,16 +64,30 @@ function over(title, text) {
 /** Works out what the opponents do next, and does it after a short pause you can stop. */
 function plan() {
   clearTimeout(botT); const s = st(); if (isHuman(s.seats[s.turn.seat]) && !ending) skip = false;
-  coming = think(s, G.defs, { ending: ending, all: !opt.mine && !skip }); mood(); asking();
+  coming = think(s, G.defs, { ending: ending, all: !opt.mine && !skip }); easy(s); mood(); asking(); note();
   const now = waiting(); if (now && now !== asked) calm = Date.now() + 450; asked = now; // a new question: a key or click meant for the last one doesn't answer it
-  if (!coming || held || coming.ask) return;
+  if (!coming || held || (coming.ask && !coming.auto)) return;
   botT = setTimeout(function go() {
     if (!$('.table') || !coming || held) return;
-    if (modalOpen() || !$('#menu').hidden || drag) { botT = setTimeout(go, 300); return; } // you're in the middle of something
+    if (modalOpen() || !$('#menu').hidden || drag || showing() || (coming.auto && document.activeElement && document.activeElement.matches('[data-dmg]'))) { botT = setTimeout(go, 300); return; } // you're in the middle of something
     const turn = st().turn.seat, mine = () => { const p = st().turn.seat; if (p !== turn && isHuman(st().seats[p])) focus(p); }; // you may be playing more than one deck
     if (coming.next) { ending = false; act({ t: 'nextTurn', stopAtUpkeep: opt.stopAtUpkeep, manualDraw: opt.manualDraw }, true); return mine(); }
     const o = { stopAtUpkeep: opt.stopAtUpkeep, manualDraw: opt.manualDraw }; act([].concat(coming.act).map(x => (x.t === 'nextTurn' ? Object.assign({}, x, o) : x)), true); mine();
   }, coming.ms * [2.6, 1.7, .6][opt.pace]);
+}
+/** Nothing you could respond with? Then their spell, trigger or attack is only shown for a while. */
+function easy(s) {
+  why = ''; const top = s.stack.length ? card(s.stack[s.stack.length - 1]) : null, asks = coming && coming.ask, spell = !coming && top && s.seats[top.c].bot, fight = !coming && !top && s.combat && s.combat.step === 'damage' && s.seats[s.combat.seat].bot;
+  if (!asks && !spell && !fight) return;
+  s.seats.forEach((x, p) => { if (!why && isHuman(x) && !x.lost) why = answer(s, G.defs, p, spell ? top : null, fight); });
+  if (!opt.auto || why) return;
+  if (asks) Object.assign(coming, { auto: true, ms: 1500 }); else if (spell) coming = { who: top.c, act: { t: 'resolve', id: top.i, seat: top.c }, ms: 1500, auto: true }; else if (noBlocks(s, G.defs)) coming = { who: s.combat.seat, act: { t: 'damage', seat: s.combat.seat }, ms: 2200, auto: true };
+}
+/** Says on the question itself why the game stopped, or that it's about to carry on. */
+function note() {
+  document.querySelectorAll('.note').forEach(x => x.remove()); if (!waiting()) return;
+  const box = $('.stack.ask') || $('.stack') || $('#ft .bar'), auto = coming && coming.auto && !held; if (!box || (!auto && !why)) return;
+  const d = document.createElement('div'); d.className = 'note' + (auto ? ' auto' : ''); d.innerHTML = auto ? '<span>No responses</span><button data-do="wait">Wait</button><i style="animation-duration:' + coming.ms * [2.6, 1.7, .6][opt.pace] + 'ms"></i>' : '<span>You have ' + esc(why) + '</span>'; box.append(d);
 }
 /** What the game is waiting for you to answer, as a name for it, or '' when nothing is. */
 function waiting() { const s = st(), top = s.stack[s.stack.length - 1]; return coming && coming.ask ? coming.act.key : top && s.seats[card(top).c].bot ? top : s.combat && s.combat.step === 'damage' && s.seats[s.combat.seat].bot ? 'fight' + s.clock : ''; }
@@ -121,10 +138,10 @@ function focus(p) { if (me === p || !isHuman(st().seats[p])) return; me = p; sel
 function cardEl(i, fresh) {
   const c = card(i), x = f(c); let el = !fresh && els[i];
   if (!el) { el = document.createElement('div'); el.dataset.i = i; if (!fresh) els[i] = el; }
-  const pt = c.z === 'battlefield' ? ptOf(c, def(c)) : null, tags = Object.entries(c.counters).map(([k, v]) => '<span>' + esc(k === '+1/+1' || k === '-1/-1' ? k + ' \u00d7' + v : v + ' ' + k) + '</span>').join('') + (c.dmg ? '<span class="hurt">' + c.dmg + ' damage</span>' : '') + (c.frozen ? '<span class="stay">stays tapped</span>' : '');
-  const key = [c.d, c.face, c.down, tags, pt && pt.p + '/' + pt.q, c.o === me].join('|');
+  const pt = c.z === 'battlefield' ? ptOf(c, def(c)) : null, dice = Object.entries(c.counters), was = el._dice || {}, tags = dice.map(([k, v]) => counterDie(k, v, !fresh && el._key && was[k] !== v)).join('') + (c.dmg ? '<span class="hurt">' + c.dmg + ' damage</span>' : '') + (c.frozen ? '<span class="stay">stays tapped</span>' : '');
+  const key = [c.d, c.face, c.down, dice.join(), c.dmg, c.frozen, pt && pt.p + '/' + pt.q, c.o === me].join('|');
   if (el._key !== key) {
-    el._key = key;
+    el._key = key; el._dice = Object.assign({}, c.counters);
     const show = !c.down || c.o === me;
     el.innerHTML = (show ? (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '" draggable="false">' : '<div class="noimg"><b>' + esc(x.name) + '</b><br>' + esc(x.type) + '</div>') : '') + (tags ? '<div class="tags">' + tags + '</div>' : '') + (pt && (pt.changed || c.down) ? '<div class="pt' + (pt.changed ? ' changed' : '') + '">' + esc(pt.p + '/' + pt.q) + '</div>' : '');
   }
@@ -163,7 +180,7 @@ function fight() {
     '<button class="plain" data-do="nofight" title="For a fog, or if the attack is called off">No damage</button><button class="go" data-do="damage" title="Space">' + (block ? (cb.atk.some(a => a.by.length) ? 'Block and take it' : 'No blocks') : 'Deal damage') + '</button>';
   box.append(lanes, bar);
 }
-const strike = () => { const o = {}; document.querySelectorAll('[data-dmg]').forEach(x => { if (x.value !== '' && x.value !== x.dataset.was) o[x.dataset.dmg] = Math.max(0, Math.floor(+x.value)); }); pick = null; act({ t: 'damage', seat: st().combat.seat, over: o }); };
+const strike = () => { const o = {}; document.querySelectorAll('[data-dmg]').forEach(x => { if (x.value !== '' && x.value !== x.dataset.was) o[x.dataset.dmg] = Math.max(0, Math.floor(+x.value)); }); pick = null; held = false; act({ t: 'damage', seat: st().combat.seat, over: o }); };
 /** Puts one of your creatures in front of an attacker, checking what the app can check. */
 function blockWith(i, on) {
   const b = card(i), a = card(on); pick = null; if (!a || !b) return render();
@@ -213,13 +230,14 @@ const short = c => def(c).name.split(/[, ]/)[0];
 const chip = (label, title, v, d) => '<span class="chip' + (v ? ' has' : '') + '"><span>' + esc(label) + '</span>' + num(title, v, d + ' data-v="-1"', d + ' data-v="1"') + '</span>';
 const dot = p => '<button class="dot" data-do="color" data-p="' + p + '" aria-label="Change ' + esc(st().seats[p].name) + '\u2019s table color" title="Change table color"></button>';
 function render() {
+  if (hover && !(card(hover) && card(hover).z === 'battlefield')) { const o = $('#cbar'); if (o) o.remove(); const z = $('#bigcard'); if (z) z.remove(); }
   const s = st(), T = s.turn, S = my(), decks = s.seats.filter(x => x.kind === 'deck').length, undrawn = drawWaiting(s);
   // the same player's table as last time: cards can travel from where they were
   const from = shown && shown.me === me && shown.G === G ? snapshot(els, i => (shown.s.cards[i] || {}).z) : null;
   if (from && dropped) dropped.ids.forEach(i => { const f = from.get(i); if (f) Object.assign(f, dropped.at); }); dropped = null;
   $('.table').style.cssText = tint(me); if (s.started) led();
   $('#tp').innerHTML = '<button class="plain" data-do="home">' + svg('M15 5l-7 7 7 7') + 'Decks</button><div class="turn" style="' + tint(T.seat) + '"><b>' + (s.started ? 'Turn ' + T.n : 'Opening hands') + '</b>' + (s.started && decks > 1 ? '<span>' + esc(s.seats[T.seat].name) + '</span>' : '') + '</div><div class="phases">' + PHASES.map(x => '<button data-do="phase" data-v="' + x[0] + '" class="' + (x[0] === T.phase ? 'on' : '') + '"' + (x[0] === T.phase ? ' aria-current="step"' : '') + '>' + x[1] + '</button>').join('') + '</div>' +
-    '<button class="icon" data-do="undo"' + (past.length ? '' : ' disabled') + ' title="Undo (Ctrl+Z)" aria-label="Undo">' + svg('M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3') + '</button><button class="icon" data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Redo (Ctrl+Y)" aria-label="Redo">' + svg('M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3') + '</button><button class="plain" data-do="tokens" title="W">Tokens</button><button class="plain" data-do="more">More</button><button class="go" id="nx" data-do="next">Next turn</button>'; mood();
+    '<button class="icon" data-do="undo"' + (past.length ? '' : ' disabled') + ' title="Undo (Ctrl+Z)" aria-label="Undo">' + svg('M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3') + '</button><button class="icon" data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Redo (Ctrl+Y)" aria-label="Redo">' + svg('M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3') + '</button><button class="plain" data-do="dice" title="Dice and coins (R rolls a d20)">Dice</button><button class="plain" data-do="tokens" title="W">Tokens</button><button class="plain" data-do="more">More</button><button class="go" id="nx" data-do="next">Next turn</button>'; mood();
   const o = $('#ot'), others = s.seats.map((x, p) => p).filter(p => p !== me); if (T.seat !== me || T.phase !== 'combat') atk = null; o.className = 'others' + (others.some(p => s.seats[p].kind === 'deck') ? ' boards' : ''); o.hidden = !others.length;
   const myCmds = Object.values(s.cards).filter(c => c.cmd && c.o === me);
   o.replaceChildren(...others.map(p => {
@@ -263,6 +281,13 @@ function render() {
   shown = { me: me, s: s, G: G }; Object.keys(els).forEach(i => { if (!s.cards[i]) delete els[i]; });
   if (viewer) viewer();
 }
+const f_ = c => faceOf(def(c), c) || {};
+/** The moment a card is played: it takes the middle of the screen, then goes where it belongs. */
+function big(i, el, c, from) {
+  const x = f_(c), yours = isHuman(st().seats[c.c]), land = rowOf(x) === 2, pips = [...new Set(String(x.cost || '').match(/[WUBRG]/g) || [])].map(z => COLORS.find(y => y[0] === z)[1]);
+  spotlight(i, el, from, { ac: mat(c.c)[2], sparks: pips.length ? pips : [mat(c.c)[2]], chief: !!c.cmd, who: yours && c.c === me ? '' : st().seats[c.c].name, verb: c.cmd ? 'Commander' : land ? 'Land' : String(x.type || '').split(/ \u2014 | \/\/ /)[0].replace(/^Legendary /, ''), hold: (land ? .55 : 1) * (yours ? 520 : [1500, 1000, 450][opt.pace]),
+    stay: () => !!(coming && !held && (!coming.ask) && coming.act && coming.act.t === 'resolve' && coming.act.id === i) });
+}
 /** Plays the change from the last redraw to this one. */
 function travel(from, was) {
   const s = st(), size = { w: 60, rot: 0 };
@@ -275,6 +300,7 @@ function travel(from, was) {
       const to = c ? spot(c.z, whose(c)) : { x: f.x, y: f.y, w: f.w * .6, rot: 0 };
       if (to) fly(i, el, f, to, { vanish: true, delay: left++ * 20 }); return;
     }
+    if (i === star && b && b.z !== c.z && opt.show > (rowOf(f_(c)) === 2 ? 1 : 0)) return big(i, el, c, f || spot(b.z, b.o));
     if (f) { if (f.z === c.z) glide(el, f, 280, el._rot !== f.rot && c.z === 'battlefield' ? Math.min(tapped++, 12) * 14 : 0); else fly(i, el, f); return; }
     if (!b) return pop(el, Math.min(made++, 14) * 35);
     if (b.z === c.z && b.c === c.c) return; // uncovered when the card above it left
@@ -308,10 +334,10 @@ function click(e) {
     home: quit, hold: () => hold(!held), foe: () => { const r = b.getBoundingClientRect(); foeMenu(p, r.left, r.bottom + 4); },
     allow: () => allow(), stop: () => allow(true), skip: () => { skip = true; plan(); if (waiting()) toast('This one affects you: answer it first.'); },
     aimat: () => { atk.to = p; render(); }, noattack: () => act({ t: 'endCombat', seat: me }), allin: () => { my().battlefield.forEach(i => { const c = card(i); if (isCreature(c, def(c)) && !c.tapped && (c.since !== st().clock || has(c, def(c), 'haste'))) atk.m.set(i, atk.to); }); render(); },
-    attack: () => { const l = [...atk.m].map(([id, to]) => ({ id, to })); atk = null; const a = { t: 'attack', seat: me, list: l }; act(st().seats.some(x => x.bot && !x.lost) ? a : [a, { t: 'blocked', seat: me }]); }, damage: strike, nofight: () => act({ t: 'endCombat', seat: st().combat.seat }), undo, redo, next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
+    attack: () => { const l = [...atk.m].map(([id, to]) => ({ id, to })); atk = null; const a = { t: 'attack', seat: me, list: l }; act(st().seats.some(x => x.bot && !x.lost) ? a : [a, { t: 'blocked', seat: me }]); }, damage: strike, nofight: () => act({ t: 'endCombat', seat: st().combat.seat }), undo, redo, dice: () => { const r = b.getBoundingClientRect(); diceMenu(r.left, r.bottom + 4); }, next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
     phase: () => !theirs() && !st().combat && act({ t: 'phase', to: v, seat: st().turn.seat, manualDraw: opt.manualDraw }), color: () => colors(p), life: () => act({ t: 'life', seat: p, d: +v }), poison: () => act({ t: 'seatCounter', name: 'Poison', seat: p, d: +v }), pcount: () => act({ t: 'seatCounter', name: b.dataset.n, seat: me, d: +v }),
     cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1 }), draw: () => { if (st().started) act({ t: 'draw', seat: me }); }, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }),
-    resolve: () => { held = false; act({ t: 'resolve', seat: me }); }, counterspell: () => { const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
+    wait: () => hold(true), resolve: () => { held = false; act({ t: 'resolve', seat: me }); }, counterspell: () => { held = false; const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
   })[b.dataset.do]();
 }
 function clickCard(i, e) {
@@ -360,7 +386,7 @@ function endDrag() { document.querySelectorAll('.over').forEach(x => x.classList
 document.addEventListener('pointerup', e => { drop(e); settle(); });
 function drop(e) {
   const d = drag; if (!d) return;
-  if (!d.on) { drag = null; if (d.box) { if (aim) { aim = null; render(); } sel.clear(); marks(); } else clickCard(d.i, e); return; }
+  if (!d.on) { drag = null; if (d.box) { if (aim) { aim = null; render(); } sel.clear(); marks(); } else { const k = e.target.closest && e.target.closest('.cdie'); if (k && card(d.i) && card(d.i).z === 'battlefield' && !aim) count(targets(d.i), k.dataset.k, 1); else clickCard(d.i, e); } return; }
   if (d.box) {
     const r = d.m.getBoundingClientRect(); if (!e.shiftKey) sel.clear();
     document.querySelectorAll('.board .card').forEach(x => { const q = x.getBoundingClientRect(); if (q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top) sel.add(x.dataset.i); });
@@ -388,7 +414,9 @@ document.addEventListener('pointercancel', () => { endDrag(); settle(); });
 function settle() { const d = dropped; dropped = null; if (d) d.ids.forEach(i => { if (els[i] && els[i].isConnected) glide(els[i], d.at, 320); }); }
 document.addEventListener('pointerover', e => {
   if (!G || !$('.table') || (drag && drag.on)) return;
+  if (e.target.closest && e.target.closest('#cbar')) return; // still on that card
   const el = e.target.closest && e.target.closest('.card[data-i]'); hover = el && card(el.dataset.i) ? el.dataset.i : null; if (hover) preview(hover);
+  bar(); zoom();
   const t = e.target.closest && e.target.closest('[data-def]'); if (t && G.defs[t.dataset.def]) preview(null, G.defs[t.dataset.def]);
 });
 
@@ -398,6 +426,7 @@ document.addEventListener('contextmenu', e => {
   e.preventDefault(); if (drag) { endDrag(); settle(); }
   const el = e.target.closest('.card[data-i]'), m = e.target.closest('[data-do="mana"]');
   if (m) return act({ t: 'mana', seat: me, c: m.dataset.v, d: -1 });
+  const k = e.target.closest('.cdie'); if (k && el && card(el.dataset.i) && card(el.dataset.i).z === 'battlefield') return count(targets(el.dataset.i), k.dataset.k, -1);
   if (e.target.closest('.dlg [data-nomenu]')) return;
   if (el && card(el.dataset.i)) return cardMenu(el.dataset.i, e.clientX, e.clientY);
   if (e.target.closest('[data-pile="library"]')) return libraryMenu(e.clientX, e.clientY);
@@ -416,7 +445,7 @@ function cardMenu(i, x, y) {
     !bf && c.z !== 'stack' && ['Play face down', 'V', () => move(ids, 'battlefield', { down: true })],
     c.z === 'stack' && ['Resolve', 'Space', () => act({ t: 'resolve', id: i, seat: s })],
     null,
-    bf && ['Add +1/+1 counter' + n, '+', () => count(ids, '+1/+1', 1)], bf && ['Remove +1/+1 counter' + n, '\u2212', () => count(ids, '+1/+1', -1)], bf && ['Counters\u2026', 'O', () => counters(ids)], bf && ['Change power/toughness\u2026', '', () => modPt(ids)], bf && isCreature(c, d) && ['Deal damage to it\u2026', '', () => ask('How much damage?', 3, v => act({ t: 'hurt', ids: ids, n: v, seat: me }))],
+    bf && ['Add a ' + mainKind(c) + ' counter' + n, '+', () => count(ids, mainKind(c), 1)], bf && ['Remove a ' + mainKind(c) + ' counter' + n, '\u2212', () => count(ids, mainKind(c), -1)], bf && ['Counters\u2026', 'O', () => counters(ids)], bf && ['Change power/toughness\u2026', '', () => modPt(ids)], bf && isCreature(c, d) && ['Deal damage to it\u2026', '', () => ask('How much damage?', 3, v => act({ t: 'hurt', ids: ids, n: v, seat: me }))],
     null,
     bf && (c.att ? ['Detach', 'A', () => act({ t: 'detach', ids: ids, seat: s })] : ['Attach to\u2026', 'A', () => startAim(i)]), d.faces && bf && ['Turn over' + n, 'F', () => act({ t: 'flip', ids: ids, seat: s })], bf && [(c.down ? 'Turn face up' : 'Turn face down') + n, 'V', () => act({ t: 'down', ids: ids, seat: s })],
     (bf || c.z === 'stack') && ['Copy' + n, 'X', () => act({ t: 'copy', ids: ids, seat: s })], bf && [c.frozen ? 'Untaps normally' : 'Doesn\u2019t untap' + n, '', () => act({ t: 'freeze', ids: ids, seat: s })],
@@ -436,19 +465,53 @@ function libraryMenu(x, y) {
 }
 const mill = () => ask('Mill how many?', 1, n => act({ t: 'mill', n: n, seat: me }));
 function moreMenu(x, y) {
-  const flip = k => () => { opt[k] = !opt[k]; keepOpts(); if (k === 'mine') { plan(); return toast(opt.mine ? 'Opponents only stop for things that affect you.' : 'Opponents stop for you on every spell and attack.'); } toast(k === 'stackAll' ? (opt[k] ? 'Every spell now waits on the stack.' : 'Permanents now resolve right away.') : k === 'manualDraw' ? (opt[k] ? 'Every turn now waits for you to draw.' : 'After turn one, cards are drawn for you.') : opt[k] ? 'Turns now stop at upkeep.' : 'Turns no longer stop at upkeep.'); };
+  const flip = k => () => { opt[k] = !opt[k]; keepOpts(); if (k === 'auto') { plan(); return toast(opt.auto ? 'The game carries on when you can\u2019t respond.' : 'The game waits for you even when you can\u2019t respond.'); } if (k === 'mine') { plan(); return toast(opt.mine ? 'Opponents only stop for things that affect you.' : 'Opponents stop for you on every spell and attack.'); } toast(k === 'stackAll' ? (opt[k] ? 'Every spell now waits on the stack.' : 'Permanents now resolve right away.') : k === 'manualDraw' ? (opt[k] ? 'Every turn now waits for you to draw.' : 'After turn one, cards are drawn for you.') : opt[k] ? 'Turns now stop at upkeep.' : 'Turns no longer stop at upkeep.'); };
   menu(x, y, [['Untap everything', 'U', () => act({ t: 'untapAll', seat: me })], ['Make tokens\u2026', 'W', tokens], ['Find any card\u2026', '', () => tokens(true)], ['Add a counter to yourself\u2026', '', () => askText('Counter name', 'Energy', n => act({ t: 'seatCounter', name: n, d: 1, seat: me }))], null,
     ['Roll a d20', 'R', () => roll(20)], ['Roll a d6', '', () => roll(6)], ['Roll another die\u2026', '', () => ask('How many sides?', 12, roll)], ['Flip a coin', '', () => roll(2)], null,
-    [(opt.stackAll ? '\u2713 ' : '') + 'Use the stack for every spell', '', flip('stackAll')], [(opt.stopAtUpkeep ? '\u2713 ' : '') + 'Stop at upkeep each turn', '', flip('stopAtUpkeep')], [(opt.manualDraw ? '\u2713 ' : '') + 'Draw by hand every turn', '', flip('manualDraw')], ...(st().seats.some(x => x.bot) ? [[(opt.mine ? '\u2713 ' : '') + 'Only stop me for things that affect me', '', flip('mine')], ...['slow', 'normal', 'fast'].map((n, k) => [(opt.pace === k ? '\u2713 ' : '') + 'Opponents play at ' + n + ' speed', '', () => { opt.pace = k; keepOpts(); plan(); }])] : []), null, ['Settings\u2026', '', () => openSettings(plan)], ['Restart this game\u2026', '', restart], ['Keyboard shortcuts', '?', help]]);
+    [(opt.stackAll ? '\u2713 ' : '') + 'Use the stack for every spell', '', flip('stackAll')], [(opt.stopAtUpkeep ? '\u2713 ' : '') + 'Stop at upkeep each turn', '', flip('stopAtUpkeep')], [(opt.manualDraw ? '\u2713 ' : '') + 'Draw by hand every turn', '', flip('manualDraw')], ...(st().seats.some(x => x.bot) ? [[(opt.mine ? '\u2713 ' : '') + 'Only stop me for things that affect me', '', flip('mine')], [(opt.auto ? '\u2713 ' : '') + 'Skip when I can\u2019t respond', '', flip('auto')], ...['slow', 'normal', 'fast'].map((n, k) => [(opt.pace === k ? '\u2713 ' : '') + 'Opponents play at ' + n + ' speed', '', () => { opt.pace = k; keepOpts(); plan(); }])] : []), null, ['Settings\u2026', '', () => openSettings(plan)], ['Restart this game\u2026', '', restart], ['Keyboard shortcuts', '?', help]]);
 }
-function roll(n) { if (n < 2) return; act({ t: 'roll', sides: n, seat: me }); toast(st().log[st().log.length - 1].text); }
+function roll(n) {
+  if (n < 2) return; act({ t: 'roll', sides: n, seat: me }); const said = st().log[st().log.length - 1].text;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return toast(said);
+  throwDie(n, n === 2 ? (/heads/.test(said) ? 1 : 2) : +said.split(': ')[1], $('#mn').getBoundingClientRect(), mat(me)[2]);
+}
+function diceMenu(x, y) { menu(x, y, [['Roll a d20', 'R', () => roll(20)], ['Roll a d6', '', () => roll(6)], ['Roll a d4', '', () => roll(4)], ['Roll a d8', '', () => roll(8)], ['Roll another die\u2026', '', () => ask('How many sides?', 12, roll)], null, ['Flip a coin', '', () => roll(2)]]); }
 
 /* ---------- dialogs ---------- */
 function ask(q, v, fn) { const m = modal('<h2>' + esc(q) + '</h2><form><input type="number" min="1" max="999" value="' + v + '" autofocus></form><div class="row"><button class="go" data-do="ok">OK</button><button data-do="close">Cancel</button></div>', { ok }); const inp = $('input', m); inp.select(); function ok() { const n = Math.floor(+inp.value); closeModal(); if (n > 0) fn(n); } $('form', m).onsubmit = e => { e.preventDefault(); ok(); }; }
 function askText(q, v, fn) { const m = modal('<h2>' + esc(q) + '</h2><form><input value="' + esc(v) + '" maxlength="24" autofocus></form><div class="row"><button class="go" data-do="ok">OK</button><button data-do="close">Cancel</button></div>', { ok }); const inp = $('input', m); inp.select(); function ok() { const n = inp.value.trim(); closeModal(); if (n) fn(n); } $('form', m).onsubmit = e => { e.preventDefault(); ok(); }; }
+/** The counter a card most likely wants. */
+const mainKind = c => { const t = String(f(c).type || ''), own = Object.keys(c.counters); return c.down || (/Creature/.test(t) && !/Planeswalker/.test(t)) ? '+1/+1' : /Planeswalker/.test(t) ? 'loyalty' : /Saga/.test(t) ? 'lore' : /Battle/.test(t) ? 'defense' : own[0] || 'charge'; };
+let barT = 0;
+/** Plus and minus buttons on the card you're pointing at. */
+function bar() {
+  clearTimeout(barT); const old = $('#cbar'), i = hover, el = i && els[i]; if (old && old.dataset.i === i && el && el.isConnected && !drag) return;
+  if (old) old.remove(); if (!i || drag || aim || modalOpen() || !$('#menu').hidden || !el || !el.isConnected || !card(i) || card(i).z !== 'battlefield') return;
+  barT = setTimeout(() => {
+    if (hover !== i || drag || modalOpen() || !$('#menu').hidden || !card(i) || !el.isConnected || $('#cbar')) return; const r = el.getBoundingClientRect(), b = document.createElement('div'), k = mainKind(card(i)), bt = (v, t, s) => '<button data-v="' + v + '" title="' + esc(t) + '" aria-label="' + esc(t) + '">' + s + '</button>';
+    b.id = 'cbar'; b.dataset.i = i; b.innerHTML = bt(-1, 'Remove a ' + k + ' counter', '\u2212') + bt(0, 'Every kind of counter (O)', esc(k)) + bt(1, 'Add a ' + k + ' counter', '+'); document.body.append(b);
+    b.style.left = Math.max(4, Math.min(innerWidth - b.offsetWidth - 4, r.left + r.width / 2 - b.offsetWidth / 2)) + 'px'; b.style.top = Math.max(4, r.top - b.offsetHeight + 9) + 'px';
+    b.onclick = e => { const v = e.target.closest('button'); if (!v || !card(i)) return; if (+v.dataset.v) return count(targets(i), k, +v.dataset.v); b.remove(); counters(targets(i)); };
+    b.onpointerleave = e => { const to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('.card[data-i]'); if (!to || to.dataset.i !== i) b.remove(); };
+  }, 180);
+}
+let zoomT = 0, zKey = false;
+/** The card under the pointer, large, beside where it is. */
+function zoom() {
+  clearTimeout(zoomT); const old = $('#bigcard'), i = hover, c = i && card(i), el = document.querySelector('#modal .card[data-i="' + i + '"]') || els[i], on = c && el && el.isConnected && !(c.down && c.o !== me) && !(drag && drag.on) && $('#menu').hidden && (zKey || opt.zoom === 2), x = c && f(c);
+  if (!on || !x.img) { if (old) old.remove(); return; } if (old && old.dataset.i === i) return; if (old) old.remove();
+  zoomT = setTimeout(() => {
+    if (hover !== i || !el.isConnected) return; const r = el.getBoundingClientRect(), H = Math.min(innerHeight * .82, 936), W = H / 1.394, z = document.createElement('img'), right = r.left + r.width / 2 < innerWidth / 2;
+    z.id = 'bigcard'; z.alt = ''; z.dataset.i = i; z.src = x.img; if (H * devicePixelRatio > 720) { const l = new Image(); l.onload = () => { z.src = l.src; }; l.src = x.img.replace('/normal/', '/large/'); }
+    z.style.cssText = 'height:' + H + 'px;width:' + W + 'px;top:' + Math.max(8, Math.min(innerHeight - H - 8, r.top + r.height / 2 - H / 2)) + 'px;left:' + Math.max(8, Math.min(innerWidth - W - 8, right ? Math.max(r.right, r.left + r.width / 2 + 75) + 14 : Math.min(r.left, r.left + r.width / 2 - 75) - W - 14)) + 'px'; document.body.append(z);
+  }, zKey ? 0 : 280);
+}
+document.addEventListener('keyup', e => { if (e.key.toLowerCase() === 'z' && zKey) { zKey = false; zoom(); } });
+addEventListener('blur', () => { zKey = false; const z = $('#bigcard'); if (z) z.remove(); });
+document.addEventListener('pointerleave', () => { hover = null; if ($('.table')) { bar(); zoom(); } });
 function counters(ids) {
-  const draw = () => { const have = card(ids[0]) ? card(ids[0]).counters : {}; return [...new Set(COUNTERS.concat(Object.keys(have)))].map(n => '<div class="row" style="justify-content:space-between"><span>' + esc(n) + '</span>' + num(n, have[n] || 0, 'data-do="c" data-n="' + esc(n) + '" data-v="-1"', 'data-do="c" data-n="' + esc(n) + '" data-v="1"') + '</div>').join(''); };
-  const m = modal('<h2>Counters</h2><div id="cl" style="display:grid;gap:7px">' + draw() + '</div><div class="row"><input id="cn" placeholder="Another kind" maxlength="24" style="flex:1;width:auto"><button data-do="new">Add</button></div><button class="go" data-do="close">Done</button>', { c: b => { count(ids, b.dataset.n, +b.dataset.v); $('#cl', m).innerHTML = draw(); }, new: () => { const n = $('#cn', m).value.trim(); if (n) { count(ids, n, 1); $('#cl', m).innerHTML = draw(); $('#cn', m).value = ''; } } });
+  const draw = () => { const have = card(ids[0]) ? card(ids[0]).counters : {}; return [...new Set(Object.keys(have).concat(mainKind(card(ids[0])), COUNTERS))].map(n => '<div class="kind' + (have[n] ? ' has' : '') + '">' + counterDie(n, have[n] || 0) + num(n, have[n] || 0, 'data-do="c" data-n="' + esc(n) + '" data-v="-1"', 'data-do="c" data-n="' + esc(n) + '" data-v="1"') + '</div>').join(''); };
+  const m = modal('<h2>Counters</h2><div id="cl" class="kinds">' + draw() + '</div><div class="row"><input id="cn" placeholder="Another kind" maxlength="24" style="flex:1;width:auto"><button data-do="new">Add</button></div><button class="go" data-do="close">Done</button>', { c: b => { count(ids, b.dataset.n, +b.dataset.v); $('#cl', m).innerHTML = draw(); const again = [...m.querySelectorAll('[data-n]')].find(x => x.dataset.n === b.dataset.n && x.dataset.v === b.dataset.v); if (again) again.focus(); }, new: () => { const n = $('#cn', m).value.trim(); if (n) { count(ids, n, 1); $('#cl', m).innerHTML = draw(); $('#cn', m).value = ''; } } });
 }
 function modPt(ids) { const s = whose(card(ids[0])); const m = modal('<h2>Change power/toughness</h2><p class="soft">For effects like \u201cgets +3/+3\u201d. Remove it when it wears off.</p><div class="row"><label style="flex:1">Power<input id="mp" type="number" value="1" autofocus></label><label style="flex:1">Toughness<input id="mq" type="number" value="1"></label></div><div class="row"><button class="go" data-do="ok">Apply</button><button data-do="clr">Remove changes</button><button data-do="close">Cancel</button></div>', { ok: () => { const a = +$('#mp', m).value || 0, b = +$('#mq', m).value || 0; closeModal(); act({ t: 'mod', ids: ids, p: a, q: b, seat: s }); }, clr: () => { closeModal(); act({ t: 'clearMod', ids: ids, seat: s }); } }); }
 /** Every card in a zone, live: it follows moves made from here. The library is listed by name, so its order stays unknown. */
@@ -505,7 +568,7 @@ function again() {
 }
 function help() {
   const k = [['D', 'Draw'], ['N', 'Next turn'], ['P', 'Next phase'], ['Space', 'Resolve the stack, or confirm combat'], ['U', 'Untap everything'], ['S', 'Shuffle'], ['Y', 'Look at the top cards'], ['/', 'Search your library'], ['M', 'Mill'], ['W', 'Make tokens'], ['R', 'Roll a d20'], ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Esc', 'Clear selection'],
-    ['T', 'Tap or untap'], ['H', 'To hand'], ['B', 'To battlefield'], ['G', 'To graveyard'], ['E', 'Exile'], ['L', 'Top of library'], ['K', 'Bottom of library'], ['C', 'To command zone'], ['+ \u2212', '+1/+1 counters'], ['O', 'Other counters'], ['A', 'Attach or detach'], ['F', 'Turn over'], ['V', 'Face down'], ['X', 'Copy']];
+    ['T', 'Tap or untap'], ['H', 'To hand'], ['B', 'To battlefield'], ['G', 'To graveyard'], ['E', 'Exile'], ['L', 'Top of library'], ['K', 'Bottom of library'], ['C', 'To command zone'], ['+ \u2212', 'Counters (loyalty on planeswalkers)'], ['O', 'Every kind of counter'], ['Z', 'Hold to enlarge a card'], ['A', 'Attach or detach'], ['F', 'Turn over'], ['V', 'Face down'], ['X', 'Copy']];
   modal('<h2>Keyboard shortcuts</h2><p class="soft">From T on, they act on the card you\u2019re pointing at, or on all selected cards. Drag a box, or Shift-click, to select.</p><div class="keys">' + k.map(x => '<div><span>' + esc(x[1]) + '</span><kbd>' + esc(x[0]) + '</kbd></div>').join('') + '</div><button class="go" data-do="close">Close</button>');
 }
 
@@ -517,10 +580,11 @@ document.addEventListener('keydown', e => {
   if (e.target.matches('textarea, select') || (e.target.matches('input') && !(viewer && hover && e.target.value === '' && /^[hbge]$/i.test(e.key)))) return;
   const key = e.key.toLowerCase();
   if (e.ctrlKey || e.metaKey) { if (modalOpen()) return; if (key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); } if (key === 'y') { e.preventDefault(); redo(); } return; }
+  if (key === 'z' && !e.altKey && opt.zoom) { if (!zKey) { zKey = true; zoom(); } return; }
   if (e.altKey || !st().started) return;
   const c = hover && card(hover), ids = c ? targets(hover) : [...sel], on = ids.length && card(ids[0]), s = on && whose(on), bf = on && on.z === 'battlefield';
   const cardKeys = on && { h: () => move(ids, 'hand'), g: () => move(ids, 'graveyard'), e: () => move(ids, 'exile'), b: () => on.z !== 'battlefield' && move(ids, 'battlefield'), l: () => move(ids, 'library', { pos: 0 }), k: () => move(ids, 'library', { pos: 'bottom' }), c: () => move(ids, 'command'),
-    t: () => bf && act({ t: 'tap', ids: ids, seat: s }), '+': () => bf && count(ids, '+1/+1', 1), '=': () => bf && count(ids, '+1/+1', 1), '-': () => bf && count(ids, '+1/+1', -1), o: () => bf && counters(ids), a: () => bf && (on.att ? act({ t: 'detach', ids: ids, seat: s }) : startAim(ids[0])),
+    t: () => bf && act({ t: 'tap', ids: ids, seat: s }), '+': () => bf && count(ids, mainKind(on), 1), '=': () => bf && count(ids, mainKind(on), 1), '-': () => bf && count(ids, mainKind(on), -1), o: () => bf && counters(ids), a: () => bf && (on.att ? act({ t: 'detach', ids: ids, seat: s }) : startAim(ids[0])),
     f: () => bf && act({ t: 'flip', ids: ids, seat: s }), v: () => (bf ? act({ t: 'down', ids: ids, seat: s }) : move(ids, 'battlefield', { down: true })), x: () => (bf || on.z === 'stack') && act({ t: 'copy', ids: ids, seat: s }) };
   if (cardKeys && cardKeys[key] && (!modalOpen() || (viewer && /^[hbgelk]$/.test(key)))) { e.preventDefault(); return cardKeys[key](); }
   if (modalOpen()) return;

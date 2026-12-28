@@ -265,6 +265,7 @@ export function reduce(state, a, defs) {
       if (en.host && (!host || host.z !== 'battlefield')) { log(s, by, nm(c) + ' does nothing: its target is gone'); put(s, c, 'graveyard', {}); break; }
       const perm = c.down || isPermanent(face(defs[c.d], c)), n = nm(c), down = c.down;
       put(s, c, perm ? 'battlefield' : 'graveyard', { down: down }); log(s, by, n + ' resolved');
+      const f0 = face(defs[c.d], c); if (perm && !down && !en.count) { if (+f0.loyalty > 0) c.counters[/Battle/.test(f0.type) ? 'defense' : 'loyalty'] = +f0.loyalty; else if (/\bSaga\b/.test(f0.type || '')) c.counters.lore = 1; }
       if (en.count) Object.keys(en.count).forEach(k => { c.counters[k] = en.count[k]; }); if (en.mod) c.mod = en.mod; if (host) { c.aura = true; boost(s, c, host, en); } break;
     }
     case 'tap': {
