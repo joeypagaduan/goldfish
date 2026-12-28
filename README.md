@@ -18,6 +18,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/read.js` turns a card's text into things an opponent can do; `js/bot.js` decides: `think(state, cardDefs)` gives an opponent's next action
 - `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
+- `js/settings.js` game options, features, sharing and about; `js/art.js` the opening screen's cartoon; `js/config.js` the version, link and credit
 - `js/decks.js` Archidekt and pasted lists, saved in the browser (IndexedDB); `js/cards.js` Scryfall
 - `scripts/fetch-decks.mjs` copies decks from Archidekt, run by GitHub
 
