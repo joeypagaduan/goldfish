@@ -3,7 +3,7 @@
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, that: 1 };
 const num = w => (w === 'x' ? 'x' : /^\d+$/.test(w) ? +w : NUM[w] || 0);
 const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|x|\\d+)';
-const TYPES = ['creature', 'artifact', 'enchantment', 'planeswalker', 'land', 'battle'], COLOR = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+const TYPES = ['creature', 'artifact', 'enchantment', 'planeswalker', 'land', 'battle', 'instant', 'sorcery'], COLOR = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
 
 /** "nonblack creature with power 4 or greater" as something to test cards against, or null when a word isn't understood. */
 export function reading(phrase) {
@@ -11,7 +11,7 @@ export function reading(phrase) {
   const eat = (re, fn) => { t = t.replace(re, (...m) => { fn(m); return ' '; }); };
   eat(/ (an opponent controls|your opponents control|you don.t control|that player controls|defending player controls) /g, () => { on.foe = true; });
   if (/ you control /.test(t)) { on.mine = true; t = t.replace(/ you control /g, ' '); }
-  eat(/ with (power|toughness|mana value) (\d+) or (greater|less) /, m => { on.stat = [m[1], +m[2], m[3] === 'greater']; });
+  eat(/ with (power|toughness|mana value) (\d+)(?: or (greater|less))? /, m => { on.stat = [m[1], +m[2], m[3] ? m[3] === 'greater' : null]; });
   eat(/ with flying /, () => { on.fly = true; }); eat(/ without flying /, () => { on.fly = false; });
   eat(/ non-?(\w+),? /g, m => { on.not.push(m[1]); }); eat(/ non-?(\w+),? /g, m => { on.not.push(m[1]); });
   eat(/ (attacking or blocking|attacking|blocking|tapped) /, m => { on.is = m[1]; });
@@ -28,7 +28,7 @@ export function fits(on, x) {
   if (on.fly != null && on.fly !== x.fly) return false;
   if (on.token && !x.token) return false;
   if (on.is === 'tapped' ? !x.tapped : on.is && !x.fighting) return false;
-  if (on.stat) { const v = on.stat[0] === 'power' ? x.p : on.stat[0] === 'toughness' ? x.q : x.cmc; if (on.stat[2] ? v < on.stat[1] : v > on.stat[1]) return false; }
+  if (on.stat) { const v = on.stat[0] === 'power' ? x.p : on.stat[0] === 'toughness' ? x.q : x.cmc; if (on.stat[2] == null ? v !== on.stat[1] : on.stat[2] ? v < on.stat[1] : v > on.stat[1]) return false; }
   return true;
 }
 

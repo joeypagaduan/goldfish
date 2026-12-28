@@ -1,0 +1,93 @@
+// Choosing what a spell or ability is aimed at, and the arrows that show it.
+import { $, esc, toast, modal, closeModal } from './ui.js';
+import { legal, modesOf } from './spells.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+let now = null, T = null, lines = () => [], raf = 0, mouse = { x: 0, y: 0 };
+/** T: { state(), defs(), el(id), color(seat), name(id) } from the table. arrows() gives [{ from, to, color }], where each end is an element. */
+export function connect(table, arrows) { T = table; lines = arrows; now = null; }
+export const aiming = () => !!now;
+/** The card being cast, while its targets are being chosen. */
+export const source = () => (now ? now.src : null);
+const seatEl = p => $('.life[data-seat="' + p + '"]') || $('[data-opp="' + p + '"] .head');
+export const endOf = w => (/^p\d/.test(w) ? seatEl(+w.slice(1)) : T.el(w));
+
+/**
+ * Asks for each target in turn. o: { src, seat, name, slots, hint: a target already dropped on, done(picks) }.
+ * picks is null when the player goes on without targets. Cancelling puts the card back.
+ */
+export function pickTargets(o) {
+  closeModal(); now = Object.assign({ k: 0, picks: o.slots.map(() => []), sure: '' }, o); const h = o.hint; o.hint = null;
+  if (h && can(h) !== 'no') { now.sure = h; choose(h); } else { sole(); show(); }
+}
+const can = w => legal(T.state(), T.defs(), now.seat, now.src, now.slots[now.k], w, now.picks.flat());
+const every = () => { const s = T.state(); return s.seats.map((x, p) => 'p' + p).concat(s.seats.flatMap(x => x.battlefield.concat(x.graveyard)), s.stack).filter(w => can(w) !== 'no'); };
+/** With one spell on the stack, a counterspell doesn't need to ask. */
+function sole() { const s = now && now.slots[now.k]; if (s && s.kinds[0] === 'spell' && s.min === 1 && s.max === 1) { const l = every(); if (l.length === 1) { now.sure = l[0]; choose(l[0]); } } }
+/** A click on a card or player while aiming. */
+export function choose(w) {
+  if (!now) return; const l = now.picks[now.k], slot = now.slots[now.k], ok = can(w); if (l.includes(w)) { l.splice(l.indexOf(w), 1); return show(); }
+  if (ok !== 'yes' && now.sure !== w) { const c = T.state().cards[w]; if (w === now.src || (c && !/^(battlefield|stack|graveyard)$/.test(c.z))) return; now.sure = w; return toast(ok === 'guard' ? T.name(w) + ' has hexproof or shroud. Click it again to choose it anyway.' : 'That doesn\u2019t look like ' + (/^any|^up|^\d/.test(slot.label) ? slot.label : 'a ' + slot.label) + '. Click it again to choose it anyway.'); }
+  if (l.length >= slot.max) l.shift(); l.push(w); toast(''); if (l.length >= slot.max) next(); else show();
+}
+export function next() { if (!now) return; now.sure = ''; if (now.slots[now.k].kinds[0] === 'card') closeModal(); if (++now.k >= now.slots.length) return finish(now.picks); sole(); if (now) show(); }
+function finish(picks) { const f = now.done; now = null; closeModal(); show(); f(picks); }
+export const skipTargets = () => now && finish(null);
+export function cancelAim() { if (!now) return; now = null; closeModal(); show(); toast(''); }
+/** Lights up what can be chosen. Runs after every redraw. */
+export function show() {
+  document.querySelectorAll('.legal, .aimed').forEach(x => x.classList.remove('legal', 'aimed')); const old = $('#aimbar'), tb = $('.table'); if (tb) tb.classList.toggle('aiming', !!now); if (!now) { if (old) old.remove(); return keep(); }
+  const slot = now.slots[now.k], l = now.picks[now.k], b = old || document.createElement('div'), all = every(), cards = slot.kinds[0] === 'card', many = slot.max > 1 || !slot.min; all.forEach(w => { const e = endOf(w); if (e) e.classList.add('legal'); }); now.picks.flat().forEach(w => { const e = endOf(w); if (e) e.classList.add('aimed'); });
+  b.id = 'aimbar'; b.style.setProperty('--ac', T.color(now.seat)); b.innerHTML = '<div><b>' + esc(now.name) + '</b><span>' + (all.length || slot.loose ? 'Choose ' : 'Nothing here is ') + esc(slot.label) + (now.slots.length > 1 ? ' (' + (now.k + 1) + ' of ' + now.slots.length + ')' : '') + '</span></div>' + (many ? '<button class="go" data-aim="next"' + (l.length || !slot.min ? '' : ' disabled') + '>Done' + (l.length ? ' (' + l.length + ')' : '') + '</button>' : '') + '<button data-aim="skip" title="Esc">No target</button><button class="plain" data-aim="cancel">Cancel</button>';
+  b.onclick = e => { const x = e.target.closest('[data-aim]'); if (x) ({ next, skip: skipTargets, cancel: cancelAim })[x.dataset.aim](); }; if (!old) document.body.append(b);
+  if (cards) graves(all); keep();
+}
+/** Targets in graveyards are chosen from a list. */
+function graves(all) {
+  const slot = now.slots[now.k], s = T.state(), l = now.picks[now.k];
+  const m = modal('<h2>' + esc(now.name) + '</h2><p class="soft">' + (all.length ? 'Choose ' : 'There is no ') + esc(slot.label) + '</p><div class="grid"></div><div class="row"><button class="go" data-do="ok"' + (l.length || !slot.min ? '' : ' disabled') + '>Done</button><button data-do="skip">No target</button><button class="plain" data-do="cancel">Cancel</button></div>', { ok: () => { closeModal(); next(); }, skip: skipTargets, cancel: cancelAim }, { stay: true });
+  all.forEach(i => { const c = s.cards[i], e = T.copy(i); delete e.dataset.i; e.classList.toggle('sel', l.includes(i)); e.title = s.seats[c.o].name; e.onclick = () => choose(i); $('.grid', m).append(e); });
+}
+
+/* ---------- arrows ---------- */
+document.addEventListener('pointermove', e => { mouse = { x: e.clientX, y: e.clientY }; });
+/** Keeps the arrows on their cards for as long as there are any. */
+function keep() { if (!raf) raf = requestAnimationFrame(tick); }
+function tick() {
+  raf = 0; const l = $('.table') ? lines() : []; if (now) { const from = T.el(now.src), c = T.color(now.seat); now.picks.flat().forEach(w => l.push({ from: from, to: endOf(w), color: c })); if (now.slots[now.k].kinds[0] !== 'card') l.push({ from: from, to: mouse, color: c, loose: true }); }
+  let v = $('#arrows'); if (!l.length) { if (v) v.remove(); return; } if (!v) { v = document.createElementNS(NS, 'svg'); v.id = 'arrows'; document.body.append(v); }
+  v.innerHTML = l.map(draw).join(''); keep();
+}
+const mid = e => { if (e.x != null && !e.getBoundingClientRect) return e; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: Math.min(r.width, r.height) * .3 }; };
+function draw(a) {
+  if (!a.from || !a.to || a.from.isConnected === false || a.to.isConnected === false) return ''; const p = mid(a.from), q = mid(a.to), dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy); if (d < 30) return '';
+  const lift = Math.min(90, d * .22), cx = p.x + dx / 2 - dy / d * lift * Math.sign(dx || 1) * -1, cy = p.y + dy / 2 - Math.abs(dx / d) * lift, ang = Math.atan2(q.y - cy, q.x - cx), off = q.r || 0, tx = q.x - Math.cos(ang) * off, ty = q.y - Math.sin(ang) * off, h = 21, bx = tx - Math.cos(ang) * h * .8, by = ty - Math.sin(ang) * h * .8;
+  const pt = (t, k) => (tx + Math.cos(ang + t) * k).toFixed(1) + ' ' + (ty + Math.sin(ang + t) * k).toFixed(1), path = 'M' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + 'Q' + cx.toFixed(1) + ' ' + cy.toFixed(1) + ' ' + bx.toFixed(1) + ' ' + by.toFixed(1), head = 'M' + pt(0, 0) + 'L' + pt(Math.PI - .5, h) + 'L' + pt(Math.PI + .5, h) + 'Z';
+  return '<g style="--ac:' + a.color + '"' + (a.loose ? ' class="loose"' : '') + '><path class="under" d="' + path + '"/><path class="under" d="' + head + '"/><path class="shaft" d="' + path + '"/><path class="head" d="' + head + '"/></g>';
+}
+
+/* ---------- questions before the targets. Each goes straight on when there's nothing to ask ---------- */
+export function askWay(name, l, go) {
+  if (l.length < 2) return go(l[0]);
+  modal('<h2>' + esc(name) + '</h2><div class="modes">' + l.map((w, k) => '<button data-do="way" data-k="' + k + '"><b>' + esc(w.label) + ' ' + esc(w.cost.replace(/[{}]/g, '')) + '</b><span>' + esc(w.text.split('\n').filter(x => !/^overload/.test(x)).join(' ').replace(/~/g, 'this')) + '</span></button>').join('') + '</div><button class="plain" data-do="close">Cancel</button>', { way: b => { closeModal(); go(l[+b.dataset.k]); } });
+}
+/** Gives the text of the chosen modes, with the lines that always happen. */
+export function askModes(name, text, go) {
+  const o = modesOf(text); if (!o) return go(text); const n = o.modes.map(() => 0), sum = () => n.reduce((a, b) => a + b, 0), cap = t => t[0].toUpperCase() + t.slice(1);
+  const m = modal('<h2>' + esc(name) + '</h2><p class="soft">Choose ' + (o.max === 1 ? 'one' : o.min === o.max ? ['', 'one', 'two', 'three', 'four', 'five'][o.max] || o.max : o.max >= o.modes.length && !o.again ? (o.min ? 'one or more' : 'any number') : 'up to ' + o.max) + (o.again ? '. You can choose the same one more than once.' : '') + '</p><div class="modes">' + o.modes.map((t, k) => '<button data-do="mode" data-k="' + k + '" aria-pressed="false"><span>' + esc(cap(t.replace(/~/g, 'this'))) + '</span></button>').join('') + '</div><div class="row"><button class="go" data-do="ok">Continue</button><button data-do="close">Cancel</button></div>', {
+    mode: b => { const k = +b.dataset.k; if (o.max === 1) { closeModal(); return go([o.rest, o.modes[k]].join('\n')); } n[k] = sum() < o.max && (!n[k] || o.again) ? n[k] + 1 : 0; paint(); }, ok: () => { closeModal(); go([o.rest].concat(o.modes.flatMap((t, k) => Array(n[k]).fill(t))).join('\n')); } });
+  const paint = () => { m.querySelectorAll('[data-k]').forEach((b, k) => { b.setAttribute('aria-pressed', n[k] > 0); b.dataset.n = n[k] > 1 ? '\u00d7' + n[k] : ''; }); $('.go', m).disabled = sum() < o.min || !sum(); }; paint(); if (o.max === 1) $('.go', m).remove();
+}
+const step = (v, id) => '<div class="stepper"><button type="button" data-do="dn" data-k="' + id + '" aria-label="Less">\u2212</button><input type="number" min="0" max="999" value="' + v + '" data-k="' + id + '"' + (id ? '' : ' autofocus') + '><button type="button" data-do="up" data-k="' + id + '" aria-label="More">+</button></div>';
+const nudge = (m, b, d) => { const i = $('input[data-k="' + b.dataset.k + '"]', m); i.value = Math.max(+i.min, +i.value + d); i.dispatchEvent(new Event('input')); };
+export function askX(name, x, most, go) {
+  if (!x) return go(null);
+  const m = modal('<h2>What is X?</h2><p class="soft">' + esc(name) + (x.life ? '. You pay X life, and it\u2019s taken off for you.' : x.per ? '. You can afford up to ' + most + ' with the mana I can see.' : '') + '</p><form>' + step(x.life ? 1 : most, 0) + '</form><div class="row"><button class="go" data-do="ok">Continue</button><button data-do="close">Cancel</button></div>', { up: b => nudge(m, b, 1), dn: b => nudge(m, b, -1), ok });
+  const i = $('input', m); i.focus(); i.select(); function ok() { const v = Math.max(0, Math.floor(+i.value) || 0); closeModal(); go(v); } $('form', m).onsubmit = e => { e.preventDefault(); ok(); };
+}
+/** Splits damage between targets: every one gets at least 1, and it has to add up. */
+export function askShares(name, total, list, go) {
+  if (list.length < 2) return go(list.map(() => total)); const each = Math.floor(total / list.length), extra = total - each * list.length;
+  const m = modal('<h2>Divide ' + total + ' damage</h2><p class="soft">' + esc(name) + '</p><div class="shares">' + list.map((w, k) => '<div><span>' + esc(T.name(w)) + '</span>' + step(each + (k < extra ? 1 : 0), k) + '</div>').join('') + '</div><p class="soft" id="sh"></p><div class="row"><button class="go" data-do="ok">Continue</button><button data-do="close">Cancel</button></div>', { up: b => nudge(m, b, 1), dn: b => nudge(m, b, -1), ok: () => { const v = vals(); closeModal(); go(v); } });
+  const vals = () => [...m.querySelectorAll('input')].map(i => Math.max(0, Math.floor(+i.value) || 0)), upd = () => { const d = total - vals().reduce((a, b) => a + b, 0); $('#sh', m).textContent = d ? (d > 0 ? d + ' left to give' : -d + ' too much') : 'That adds up.'; $('.go', m).disabled = d !== 0; }; m.querySelectorAll('input').forEach(i => { i.oninput = upd; }); upd();
+}

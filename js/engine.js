@@ -114,7 +114,7 @@ function lift(s, c) {
 /** Takes back the power and toughness an opponent's aura or equipment gave. */
 function unboost(s, x) { const h = x.boost && s.cards[x.boost.to]; if (h) h.mod = [h.mod[0] - x.boost.p, h.mod[1] - x.boost.q]; x.boost = null; }
 function boost(s, x, h, b) { unboost(s, x); x.att = h.i; h.mod = [h.mod[0] + b.p, h.mod[1] + b.q]; x.boost = { to: h.i, p: b.p, q: b.q }; }
-function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null }); }
+function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null, aims: null, x: null, left: null }); }
 function put(s, c, to, a) {
   const from = c.z;
   lift(s, c);
@@ -165,8 +165,22 @@ function drawCards(s, p, n) {
 }
 /** Destroyed, exiled or killed in combat. An opponent's commander goes back to its command zone. */
 function perish(s, c, to) { put(s, c, c.cmd && s.seats[c.o].bot ? 'command' : to || 'graveyard', {}); }
+/** Counts something for a spell: { field | grave: with on, hand, best, or of: a card whose power it is }. */
+function tally(s, p, w, defs) {
+  if (w.is != null) return w.is; if (w.hand) return s.seats[p].hand.length; if (w.of) return s.cards[w.of] ? stats(s.cards[w.of], defs[s.cards[w.of].d]).p : 0;
+  const all = (w.grave ? s.seats[p].graveyard : s.seats.flatMap(x => x.battlefield)).map(i => s.cards[i]); if (w.best) return Math.max(0, ...all.filter(c => c.c === p && isCreature(c, defs[c.d])).map(c => stats(c, defs[c.d]).p));
+  return all.filter(c => (w.grave || ((!w.on.mine || c.c === p) && (!w.on.foe || c.c !== p))) && fits(w.on, facts(s, c, defs[c.d]))).length;
+}
+/** What a spell was pointed at, in words. */
+const aimNames = (s, aims, nm) => aims.map(a => (a.p != null ? s.seats[a.p].name : s.cards[a.i] ? nm(s.cards[a.i]) : '')).filter(Boolean).join(', ');
+/** A player's spell or ability doing what it says. Powers are looked at first, since the creature may be about to leave. */
+function carry(s, p, c, a, defs, nm) {
+  if (a.aims && a.aims.length && a.aims.every(x => (x.p != null ? s.seats[x.p].lost : !s.cards[x.i] || s.cards[x.i].z !== x.z))) { log(s, p, nm(c) + ' does nothing: ' + (a.aims.length > 1 ? 'its targets are' : 'its target is') + ' gone'); return false; }
+  const l = (a.fx || []).map(f => (f.count && f.count.of ? Object.assign({}, f, { count: Object.assign({}, f.count, { is: tally(s, p, f.count, defs) }) }) : f)); l.forEach(f => effect(s, p, c, f, defs, nm));
+  if (a.left && a.left.length) ask(s, p, a.left.join('. ') + ' (' + nm(c) + ')'); return true;
+}
 const sturdy = (c, defs) => has(c, defs[c.d], 'indestructible');
-function wound(s, c, n, defs, to) { c.dmg = (c.dmg || 0) + n; const q = stats(c, defs[c.d]).q; if (c.dmg >= q && !sturdy(c, defs)) { perish(s, c, to); return true; } return false; }
+function wound(s, c, n, defs, to) { const k = !isCreature(c, defs[c.d]) && ['loyalty', 'defense'].find(x => c.counters[x]); if (k) { c.counters[k] = Math.max(0, c.counters[k] - n); if (c.counters[k]) return false; delete c.counters[k]; perish(s, c, to); return true; } c.dmg = (c.dmg || 0) + n; const q = stats(c, defs[c.d]).q; if (c.dmg >= q && !sturdy(c, defs)) { perish(s, c, to); return true; } return false; }
 /** What fits() needs to know about a card. */
 export const facts = (s, c, def) => { const f = face(def || {}, c), x = stats(c, def || {}); return { type: c.down ? 'Creature' : f.type || '', cost: c.down ? '' : f.cost || '', cmc: (def || {}).cmc || 0, p: x.p, q: x.q, fly: has(c, def || {}, 'flying'), tapped: c.tapped, token: c.token, fighting: !!s.combat && s.combat.atk.some(a => a.id === c.i || a.by.includes(c.i)) }; };
 /** Every card a board wipe from this seat would hit. */
@@ -176,31 +190,46 @@ export function wiped(s, p, fx, defs) {
 function pay(s, a) { (a.tap || []).forEach(i => { if (s.cards[i]) s.cards[i].tapped = true; }); (a.use || []).forEach(i => { if (s.cards[i]) perish(s, s.cards[i]); }); }
 /** Something a player has to do by hand; the table shows it to them. */
 function ask(s, p, text) { log(s, p, text); s.log[s.log.length - 1].seq = s.nextId++; }
-/** One effect of an opponent's card. bot.js reads the card and picks targets; players apply their own cards themselves. */
+/** One effect of a card. bot.js picks targets for opponents; spells.js reads what a player's card does. */
 function effect(s, p, src, fx, defs, nm) {
-  const me = s.seats[p], say = t => log(s, p, nm(src) + ': ' + t), t = fx.tgt && s.cards[fx.tgt], foes = () => s.seats.map((x, k) => k).filter(k => k !== p && !s.seats[k].lost && (fx.to == null || k === fx.to));
+  const me = s.seats[p], say = t => log(s, p, nm(src) + ': ' + t), t = fx.tgt && s.cards[fx.tgt], foes = () => s.seats.map((x, k) => k).filter(k => !s.seats[k].lost && (fx.to == null ? k !== p : k === fx.to)); if (fx.count) { const v = tally(s, p, fx.count, defs); fx = Object.assign({}, fx); [...fx.count.f].forEach(k => { fx[k] = fx.count.neg ? -v : v; }); if (!v) return; }
   const crew = k => s.seats[k].battlefield.map(i => s.cards[i]).filter(c => isCreature(c, defs[c.d]));
   if (/^(counter|kill|exile|bounce|dmg|shrink)$/.test(fx.k)) {
-    if (!t || t.z !== (fx.k === 'counter' ? 'stack' : 'battlefield')) return say('nothing happens, its target is gone');
+    if (!t || (t.z !== (fx.k === 'counter' ? 'stack' : 'battlefield') && !(fx.pile && t.z === 'graveyard') && !(isHuman(me) && /^(exile|bounce)$/.test(fx.k) && t.z === 'stack'))) return say('nothing happens, its target is gone');
     const n = nm(t), d = defs[t.d];
     if (fx.k === 'counter') { perish(s, t); return say(n + ' was countered'); } if (fx.k === 'bounce') { put(s, t, t.cmd && s.seats[t.o].bot ? 'command' : 'hand', {}); return say(n + ' went back to hand'); } if (fx.k === 'exile') { perish(s, t, 'exile'); return say(n + ' was exiled'); }
     if (fx.k === 'dmg') { const dead = wound(s, t, fx.n, defs); return say(fx.n + ' damage to ' + n + (dead ? ', which died' : '')); }
     if (fx.k === 'shrink') { if (stats(t, d).q <= fx.n) { perish(s, t); return say(n + ' died'); } t.mod = [t.mod[0] - fx.n, t.mod[1] - fx.n]; t.eot = [(t.eot || [0, 0])[0] - fx.n, (t.eot || [0, 0])[1] - fx.n]; return say(n + ' gets -' + fx.n + '/-' + fx.n); }
     if (sturdy(t, defs)) return say(n + ' is indestructible'); perish(s, t); return say(n + ' was destroyed');
   }
-  if (fx.k === 'wipe') { const l = wiped(s, p, fx, defs), n = l.length; l.forEach(c => { if (s.cards[c.i]) { if (fx.by === 'bounce') put(s, c, c.cmd && s.seats[c.o].bot ? 'command' : 'hand', {}); else perish(s, c, fx.by === 'exile' ? 'exile' : 'graveyard'); } }); return say(n + (n === 1 ? ' permanent is' : ' permanents are') + ' gone'); }
+  if (fx.k === 'wipe') { const l = wiped(s, p, fx, defs), n = l.length; if (fx.by === 'dmg' || fx.by === 'shrink') s.seats.flatMap(x => x.battlefield).map(i => s.cards[i]).filter(c => !l.includes(c) && isCreature(c, defs[c.d]) && (!fx.on.foe || c.c !== p) && fits(fx.on, facts(s, c, defs[c.d]))).forEach(c => { if (fx.by === 'dmg') c.dmg = (c.dmg || 0) + fx.n; else ebb(c, -fx.n, -fx.n); }); l.forEach(c => { if (s.cards[c.i]) { if (fx.by === 'bounce') put(s, c, c.cmd && s.seats[c.o].bot ? 'command' : 'hand', {}); else perish(s, c, fx.by === 'exile' ? 'exile' : 'graveyard'); } }); return say(n + (n === 1 ? ' permanent is' : ' permanents are') + ' gone'); }
   if (fx.k === 'drain') return foes().forEach(k => { s.seats[k].life -= fx.n; log(s, k, 'Lost ' + fx.n + ' to ' + nm(src) + ' (life ' + s.seats[k].life + ')'); });
   if (fx.k === 'edict') return foes().forEach(k => { const l = crew(k).sort((a, b) => stats(a, defs[a.d]).p + stats(a, defs[a.d]).q - stats(b, defs[b.d]).p - stats(b, defs[b.d]).q); if (!l.length) return; if (isHuman(s.seats[k])) return ask(s, k, 'Sacrifice a creature (' + nm(src) + ')'); const n = nm(l[0]); perish(s, l[0]); log(s, k, 'Sacrificed ' + n); });
   if (fx.k === 'discard') return foes().forEach(k => { const h = s.seats[k].hand; if (!h.length) return; if (isHuman(s.seats[k])) return ask(s, k, 'Discard ' + Math.min(fx.n, h.length) + ' (' + nm(src) + ')'); for (let j = 0; j < fx.n && h.length; j++) put(s, s.cards[h[Math.floor(rnd(s) * h.length)]], 'graveyard', {}); log(s, k, 'Discarded to ' + nm(src)); });
+  if (/^(pump|turn|count|steal)$/.test(fx.k)) {
+    if (!t || t.z !== 'battlefield') return say('nothing happens, its target is gone'); const n = nm(t), sign = v => (v < 0 ? '-' : '+') + Math.abs(v), weak = () => isCreature(t, defs[t.d]) && stats(t, defs[t.d]).q <= 0;
+    if (fx.k === 'turn') { t.tapped = fx.val; return say((fx.val ? 'tapped ' : 'untapped ') + n); }
+    if (fx.k === 'steal') { lift(s, t); t.c = p; t.since = s.clock; t.att = null; me.battlefield.push(t.i); return say('took control of ' + n); }
+    if (fx.k === 'pump') { ebb(t, fx.p, fx.q); const dead = weak(); if (dead) perish(s, t); return say(n + (dead ? ' died' : ' gets ' + sign(fx.p) + '/' + sign(fx.q))); }
+    const e = { '+1/+1': '-1/-1', '-1/-1': '+1/+1' }[fx.name], off = Math.min(e && t.counters[e] || 0, fx.n); if (off) { t.counters[e] -= off; if (!t.counters[e]) delete t.counters[e]; } if (fx.n > off) t.counters[fx.name] = (t.counters[fx.name] || 0) + fx.n - off; const dead = weak(); if (dead) perish(s, t); return say(fx.n + ' ' + fx.name + ' on ' + n + (dead ? ', which died' : ''));
+  }
+  if (fx.k === 'back') { if (t && t.z === 'exile') { put(s, t, 'battlefield', { seat: t.o, tapped: fx.tapped }); say(nm(t) + ' came back'); } return; }
+  if (fx.k === 'self') { src.gone = 'exile'; return; }
+  if (fx.k === 'mill') return (fx.to == null ? foes() : [fx.to]).forEach(k => { const l = s.seats[k].library.slice(0, fx.n).map(i => s.cards[i]); l.forEach(c => put(s, c, 'graveyard', {})); if (l.length) log(s, k, 'Milled ' + l.length); });
+  if (isHuman(me) && fx.k === 'draw') return (fx.to == null ? foes() : [fx.to]).forEach(k => { if (s.seats[k].kind === 'deck') drawCards(s, k, fx.n); });
+  if (isHuman(me) && fx.k === 'gain') return (fx.to == null ? foes() : [fx.to]).forEach(k => { s.seats[k].life += fx.n; log(s, k, 'Gained ' + fx.n + ' life (' + s.seats[k].life + ')'); });
+  if (fx.k === 'token' && fx.to != null && fx.to !== p) { p = fx.to; if (s.seats[p].kind !== 'deck') return; }
   if (fx.k === 'gain') { me.life += fx.n; return say((fx.n > 0 ? 'gained ' + fx.n : 'lost ' + -fx.n) + ' life (' + me.life + ')'); }
   if (fx.k === 'draw') return drawCards(s, p, Math.min(20, fx.n));
   if (fx.k === 'drop') { (fx.ids || []).forEach(i => { if (s.cards[i] && s.cards[i].z === 'hand') put(s, s.cards[i], 'graveyard', {}); }); return; }
-  if (fx.k === 'token') { const n = Math.min(20, fx.n); for (let k = 0; k < n; k++) { const c = make(s, fx.def, p, 'battlefield'); c.token = true; c.since = s.clock; c.fresh = s.nextId++; c.tapped = !!fx.tapped; me.battlefield.push(c.i); } return say('made ' + n + ' ' + ((defs[fx.def] || {}).name || 'token')); }
+  if (fx.k === 'token') { const n = Math.min(20, fx.n); for (let k = 0; k < n; k++) { const c = make(s, fx.def, p, 'battlefield'); c.token = true; c.since = s.clock; c.fresh = s.nextId++; c.tapped = !!fx.tapped; s.seats[p].battlefield.push(c.i); } return say('made ' + n + ' ' + ((defs[fx.def] || {}).name || 'token')); }
   if (fx.k === 'ramp' || fx.k === 'tutor') { const l = fx.ids.map(i => s.cards[i]).filter(c => c && c.z === 'library'), n = l.map(nm).join(', '); l.forEach(c => put(s, c, fx.k === 'ramp' && !fx.hand ? 'battlefield' : 'hand', { tapped: fx.tapped })); shuffle(s, me.library); return say(l.length ? 'found ' + n : 'found nothing'); }
-  if (fx.k === 'raise') { if (!t || t.z !== 'graveyard') return say('nothing happens'); const n = nm(t); put(s, t, fx.hand ? 'hand' : 'battlefield', fx.hand ? {} : { seat: p }); return say(n + ' came back'); }
+  if (fx.k === 'raise') { if (!t || t.z !== 'graveyard') return say('nothing happens'); const n = nm(t); put(s, t, fx.hand ? 'hand' : 'battlefield', fx.hand ? {} : { seat: p, tapped: fx.tapped }); return say(n + ' came back'); }
   if (fx.k === 'grow') { const l = fx.who === 'all' ? crew(p) : [fx.who === 'self' ? src : t]; l.filter(c => c && c.z === 'battlefield').forEach(c => { c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + fx.n; }); return say('+' + fx.n + ' +1/+1 on ' + (l.length === 1 && l[0] ? nm(l[0]) : l.length + ' creatures')); }
   if (fx.k === 'rally') { crew(p).forEach(c => { c.mod = [c.mod[0] + fx.p, c.mod[1] + fx.q]; const e = c.eot || [0, 0]; c.eot = [e[0] + fx.p, e[1] + fx.q]; }); return say('creatures get +' + fx.p + '/+' + fx.q); }
 }
+/** Power and toughness until end of turn. */
+function ebb(c, p, q) { c.mod = [c.mod[0] + p, c.mod[1] + q]; const e = c.eot || [0, 0]; c.eot = [e[0] + p, e[1] + q]; }
 /** Tidying after every action: combat with nobody left in it, and opponents who have lost. */
 function settle(s) {
   if (s.combat && !s.combat.atk.length) { s.combat = null; s.turn.phase = 'main2'; }
@@ -252,15 +281,16 @@ export function reduce(state, a, defs) {
       const c = cards[0]; if (!c || c.z === 'stack' || c.z === 'battlefield') return state;
       const fromCmd = c.z === 'command' && c.cmd, tax = (seat.tax[c.i] || 0) * 2, from = c.z;
       put(s, c, 'stack', a); c.c = p; c.face = a.face || 0; if (a.down) c.down = true;
-      if (a.tgt) c.tgt = a.tgt;
+      if (a.tgt) c.tgt = a.tgt; if (a.x != null) c.x = a.x; if (a.aims && a.aims.length) c.aims = a.aims; if (a.left) c.left = a.left; if (a.life) { seat.life -= a.life; log(s, p, 'Paid ' + a.life + ' life (' + seat.life + ')'); }
       if (a.fx) c.fx = a.fx; if (a.enter) c.enter = a.enter; pay(s, a);
       if (p !== s.turn.seat) (s.turn.acted = s.turn.acted || {})[p] = (s.turn.acted[p] || 0) + 1;
       if (fromCmd) seat.tax[c.i] = (seat.tax[c.i] || 0) + 1;
-      log(s, p, 'Cast ' + nm(c) + (c.tgt && s.cards[c.tgt] ? ' on ' + nm(s.cards[c.tgt]) : '') + (fromCmd && tax ? ' (tax ' + tax + ')' : '') + (from === 'hand' || from === 'command' ? '' : ' from ' + ZONE_NAMES[from])); break;
+      log(s, p, 'Cast ' + nm(c) + (c.x != null ? ', X = ' + c.x + (c.aims ? ',' : '') : '') + (c.aims ? ' on ' + aimNames(s, c.aims, nm) : c.tgt && s.cards[c.tgt] ? ' on ' + nm(s.cards[c.tgt]) : '') + (fromCmd && tax ? ' (tax ' + tax + ')' : '') + (from === 'hand' || from === 'command' ? '' : ' from ' + ZONE_NAMES[from])); break;
     }
     case 'resolve': {
       const c = cards[0] || s.cards[s.stack[s.stack.length - 1]]; if (!c || c.z !== 'stack') return state;
       const en = c.enter || {}, by = c.c, host = en.host && s.cards[en.host];
+      if (c.fx && isHuman(s.seats[by])) { const n = nm(c); if (carry(s, by, c, c, defs, nm)) log(s, by, n + ' resolved'); const to = c.gone || 'graveyard'; delete c.gone; if (s.cards[c.i] && c.z === 'stack') put(s, c, to, {}); break; }
       if (c.fx) { const l = c.fx; l.forEach(fx => effect(s, by, c, fx, defs, nm)); if (s.cards[c.i] && c.z === 'stack') put(s, c, 'graveyard', {}); break; }
       if (en.host && (!host || host.z !== 'battlefield')) { log(s, by, nm(c) + ' does nothing: its target is gone'); put(s, c, 'graveyard', {}); break; }
       const perm = c.down || isPermanent(face(defs[c.d], c)), n = nm(c), down = c.down;
@@ -321,7 +351,7 @@ export function reduce(state, a, defs) {
     case 'control': cards.forEach(c => { if (c.z !== 'battlefield' || c.c === a.to || !s.seats[a.to]) return; lift(s, c); c.c = a.to; c.since = s.clock; c.att = null; s.seats[a.to].battlefield.push(c.i); }); log(s, a.to, 'Took control of ' + names(cards)); break;
     case 'token': { const n = Math.min(100, Math.max(1, a.n || 1)); for (let k = 0; k < n; k++) { const c = make(s, a.def, p, 'battlefield'); c.token = true; c.since = s.clock; if (seat.bot) c.fresh = s.nextId++; c.tapped = !!a.tapped; seat.battlefield.push(c.i); }
       log(s, p, 'Made ' + n + ' ' + ((defs[a.def] || {}).name || 'token')); break; }
-    case 'copy': cards.forEach(o => { const z = o.z === 'stack' ? 'stack' : 'battlefield', c = make(s, o.d, p, z); c.token = true; c.since = s.clock; c.face = o.face; (z === 'stack' ? s.stack : seat.battlefield).push(c.i); }); log(s, p, 'Copied ' + names(cards)); break;
+    case 'copy': cards.forEach(o => { const z = o.z === 'stack' ? 'stack' : 'battlefield', c = make(s, o.d, p, z); c.token = true; c.since = s.clock; c.face = o.face; if (z === 'stack') ['fx', 'aims', 'left', 'x', 'enter', 'tgt'].forEach(k => { if (o[k] != null) c[k] = structuredClone(o[k]); }); (z === 'stack' ? s.stack : seat.battlefield).push(c.i); }); log(s, p, 'Copied ' + names(cards)); break;
     case 'mill': { const l = seat.library.slice(0, a.n || 1).map(i => s.cards[i]); l.forEach(c => put(s, c, a.to || 'graveyard', {})); log(s, p, (a.to === 'exile' ? 'Exiled from the top: ' : 'Milled ') + names(l)); break; }
     // after looking at the top cards: where each one went. top is in the order they'll be drawn.
     case 'arrange': {
@@ -358,6 +388,10 @@ export function reduce(state, a, defs) {
       const c = cards[0]; if (!c) return state; (s.turn.done = s.turn.done || []).push(a.key); pay(s, a);
       if (a.life) seat.life -= a.life; if (a.d) c.counters.loyalty = Math.max(0, (c.counters.loyalty || 0) + a.d);
       a.fx.forEach(fx => effect(s, p, c, fx, defs, nm)); if (s.cards[c.i] && (a.sac || (a.d && !c.counters.loyalty)) && c.z === 'battlefield') perish(s, c); break;
+    }
+    case 'use': { // a player's ability, with its targets chosen. d: loyalty; tap, sac: parts of the cost the app can pay
+      const c = cards[0]; if (!c || c.z !== 'battlefield') return state; const n = nm(c); if (a.tap) c.tapped = true; if (a.d) c.counters.loyalty = Math.max(0, (c.counters.loyalty || 0) + a.d);
+      log(s, p, 'Used ' + n + (a.x != null ? ', X = ' + a.x + (a.aims.length ? ',' : '') : '') + (a.aims.length ? ' on ' + aimNames(s, a.aims, nm) : '')); carry(s, p, c, a, defs, nm); if (s.cards[c.i] && c.z === 'battlefield' && (a.sac || (a.d && !c.counters.loyalty))) perish(s, c); break;
     }
     case 'equip': { const c = cards[0], h = s.cards[a.to]; if (!c || !h || h.z !== 'battlefield' || c.z !== 'battlefield') return state; (s.turn.done = s.turn.done || []).push(a.key); pay(s, a); boost(s, c, h, a); log(s, p, 'Equipped ' + nm(h) + ' with ' + nm(c)); break; }
     case 'discard': if (cards.length) { log(s, p, 'Discarded ' + names(cards)); cards.forEach(c => put(s, c, 'graveyard', {})); break; } for (let k = 0; k < (a.n || 1) && seat.hand.length; k++) { const c = s.cards[seat.hand[Math.floor(rnd(s) * seat.hand.length)]]; log(s, p, 'Discarded ' + nm(c)); put(s, c, 'graveyard', {}); } break;

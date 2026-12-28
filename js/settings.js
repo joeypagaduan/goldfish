@@ -11,6 +11,7 @@ const FEATURES = [
   ['Your Archidekt decks', 'Public decks appear on their own and update every six hours. You can also paste a decklist.'],
   ['Opponents that play back', 'Up to three, each piloting a real deck with its commander. They attack, block, counter your spells and remove your cards.'],
   ['Time to respond', 'The game waits for you on their spells and attacks. Counter it, block it, or let it happen. With nothing to respond with, it carries on for you.'],
+  ['Aim your spells', 'Choose what a spell or ability targets, see the arrow, and set X. Common effects then happen for you, and the game tells you what\u2019s left to do.'],
   ['Big card moments', 'Every card played takes the middle of the screen before it lands on its player\u2019s board.'],
   ['You choose their decks', 'Pick a deck for each opponent, or let them draw one at random from the decks you allow.'],
   ['Commander precons', 'Play against any official precon, or let an opponent pick one at random. You can play them yourself too.'],

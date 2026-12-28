@@ -23,7 +23,9 @@ async function opening() {
   };
 }
 async function load() { [decks, saved, index, precons] = await Promise.all([D.allDecks(), D.getKv('game'), D.archidektIndex(), D.preconIndex()]); }
-async function home() {
+/** Back from a game: to the decks, or to the opening screen. */
+async function home(to) {
+  if (to === 'main') { document.title = 'Goldfish'; scrollTo(0, 0); return opening().catch(broken); }
   document.title = 'Goldfish';
   await load(); draw();
 }

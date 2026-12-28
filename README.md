@@ -9,7 +9,7 @@ Playtest Magic decks from Archidekt in a browser. Made for a computer screen. Pl
 2. **Simulated opponents (done):** up to three, each piloting a real deck (picked, or at random from the ones you allow) with its commander, and with its own aggression and amount of interaction. The game stops for you on their spells and attacks, so you can respond.
 3. Live games with friends. 4. AI opponents.
 
-The app doesn't enforce Magic's rules. In combat it reads power, toughness and printed keywords (flying, trample and so on) and works out the damage, which you can change. Everything else on your cards you apply yourself.
+The app doesn't enforce Magic's rules. In combat it reads power, toughness and printed keywords (flying, trample and so on) and works out the damage, which you can change. When you cast a spell or use an ability, it asks for modes, X and targets, and does the effects whose wording it fully understands. Anything else it lists for you to do by hand.
 
 Opponents read common card wordings: mana, removal, counterspells, board wipes, card draw, ramp, tokens, +1/+1 counters, auras, equipment, planeswalkers, and triggers on entering, attacking, casting and each turn. Text they don't recognize is ignored, and spells they can't read at all stay in their hand. They judge your cards by size, cost and amount of text.
 
@@ -17,6 +17,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/engine.js` the game: `reduce(state, action, cardDefs)` gives the next state. No screen code and no outside randomness, so opponents and live games can use it as is
 - `js/read.js` turns a card's text into things an opponent can do; `js/bot.js` decides: `think(state, cardDefs)` gives an opponent's next action
 - `js/answers.js` whether a player could respond right now, so the game only stops when they can
+- `js/spells.js` reads the player's own spells and abilities: targets, modes, X, and which effects are certain; `js/aim.js` choosing targets, and the arrows
 - `js/dice.js` counters drawn as dice, and thrown dice and coins
 - `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus

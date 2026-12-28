@@ -7,7 +7,7 @@ import { kindFits } from './bot.js';
 const NONE = {}, ALL = 'WUBRGC';
 const low = (text, name) => { let t = String(text || '').toLowerCase().replace(/\u2019/g, "'").replace(/\([^)]*\)/g, ''); const full = String(name || '').toLowerCase().split(' // ')[0]; [full, full.split(',')[0]].forEach(n => { if (n.length > 3) t = t.split(n).join('~'); }); return t.replace(/\bthis (card|creature|artifact|enchantment|land|permanent|equipment|vehicle|token|spell|aura)\b/g, '~'); };
 /** The separate things a card can be cast as: its two sides, both halves of a split card, or a creature and its adventure. */
-function halves(d) {
+export function halves(d) {
   if (d.faces) return d.faces.map(x => ({ type: x.type, cost: x.cost, text: low(x.text, x.name) }));
   const types = String(d.type || '').split(' // '); if (types.length < 2 && !/ \/\/ /.test(d.name || '')) return [{ type: d.type || '', cost: d.cost || '', text: low(d.text, d.name) }];
   return String(d.text || '').split('\n\n').map((t, k) => { const [head, ...rest] = t.split('\n'); return { type: types[k] || types[0], cost: (head.match(/\{.*\}/) || [''])[0], text: low(rest.join('\n'), head.replace(/\s*\{.*$/, '')) }; });
@@ -36,6 +36,12 @@ export function pays(purse, cost, extra, free) {
   const owner = Array(units.length).fill(-1); // matches each colored symbol to its own mana
   const fit = (k, seen) => units.some((u, j) => { if (seen.has(j) || ![...pips[k]].some(z => z !== '/' && u.includes(z))) return false; seen.add(j); if (owner[j] === -1 || fit(owner[j], seen)) { owner[j] = k; return true; } return false; });
   return pips.every((x, k) => fit(k, new Set()));
+}
+
+/** The most X can be with the mana in play. per: how many times X is in the cost. Lands that make a changing amount count as one. */
+export function mostX(s, defs, p, cost, tax, per) {
+  const own = purse(s, defs, p).filter(x => !x.i || s.cards[x.i].z === 'battlefield').filter((x, k, l) => !x.i || l.findIndex(y => y.i === x.i) === k).map(x => (x.n === 10 ? Object.assign({}, x, { n: 1 }) : x));
+  let k = 0; while (k < 99 && pays(own, cost, (tax || 0) + (k + 1) * per)) k++; return k;
 }
 
 /* ---------- abilities ---------- */
