@@ -17,8 +17,11 @@ jobs:
       - run: npm test
       - id: pages
         uses: actions/configure-pages@v5
-      - name: Fetch decks from Archidekt
-        run: node scripts/fetch-decks.mjs
+      - name: Fetch decks from Archidekt, and precons from MTGJSON
+        run: |
+          node scripts/fetch-precons.mjs & precons=$!
+          node scripts/fetch-decks.mjs
+          wait $precons
         env: { SITE_URL: '${{ steps.pages.outputs.base_url }}' }
       - run: mkdir _site && cp -r index.html css js fonts data _site/
       - uses: actions/upload-pages-artifact@v3

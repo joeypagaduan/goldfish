@@ -20,7 +20,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
 - `js/settings.js` game options, features, sharing and about; `js/art.js` the opening screen's cartoon; `js/config.js` the version, link and credit
 - `js/decks.js` Archidekt and pasted lists, saved in the browser (IndexedDB); `js/cards.js` Scryfall
-- `scripts/fetch-decks.mjs` copies decks from Archidekt, run by GitHub
+- `scripts/fetch-decks.mjs` copies decks from Archidekt, and `scripts/fetch-precons.mjs` official Commander precons from MTGJSON, both run by GitHub
 
 ## Decks from Archidekt
 Archidekt doesn't let other websites read decks directly, so GitHub does it: `.github/workflows/publish.yml` copies the public decks of everyone in `archidekt.json` and publishes them with the app. It runs every six hours, on every push, and on demand (Actions > Publish > Run workflow).
@@ -29,5 +29,8 @@ Archidekt doesn't let other websites read decks directly, so GitHub does it: `.g
 - `decks`: links to single decks, for unlisted ones. This repo and the site are public, so anything listed here is too.
 
 GitHub pauses scheduled runs after 60 days without a commit; the Actions page has a button to turn them back on.
+
+## Precons
+The official Commander precon lists come from [MTGJSON](https://mtgjson.com) (MIT License, Copyright (c) 2018 - Present, Zach Halpern). New ones are added on their own, and each list is checked again about once a month.
 
 Card data and images come from Scryfall. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards.

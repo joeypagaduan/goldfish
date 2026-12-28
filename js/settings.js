@@ -12,6 +12,7 @@ const FEATURES = [
   ['Opponents that play back', 'Up to three, each piloting a real deck with its commander. They attack, block, counter your spells and remove your cards.'],
   ['Time to respond', 'The game waits for you on their spells and attacks. Counter it, block it, or let it happen.'],
   ['You choose their decks', 'Pick a deck for each opponent, or let them draw one at random from the decks you allow.'],
+  ['Commander precons', 'Play against any official precon, or let an opponent pick one at random. You can play them yourself too.'],
   ['The full table', 'Mulligans, the stack, tokens, counters, attachments, dice, and commander tax and damage.'],
   ['Undo', 'Take back any move, as far back as you like. Your game is saved, so you can close the page and resume later.'],
   ['Shortcuts', 'Nearly everything has a key. Press ? during a game to see them.'],
@@ -20,7 +21,7 @@ const PAGES = {
   Options: () => '<label>Opponent speed<select id="pace">' + ['Slow', 'Normal', 'Fast'].map((n, k) => '<option value="' + k + '"' + (k === opt.pace ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' + TICKS.map(([k, n, why]) => '<label class="tick opt"><input type="checkbox" data-opt="' + k + '"' + (opt[k] ? ' checked' : '') + '><span>' + n + '<small>' + why + '</small></span></label>').join(''),
   Features: () => '<dl>' + FEATURES.map(([n, t]) => '<dt>' + n + '</dt><dd>' + t + '</dd>').join('') + '</dl>',
   Share: () => '<p>Send this link to anyone who plays. It opens in a web browser on a computer, with nothing to install and no account.</p><div class="link"><input id="url" readonly aria-label="Link to Goldfish" value="' + esc(APP_URL) + '"><button class="go" data-do="copy">Copy link</button></div>' + (navigator.share ? '<div><button data-do="send">Share another way\u2026</button></div>' : '') + '<p class="soft">Friends see the same Archidekt decks you do. Games, options and pasted decks stay in each person\u2019s own browser.</p>',
-  About: () => '<p class="name">gold<i>fish</i></p><p>Goldfishing is playing a deck against nobody to see how it runs. This goldfish plays back.</p><p>Created by <b>' + esc(MAKER) + '</b><br><span class="soft">Version ' + APP_VERSION + '</span></p><p class="soft">Card data and images come from Scryfall, decks from Archidekt. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</p>',
+  About: () => '<p class="name">gold<i>fish</i></p><p>Goldfishing is playing a deck against nobody to see how it runs. This goldfish plays back.</p><p>Created by <b>' + esc(MAKER) + '</b><br><span class="soft">Version ' + APP_VERSION + '</span></p><p class="soft">Card data and images come from Scryfall, decks from Archidekt, precon decklists from MTGJSON. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</p>',
 };
 /** Opens settings. changed() runs after an option changes. */
 export function openSettings(changed, page) {

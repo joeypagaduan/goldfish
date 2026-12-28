@@ -203,6 +203,12 @@ function fit() {
   const h = $('#hd'); if (!h) return; const hs = h.querySelectorAll('.card'), n = hs.length, ov = n > 1 ? Math.min(0, (h.clientWidth - 170 - n * 122) / (n - 1)) : 0, turn = Math.min(2.2, 14 / n);
   hs.forEach((x, k) => { const o = k - (n - 1) / 2; x._rot = o * turn; x.style.marginLeft = (k ? 3 + ov : 3) + 'px'; x.style.setProperty('--r', o * turn + 'deg'); x.style.setProperty('--y', Math.min(34, o * o * turn * .9) + 'px'); });
 }
+/** Lights up the edge of the player whose turn it is. It races round when the turn starts, then glows; redraws pick it up where it was. */
+let lit = { key: '', at: 0 };
+function led() {
+  const s = st(), key = s.turn.n + '/' + s.turn.seat; if (lit.key !== key || lit.G !== G) lit = { key: key, at: performance.now(), G: G };
+  $('.table').style.setProperty('--led', Math.round(lit.at - performance.now()) + 'ms');
+}
 const short = c => def(c).name.split(/[, ]/)[0];
 const chip = (label, title, v, d) => '<span class="chip' + (v ? ' has' : '') + '"><span>' + esc(label) + '</span>' + num(title, v, d + ' data-v="-1"', d + ' data-v="1"') + '</span>';
 const dot = p => '<button class="dot" data-do="color" data-p="' + p + '" aria-label="Change ' + esc(st().seats[p].name) + '\u2019s table color" title="Change table color"></button>';
@@ -211,7 +217,7 @@ function render() {
   // the same player's table as last time: cards can travel from where they were
   const from = shown && shown.me === me && shown.G === G ? snapshot(els, i => (shown.s.cards[i] || {}).z) : null;
   if (from && dropped) dropped.ids.forEach(i => { const f = from.get(i); if (f) Object.assign(f, dropped.at); }); dropped = null;
-  $('.table').style.cssText = tint(me);
+  $('.table').style.cssText = tint(me); if (s.started) led();
   $('#tp').innerHTML = '<button class="plain" data-do="home">' + svg('M15 5l-7 7 7 7') + 'Decks</button><div class="turn" style="' + tint(T.seat) + '"><b>' + (s.started ? 'Turn ' + T.n : 'Opening hands') + '</b>' + (s.started && decks > 1 ? '<span>' + esc(s.seats[T.seat].name) + '</span>' : '') + '</div><div class="phases">' + PHASES.map(x => '<button data-do="phase" data-v="' + x[0] + '" class="' + (x[0] === T.phase ? 'on' : '') + '"' + (x[0] === T.phase ? ' aria-current="step"' : '') + '>' + x[1] + '</button>').join('') + '</div>' +
     '<button class="icon" data-do="undo"' + (past.length ? '' : ' disabled') + ' title="Undo (Ctrl+Z)" aria-label="Undo">' + svg('M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3') + '</button><button class="icon" data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Redo (Ctrl+Y)" aria-label="Redo">' + svg('M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3') + '</button><button class="plain" data-do="tokens" title="W">Tokens</button><button class="plain" data-do="more">More</button><button class="go" id="nx" data-do="next">Next turn</button>'; mood();
   const o = $('#ot'), others = s.seats.map((x, p) => p).filter(p => p !== me); if (T.seat !== me || T.phase !== 'combat') atk = null; o.className = 'others' + (others.some(p => s.seats[p].kind === 'deck') ? ' boards' : ''); o.hidden = !others.length;
@@ -227,7 +233,7 @@ function render() {
       if (cs.length) { z.innerHTML = '<div class="row"></div><span>' + (x.command.length ? 'Commander' : cs.map(c => esc(short(c)) + (c.z === 'battlefield' ? ' is in play' : c.z === 'stack' ? ' is being cast' : ' is in the ' + c.z)).join(', ')) + cs.filter(c => x.tax[c.i]).map(c => '<br>Tax ' + x.tax[c.i] * 2).join('') + '</span>'; $('.row', z).append(...x.command.map(i => cardEl(i))); w.append(z); } d.append(w);
     } return d;
   }));
-  const mn = $('#mn'); mn.className = 'mine' + (T.seat === me ? ' now' : ''); mn.replaceChildren(board(me));
+  const mn = $('#mn'); mn.className = 'mine' + (T.seat === me && s.started ? ' now' : ''); mn.replaceChildren(board(me));
   const hd = $('#hd'); hd.innerHTML = '<span class="count"><b>' + S.hand.length + '</b> in hand</span><button class="plain sort" data-do="sort">Sort hand</button>'; hd.append(...S.hand.map(i => cardEl(i)));
   fight();
   // your side: life, mana, command zone, piles

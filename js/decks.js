@@ -25,7 +25,9 @@ export const setKv = (k, v) => tx('kv', 'readwrite', s => (v == null ? s.delete(
 const data = async p => { const r = await fetch('data/' + p, { cache: 'no-cache' }); if (!r.ok) throw new Error('Couldn\u2019t load that deck. Try again in a minute.'); return r.json(); };
 /** { fetchedAt, players: [{ name, decks: [{ id, name, updatedAt }] }] } */
 export const archidektIndex = () => data('index.json').catch(() => ({ players: [] }));
-export async function loadArchidekt(id, onProgress) { return build(fromArchidekt(await data('decks/' + id + '.json')), onProgress); }
+/** Official Commander precons, newest first: [{ id, name, set, released, cmd, n, updatedAt }] (scripts/fetch-precons.mjs) */
+export const preconIndex = () => data('precons.json').then(d => d.decks, () => []);
+export async function loadArchidekt(id, onProgress) { return build(fromArchidekt(await data((/^p-/.test(id) ? 'precons/' : 'decks/') + id + '.json')), onProgress); }
 
 /** A deck an opponent uses without it being added to this browser's decks. Kept, so the next game starts quickly. */
 export async function borrow(d, onProgress) {
