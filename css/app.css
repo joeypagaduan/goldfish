@@ -33,6 +33,9 @@ kbd { font: 600 11.5px Figtree, sans-serif; background: #ffffff17; border-radius
 .resume { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 24px; background: linear-gradient(100deg, #1d6166, #0c2a2e); } .resume .soft { color: #ffffffb8; }
 footer { margin-top: 40px; font-size: 12.5px; color: var(--soft); max-width: 85ch; }
 
+/* setting up a game */
+.setup { display: grid; grid-template-columns: 1.2fr .8fr 1.2fr; gap: 12px; } .oppset { display: grid; gap: 10px; } .opprow { display: grid; grid-template-columns: 1fr; gap: 10px; background: #ffffff0a; border-radius: 13px; padding: 12px; } .opprow label:not(:first-child) { display: none; } .opprow.sim { grid-template-columns: minmax(230px, 1fr) 128px 118px; } .opprow.sim label { display: block; }
+
 /* table: the whole screen takes the color of the player whose side you're on */
 .table { height: 100vh; overflow: clip; min-width: 980px; display: grid; grid-template: 54px minmax(0, 1fr) / 244px minmax(0, 1fr) 196px; grid-template-areas: "top top top" "side mid piles"; user-select: none; -webkit-user-select: none; background: var(--m2); transition: background .35s; }
 .top { grid-area: top; display: flex; align-items: center; gap: 4px; padding: 0 12px 0 6px; } .top button { white-space: nowrap; } .top svg { vertical-align: -4px; } .top .icon { padding: 7px 9px; background: none; } .top .icon:hover:not(:disabled) { background: #ffffff1c; } .top .go { margin-left: 6px; } .top .plain { color: #ffffffc4; padding: 8px 10px; }
@@ -86,5 +89,13 @@ footer { margin-top: 40px; font-size: 12.5px; color: var(--soft); max-width: 85c
 .keys { display: grid; grid-template-columns: repeat(2, minmax(250px, 1fr)); gap: 6px 36px; overflow: auto; } .keys div { display: flex; justify-content: space-between; gap: 12px; }
 body:has(.table) #toast { bottom: 196px; }
 #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--ink); color: #14181a; padding: 10px 16px; border-radius: 12px; z-index: 150; font-weight: 650; display: flex; gap: 12px; align-items: center; box-shadow: 0 10px 30px #0008; } #toast:empty { display: none; } #toast button { background: #14181a; color: var(--ink); padding: 4px 11px; }
-@media (max-width: 860px) { .cols { grid-template-columns: 1fr; } .home { padding: 20px 14px; } .dlg { min-width: 0; width: 100%; } }
+.opp.out { opacity: .4; filter: saturate(.3); }
+#ft { flex: none; margin-bottom: 8px; background: #00000042; border-radius: 16px; padding: 8px 12px; animation: open .2s ease-out; } #ft .bar { display: flex; align-items: center; justify-content: center; gap: 8px 12px; flex-wrap: wrap; font-weight: 550; } .fight #ft .bar { margin-top: 8px; }
+.to { display: flex; gap: 4px; } .to button { background: var(--m1); padding: 6px 12px; font-size: 13.5px; } .to button.on { background: var(--ac); color: #0b0d10; font-weight: 700; }
+.lanes { display: flex; justify-content: safe center; gap: 12px; overflow-x: auto; } .lane { flex: none; min-width: 112px; min-height: 206px; border-radius: 13px; padding: 8px 6px 6px; background: linear-gradient(var(--m1), var(--m2)); display: flex; flex-direction: column; align-items: center; } .lane.over { box-shadow: 0 0 0 2px var(--ac); } .lane .slot { margin: 0 3px; } .lane > .slot { --w: 88px; } .lane .by { --w: 70px; display: flex; margin-top: -52px; min-height: 98px; position: relative; z-index: 2; } .lane > span { font-size: 12.5px; color: var(--ac); font-weight: 650; margin-top: auto; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .lane .by:empty { margin-top: 0; min-height: 0; } .lane:has(.by:empty) { min-height: 0; }
+.dmg { display: flex; align-items: center; gap: 7px; color: var(--ink); white-space: nowrap; } .dmg input { width: 66px; margin: 0; padding: 5px 8px; font-weight: 700; } .dies { color: var(--bad); font-size: 13.5px; }
+.fight .opp.sim .board { display: none; } .fight .others.boards { flex: none; }
+.card.charge { box-shadow: 0 0 0 3px var(--ac), 0 10px 24px #0009; translate: 0 -10px; } .card.target { box-shadow: 0 0 0 3px var(--bad), 0 0 26px #ff8375b0; } .tags .hurt { color: var(--bad); }
+.stack p { font-size: 13.5px; line-height: 1.3; margin-top: 3px; } .stack > b { color: var(--ac); }
+@media (max-width: 860px) { .setup, .opprow.sim { grid-template-columns: 1fr; } .cols { grid-template-columns: 1fr; } .home { padding: 20px 14px; } .dlg { min-width: 0; width: 100%; } }
 @media (prefers-reduced-motion: reduce) { *, *::after { transition: none !important; animation: none !important; } }

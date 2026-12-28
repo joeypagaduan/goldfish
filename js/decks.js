@@ -20,6 +20,16 @@ export const deleteDeck = id => tx('decks', 'readwrite', s => s.delete(id));
 export const getKv = k => tx('kv', 'readonly', s => s.get(k));
 export const setKv = (k, v) => tx('kv', 'readwrite', s => (v == null ? s.delete(k) : s.put(v, k)));
 
+/** Pictures and full text for the simulated opponents' cards, kept after the first time. They can play without them. */
+export async function dressed(cards) {
+  let kept = await getKv('sim').catch(() => null);
+  if (!kept) {
+    const names = Object.values(cards).map(c => ({ name: c.name }));
+    try { const r = await Promise.race([lookup(names), new Promise((ok, no) => setTimeout(no, 7000))]); kept = {}; r.found.forEach(c => { kept[c.name] = trim(c); }); setKv('sim', kept).catch(() => {}); } catch (e) { return cards; }
+  }
+  const out = {}; Object.values(cards).forEach(c => { const k = kept[c.name]; out[c.id] = k ? Object.assign({}, k, { id: c.id, cmc: c.cmc, tokens: undefined }, c.fx ? { fx: c.fx } : {}) : c; }); return out;
+}
+
 /* ---------- Archidekt ---------- */
 // GitHub copies the decks of everyone in archidekt.json into data/ every few hours (scripts/fetch-decks.mjs).
 const data = async p => { const r = await fetch('data/' + p, { cache: 'no-cache' }); if (!r.ok) throw new Error('Couldn\u2019t load that deck. Try again in a minute.'); return r.json(); };

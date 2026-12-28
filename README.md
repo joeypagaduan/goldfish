@@ -6,12 +6,14 @@ Playtest Magic decks from Archidekt in a browser. Made for a computer screen. Pl
 
 ## Where it's at
 1. **Solo playtester (done):** decks, mulligans, every zone, tokens, counters, attachments, commander tax and damage, a stack, undo. Opponents can be life totals, or other decks you play yourself.
-2. Simulated opponents. 3. Live games with friends. 4. AI opponents.
+2. **Simulated opponents (done):** up to three, in five styles, each with its own aggression and amount of interaction. They play a built-in deck of simple real cards with a real hand and mana, attack, block, and answer your spells. You can respond before anything of theirs that affects you happens.
+3. Live games with friends. 4. AI opponents.
 
-The app doesn't enforce Magic's rules or read card text: players apply effects themselves.
+The app doesn't enforce Magic's rules. In combat it reads power, toughness and printed keywords (flying, trample and so on) and works out the damage, which you can change. Everything else on your cards you apply yourself, and opponents judge your cards by size and cost, not by what they say.
 
 ## Files
 - `js/engine.js` the game: `reduce(state, action, cardDefs)` gives the next state. No screen code and no outside randomness, so opponents and live games can use it as is
+- `js/bot.js` the simulated opponents: their cards, and `think(state, cardDefs)`, which gives their next action
 - `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
 - `js/decks.js` Archidekt and pasted lists, saved in the browser (IndexedDB); `js/cards.js` Scryfall
