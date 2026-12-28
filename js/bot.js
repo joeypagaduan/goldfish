@@ -1,6 +1,6 @@
 // Simulated opponents. Each pilots a real deck: read.js turns its cards into things it can do, and think() looks at the
 // state and answers with the next engine action. It needs no screen and no memory, so undo and saved games just work.
-import { isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent } from './engine.js';
+import { isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack } from './engine.js';
 import { read, fits, playable } from './read.js';
 
 /** An opponent's seat for newGame. deck: { name, commanders, main, cards }. */
@@ -125,11 +125,14 @@ export function counterFor(s, defs, id) {
 const beats = (a, ad, b, bd) => { const x = stats(a, ad), y = stats(b, bd); return !has(b, bd, 'indestructible') && x.p > 0 && (x.p >= y.q - (b.dmg || 0) || has(a, ad, 'deathtouch')) && !(has(b, bd, 'first strike') && !has(a, ad, 'first strike') && y.p >= x.q); };
 export function chooseAttack(s, defs, p) {
   const D = c => defs[c.d] || NONE, me = s.seats[p], g = me.bot.aggro;
-  let able = crew(s, defs, p).filter(c => !c.tapped && (c.since !== s.clock || has(c, D(c), 'haste')) && !has(c, D(c), 'defender') && stats(c, D(c)).p > 0 && !(know(c, defs).mana && stats(c, D(c)).p < 2));
+  // goaded creatures, and ones that have to attack someone, go whether it's wise or not
+  const can = crew(s, defs, p).filter(c => canAttack(s, c, D(c))), made = new Map(); can.forEach(c => { const l = forced(s, defs, c); if (l) made.set(c, l); });
+  const free = can.filter(c => !made.has(c) && stats(c, D(c)).p > 0 && !(know(c, defs).mana && stats(c, D(c)).p < 2));
   let best = null;
   foes(s, p).forEach(k => {
-    const walls = crew(s, defs, k).filter(c => !c.tapped), life = s.seats[k].life, total = able.reduce((n, c) => n + stats(c, D(c)).p, 0);
+    const able = free.concat([...made.keys()].filter(c => made.get(c).includes(k))), walls = crew(s, defs, k).filter(c => !c.tapped), life = s.seats[k].life, total = able.reduce((n, c) => n + stats(c, D(c)).p, 0);
     const go = able.filter(a => {
+      if (made.has(a)) return true;
       const bl = walls.filter(b => canBlock(b, D(b), a, D(a))); if (!bl.length) return true;
       const killers = bl.filter(b => beats(b, D(b), a, D(a))); if (!killers.length) return true;
       const even = killers.every(b => beats(a, D(a), b, D(b)) && worth(b, D(b)) >= worth(a, D(a)) - g * .8);
@@ -144,9 +147,11 @@ export function chooseAttack(s, defs, p) {
   // stay home with enough blockers when the swing back would be deadly
   if (!best.win) {
     const back = Math.max(0, ...foes(s, p).map(k => crew(s, defs, k).reduce((n, c) => n + stats(c, D(c)).p, 0)));
-    if (back * [1.6, 1.1, .7][g] >= me.life) { const l = best.list.slice().sort((a, b) => stats(b, D(b)).q - stats(a, D(a)).q); best.list = best.list.filter(c => !l.slice(0, Math.ceil(l.length / 2)).includes(c) || has(c, D(c), 'vigilance')); }
+    if (back * [1.6, 1.1, .7][g] >= me.life) { const l = best.list.filter(c => !made.has(c)).sort((a, b) => stats(b, D(b)).q - stats(a, D(a)).q); best.list = best.list.filter(c => !l.slice(0, Math.ceil(l.length / 2)).includes(c) || has(c, D(c), 'vigilance')); }
   }
-  return best.list.length ? { t: 'attack', seat: p, list: best.list.map(c => ({ id: c.i, to: best.to })) } : null;
+  // those that aren't allowed to join the main attack go after the weakest player they may
+  const rest = [...made.keys()].filter(c => !best.list.includes(c)).map(c => ({ id: c.i, to: made.get(c).slice().sort((a, b) => s.seats[a].life - s.seats[b].life || luck(s, 'made' + a) - luck(s, 'made' + b))[0] }));
+  const list = best.list.map(c => ({ id: c.i, to: best.to })).concat(rest); return list.length ? { t: 'attack', seat: p, list: list } : null;
 }
 /** The blocks one opponent makes, as actions. */
 export function chooseBlocks(s, defs, p) {

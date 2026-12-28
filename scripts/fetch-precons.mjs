@@ -49,7 +49,7 @@ async function main() {
     if (!deck) try { deck = convert((await get(API + 'decks/' + d.fileName + '.json')).data, d.fileName); at = Date.now(); } catch (e) { problems.push('Precon ' + d.fileName + ' ' + e.message); deck = was && await live('precons/' + id + '.json'); }
     if (!deck || !deck.cards.length) return null;
     await fs.writeFile(out + '/precons/' + id + '.json', JSON.stringify(deck));
-    return { id, name: deck.name, updatedAt: deck.updatedAt, at, code: d.code, set: names[d.code] || d.code, released: d.releaseDate, cmd: deck.cards.filter(c => c.categories[0] === 'Commander').map(c => c.card.oracleCard.name), n: deck.cards.reduce((n, c) => n + c.quantity, 0) };
+    return { id, name: deck.name, updatedAt: deck.updatedAt, at, code: d.code, set: names[d.code] || d.code, released: d.releaseDate, cmd: deck.cards.filter(c => c.categories[0] === 'Commander').map(c => c.card.oracleCard.name), n: deck.cards.reduce((n, c) => n + c.quantity, 0), art: (deck.cards.find(c => c.categories[0] === 'Commander') || deck.cards[0]).card.uid };
   };
   const decks = []; for (let k = 0; k < list.length; k += 6) decks.push(...(await Promise.all(list.slice(k, k + 6).map(one))).filter(Boolean));
   await fs.writeFile(out + '/precons/LICENSE.txt', LICENSE); await fs.writeFile(out + '/precons.json', JSON.stringify({ decks }));

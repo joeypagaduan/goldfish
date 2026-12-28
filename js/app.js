@@ -1,62 +1,99 @@
-// Home: your decks, adding decks, and setting up a game.
+// Home: tabs for playing, adding decks and settings, and setting up a game.
 import { $, esc, toast, modal, closeModal } from './ui.js';
 import * as D from './decks.js';
 import { FORMATS, newGame } from './engine.js';
 import { botSeat } from './bot.js';
 import { openTable } from './table.js';
-import { openSettings } from './settings.js';
+import { settingsPage, pageDo, optionChanged } from './settings.js';
+import { hiding, keepHiding, artOf, shelves, shown, isShown, open } from './library.js';
+import { temperPick } from './icons.js';
+import { setScene } from './music.js';
 import { SCENE } from './art.js';
 import { APP_VERSION, MAKER } from './config.js';
 
 const app = $('#app');
-let decks = [], index = { players: [] }, precons = [], busy = '', saved = null, find = '';
+let decks = [], index = { players: [] }, precons = [], busy = '', saved = null, find = '', tab = 'play', chip = '', all = []; // all: every folder of decks, hidden ones too
 
 /** The opening screen. Decks load behind it. */
 async function opening() {
   const ready = load(); ready.catch(() => {}); const g = await D.getKv('game');
-  app.innerHTML = '<div class="splash"><div class="say"><h1>gold<i>fish</i></h1><p>Playtest your Magic decks against opponents that play back.</p><div class="row"><button class="go" data-do="' + (g ? 'resume' : 'in') + '">' + (g ? 'Resume game' : 'Play') + '</button>' + (g ? '<button data-do="in">Your decks</button>' : '') + '<button data-do="settings">Settings</button></div><p class="by">Created by <b>' + esc(MAKER) + '</b></p></div>' + SCENE + '</div>';
+  setScene('home'); app.innerHTML = '<div class="splash"><div class="say"><h1>gold<i>fish</i></h1><p>Playtest your Magic decks against opponents that play back.</p><div class="row"><button class="go" data-do="' + (g ? 'resume' : 'in') + '">' + (g ? 'Resume game' : 'Play') + '</button>' + (g ? '<button data-do="in">Your decks</button>' : '') + '<button data-do="settings">Settings</button></div><p class="by">Created by <b>' + esc(MAKER) + '</b></p></div>' + SCENE + '</div>';
   $('.go', app).focus({ focusVisible: false });
   app.onclick = async e => {
-    const b = e.target.closest('[data-do]'); if (!b) return; if (b.dataset.do === 'settings') return openSettings();
+    const b = e.target.closest('[data-do]'); if (!b) return; 
     if (b.dataset.do === 'resume') return openTable(g, home);
-    app.querySelectorAll('.splash button').forEach(x => { x.disabled = true; }); try { await ready; draw(); scrollTo(0, 0); } catch (x) { broken(x); }
+    app.querySelectorAll('.splash button').forEach(x => { x.disabled = true; }); try { await ready; go(b.dataset.do === 'settings' ? 'settings' : 'play'); } catch (x) { broken(x); }
   };
 }
-async function load() { [decks, saved, index, precons] = await Promise.all([D.allDecks(), D.getKv('game'), D.archidektIndex(), D.preconIndex()]); }
+async function load() { [decks, saved, index, precons] = await Promise.all([D.allDecks(), D.getKv('game'), D.archidektIndex(), D.preconIndex()]); all = shelves(decks, index.players); }
 /** Back from a game: to the decks, or to the opening screen. */
 async function home(to) {
   if (to === 'main') { document.title = 'Goldfish'; scrollTo(0, 0); return opening().catch(broken); }
   document.title = 'Goldfish';
-  await load(); draw();
+  await load(); go('play');
 }
-const PRECONS = 'Commander precons';
-const art = d => { const c = d.cards[d.commanders[0]] || d.cards[d.main.find(i => !/Land/.test(d.cards[i].type))] || {}; return (c.img || '').replace('/normal/', '/art_crop/'); };
+const TABS = [['play', 'Play'], ['add', 'Add decks'], ['settings', 'Settings'], ['features', 'Features'], ['share', 'Share'], ['about', 'About']];
+const FOOT = '<footer>Goldfish ' + APP_VERSION + ', created by ' + esc(MAKER) + '. Card data and images come from Scryfall, decks from Archidekt, precon decklists from MTGJSON. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</footer>';
+const every = () => all.flatMap(s => s.decks), cmdOf = d => d.cmd.map(n => n.split(' // ')[0]).join(' + '), count = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+const pic = (url, name) => (url ? '<img src="' + esc(url) + '" alt="" loading="lazy" decoding="async">' : '<i class="blank" aria-hidden="true">' + esc(name[0] || '?') + '</i>');
+function go(t) { setScene('home'); tab = t; find = ''; draw(); scrollTo(0, 0); }
+const VIEWS = { play: playTab, add: addTab, settings: settingsTab };
 function draw() {
-  const from = index.players.concat(precons.length ? { name: PRECONS, decks: precons } : []), who = from.find(p => p.name === localStorage.getItem('gf_who')) || from[0], newer = d => from.some(p => p.decks.some(x => 'a' + x.id === d.id && x.updatedAt !== d.updatedAt));
-  app.onclick = click; app.onsubmit = submit; app.oninput = e => { if (e.target.id === 'dq') { find = e.target.value; sift(); } }; app.onchange = e => { if (e.target.id === 'who') { localStorage.setItem('gf_who', e.target.value); find = ''; draw(); } };
-  app.innerHTML = '<div class="home"><header><h1>gold<i>fish</i></h1><span class="soft">Playtest your Archidekt decks</span><button data-do="settings">Settings</button></header>' +
-    (saved ? '<div class="box resume"><div><b>Game in progress</b><div class="soft">' + esc(saved.state.seats.map(s => s.name).join(', ')) + ', turn ' + saved.state.turn.n + '</div></div><button class="go" data-do="resume">Resume</button></div>' : '') +
-    '<div class="cols"><main>' + (decks.length ? '<div class="decks">' + decks.map(d => '<article class="deck"><div class="art" style="background-image:url(\'' + esc(art(d)) + '\')"></div><div class="in"><b title="' + esc(d.name) + '">' + esc(d.name) + '</b><small>' +
-      esc(d.commanders.map(i => d.cards[i].name).join(' + ') || 'No commander') + '</small><small>' + (d.main.length + d.commanders.length) + ' cards' + (d.missing.length ? ', <span class="bad">' + d.missing.length + ' not found</span>' : '') + '</small></div>' +
-      '<div class="row"><button class="go" data-do="play" data-id="' + esc(d.id) + '">Play</button>' + (newer(d) ? '<button class="plain" data-do="refresh" data-id="' + esc(d.id) + '">Update</button>' : '') + '<button class="plain" data-do="remove" data-id="' + esc(d.id) + '">Remove</button></div></article>').join('') + '</div>'
-      : '<div class="box"><h2>Add your first deck</h2><p class="soft">On Archidekt, open a deck, choose Export, copy the text, and paste it here. Categories are read too, so your commander is set for you.</p></div>') + '</main><aside>' +
-    '<section class="box"><h2>Add a deck</h2>' + (who
-      ? '<label>Whose decks<select id="who">' + from.map(p => '<option' + (p === who ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select></label>' + (who.decks.length > 8 ? '<label style="margin-top:10px">Find a deck<input id="dq" type="search" autocomplete="off" value="' + esc(find) + '"></label>' : '') + '<div class="found">' +
-        (who.decks.map(x => { const have = decks.find(d => d.id === 'a' + x.id); return '<button data-do="add" data-id="' + esc(x.id) + '"><span>' + esc(x.name) + (x.set ? '<small>' + esc(x.cmd.join(' + ')) + '<br>' + esc(x.set + ', ' + x.released.slice(0, 4)) + '</small>' : '') + '</span><span class="soft">' + (!have ? 'Add' : have.updatedAt !== x.updatedAt ? 'Update' : 'Added') + '</span></button>'; }).join('') || '<p class="soft">No public decks here.</p>') +
-        '</div><p class="soft" style="margin-top:10px">' + (who.name === PRECONS ? 'Official decklists, from MTGJSON. New precons appear here on their own.' : 'Changes on Archidekt show up here within about six hours. Last checked ' + esc(new Date(index.fetchedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })) + '.') + '</p>'
-      : '<p class="soft">No players are set up yet. Add Archidekt usernames to archidekt.json on GitHub, and their public decks appear here.</p>') + '</section>' +
-    '<section class="box"><h2>Paste a decklist</h2><form data-f="text"><label>Deck name<input name="name" autocomplete="off" required></label><label>Cards<textarea name="text" rows="7" required placeholder="1x Sol Ring (cmm) 396 [Ramp]&#10;1x Krenko, Mob Boss [Commander]"></textarea></label><button>Add deck</button></form></section>' +
-    '<p class="soft" role="status">' + esc(busy) + '</p></aside></div>' +
-    '<footer>Goldfish ' + APP_VERSION + ', created by ' + esc(MAKER) + '. Card data and images come from Scryfall, decks from Archidekt, precon decklists from MTGJSON. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</footer></div>'; sift();
+  const title = TABS.find(x => x[0] === tab)[1];
+  app.onclick = click; app.onsubmit = submit; app.onchange = change; app.oninput = e => { if (e.target.id === 'dq') { find = e.target.value; sift(); } };
+  app.innerHTML = '<div class="home"><header><h1>gold<i>fish</i></h1><nav aria-label="Main">' + TABS.map(([k, n]) => '<button data-do="tab" data-tab="' + k + '"' + (k === tab ? ' aria-current="page"' : '') + '>' + n + '</button>').join('') + '</nav></header><main class="tab-' + tab + '">' +
+    (VIEWS[tab] ? VIEWS[tab]() : '<section class="page"><h2>' + title + '</h2>' + settingsPage(title) + '</section>') + '</main><p class="soft say" role="status">' + esc(busy) + '</p>' + FOOT + '</div>';
+  app.querySelectorAll('img').forEach(i => { i.onerror = () => { i.hidden = true; }; }); if (tab === 'settings') parts(); sift();
 }
-const sift = () => app.querySelectorAll('.found button').forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(find.toLowerCase().trim()); });
+
+/* ---------- play ---------- */
+function playTab() {
+  const h = hiding(), l = shown(all, h), n = l.reduce((k, s) => k + s.decks.length, 0), gone = every().length - n; if (!l.some(s => s.key === chip)) chip = '';
+  const tile = d => '<article class="deck' + (d.n < 7 ? ' empty' : '') + '" data-shelf="' + esc(d.shelf.key) + '" data-find="' + esc((d.name + ' ' + d.cmd.join(' ')).toLowerCase()) + '"><div class="art">' + pic(d.art, d.name) + '</div><div class="in"><b title="' + esc(d.name) + '">' + esc(d.name) + '</b><small>' + esc(cmdOf(d) || (d.n < 7 ? 'Nothing in it yet' : 'No commander')) + (d.n >= 7 && d.n < 86 && d.cmd.length ? ' \u00b7 ' + d.n + ' cards' : '') + '</small></div><button class="over" data-do="play" data-id="' + esc(d.id) + '" aria-label="Play ' + esc(d.name) + '"' + (d.n < 7 ? ' disabled' : '') + '><span>Play</span></button>' + (d.src ? '' : '<button class="rid" data-do="remove" data-id="' + esc(d.id) + '" aria-label="Remove ' + esc(d.name) + '" title="Remove">\u00d7</button>') + '</article>';
+  return (saved ? '<div class="resume"><div><b>Game in progress</b><div class="soft">Turn ' + saved.state.turn.n + ' \u00b7 ' + esc(saved.state.seats.map(s => s.name).join(' vs. ')) + '</div></div><button class="go" data-do="resume">Resume</button></div>' : '') +
+    (n ? '<div class="tools"><h2>Pick your deck</h2><input id="dq" type="search" autocomplete="off" placeholder="Find a deck or commander" aria-label="Find a deck or commander" value="' + esc(find) + '"></div>' + (l.length > 1 ? '<div class="chipbar" role="group" aria-label="Folder">' + [['', 'All', n]].concat(l.map(s => [s.key, s.name + (s.who ? ' (' + s.who + ')' : ''), s.decks.length])).map(([k, t, c]) => '<button data-do="chip" data-k="' + esc(k) + '" aria-pressed="' + (k === chip) + '">' + esc(t) + ' <i>' + c + '</i></button>').join('') + '</div>' : '') +
+      l.map(s => '<section class="shelf" data-key="' + esc(s.key) + '"><h3>' + esc(s.name) + (s.who ? ' <span class="soft">' + esc(s.who) + '</span>' : '') + '</h3><div class="decks">' + s.decks.map(tile).join('') + '</div></section>').join('') + '<p class="soft none" hidden>No decks match that.</p>'
+      : '<div class="box first"><h2>' + (gone ? 'Every deck is hidden' : 'No decks yet') + '</h2><p class="soft">' + (gone ? 'Choose which folders to show in Settings.' : 'Add a precon or paste a decklist to start.') + '</p><button class="go" data-do="tab" data-tab="' + (gone ? 'settings' : 'add') + '">' + (gone ? 'Open settings' : 'Add decks') + '</button></div>') +
+    (n && gone ? '<p class="soft">' + count(gone, 'deck') + ' hidden. <button class="link" data-do="tab" data-tab="settings">Choose folders</button></p>' : '');
+}
+/** Shows only what matches the search and the chosen folder. */
+function sift() {
+  const q = find.toLowerCase().trim(); app.querySelectorAll('.found button').forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(q); }); if (tab !== 'play') return;
+  let any = false; app.querySelectorAll('.shelf').forEach(s => { let some = false; s.querySelectorAll('.deck').forEach(d => { const ok = d.dataset.find.includes(q); d.hidden = !ok; if (ok) some = true; }); s.hidden = !some || (chip !== '' && s.dataset.key !== chip); if (!s.hidden) any = true; }); const no = $('.none', app); if (no) no.hidden = any;
+}
+
+/* ---------- add decks ---------- */
+function addTab() {
+  return '<div class="cols"><section><div class="tools"><h2>Commander precons</h2><input id="dq" type="search" autocomplete="off" placeholder="Find a precon or commander" aria-label="Find a precon or commander" value="' + esc(find) + '"></div><div class="found">' + (precons.map(x => '<button data-do="add" data-id="' + esc(x.id) + '"><span class="thumb">' + pic(artOf(x.art), x.name) + '</span><span class="what"><b>' + esc(x.name) + '</b><small>' + esc(x.cmd.join(' + ')) + '</small><small>' + esc(x.set + ', ' + x.released.slice(0, 4)) + '</small></span><span class="soft">' + (decks.some(d => d.id === 'a' + x.id) ? 'Added' : 'Add') + '</span></button>').join('') || '<p class="soft">The precon list couldn\u2019t be loaded. Check your connection and reload the page.</p>') + '</div></section><aside>' +
+    '<section class="box"><h2>Paste a decklist</h2><form data-f="text"><label>Deck name<input name="name" autocomplete="off" required></label><label>Cards<textarea name="text" rows="9" required placeholder="1x Sol Ring (cmm) 396 [Ramp]&#10;1x Krenko, Mob Boss [Commander]"></textarea></label><button class="go">Add deck</button></form></section>' +
+    '<section class="box"><h2>From Archidekt</h2><p class="soft">' + (index.players.length ? 'Public decks from ' + esc(index.players.map(p => p.name).join(', ')) + ' are already on the Play tab. Changes on Archidekt show up within about six hours. Last checked ' + esc(new Date(index.fetchedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })) + '.' : 'No players are set up yet. Add Archidekt usernames to archidekt.json on GitHub, and their public decks appear on the Play tab.') + '</p></section></aside></div>';
+}
+
+/* ---------- settings: which folders to show, then game options ---------- */
+function settingsTab() {
+  const h = hiding();
+  return '<div class="sets"><section><h2>Decks to show</h2><p class="soft">Untick a folder to hide its decks and commanders everywhere, from you and from opponents. New decks you put in a hidden folder stay hidden too.</p><div class="row"><button data-do="showall">Show all</button><button data-do="hideall">Hide all</button><span class="soft" id="hn"></span></div><div class="folders">' +
+    all.map(s => '<details data-key="' + esc(s.key) + '"><summary><input type="checkbox" data-folder="' + esc(s.key) + '" aria-label="Show ' + esc(s.name) + '"' + (h.folders.includes(s.key) ? '' : ' checked') + '><span class="fan">' + s.decks.filter(d => d.art).slice(0, 3).map(d => pic(d.art, d.name)).join('') + '</span><span class="what"><b>' + esc(s.name) + '</b><small>' + (s.who ? esc(s.who) + ' \u00b7 ' : '') + '<span class="tally"></span></small></span></summary><div class="in">' + s.decks.map(d => '<label class="tick"><input type="checkbox" data-hide="' + esc(d.id) + '"' + (h.decks.includes(d.id) ? '' : ' checked') + '><span>' + esc(d.name) + (d.cmd.length ? '<small>' + esc(cmdOf(d)) + '</small>' : '') + '</span></label>').join('') + '</div></details>').join('') + '</div></section><section class="page"><h2>Game options</h2>' + settingsPage('Options') + '</section></div>';
+}
+/** Counts, half-ticked folders, and decks greyed out under a hidden folder. */
+function parts() {
+  const h = hiding(), n = every().filter(d => isShown(d, h)).length; $('#hn').textContent = n + ' of ' + count(every().length, 'deck') + ' shown';
+  app.querySelectorAll('[data-key]').forEach(x => { const s = all.find(y => y.key === x.dataset.key), on = s.decks.filter(d => isShown(d, h)).length, box = $('[data-folder]', x), off = h.folders.includes(s.key); box.checked = !off && on > 0; box.indeterminate = !off && on > 0 && on < s.decks.length; $('.tally', x).textContent = off || !on ? 'Hidden, ' + count(s.decks.length, 'deck') : on < s.decks.length ? on + ' of ' + count(s.decks.length, 'deck') : count(on, 'deck'); x.classList.toggle('off', off || !on); x.querySelectorAll('[data-hide]').forEach(b => { b.checked = !off && !h.decks.includes(b.dataset.hide); }); });
+}
+function change(e) {
+  const t = e.target; if (optionChanged(t)) return; const h = hiding(), s = t.dataset.folder ? all.find(x => x.key === t.dataset.folder) : t.dataset.hide ? all.find(x => x.decks.some(d => d.id === t.dataset.hide)) : null; if (!s) return; const ids = s.decks.map(d => d.id), F = h.folders.filter(k => k !== s.key);
+  if (t.dataset.folder) { h.folders = t.checked ? F : F.concat(s.key); h.decks = h.decks.filter(i => !ids.includes(i)); }
+  else { if (h.folders.includes(s.key)) { h.folders = F; h.decks = h.decks.concat(ids); } h.decks = [...new Set(h.decks)].filter(i => i !== t.dataset.hide).concat(t.checked ? [] : t.dataset.hide); } // ticking one deck in a hidden folder shows just that one
+  keepHiding(h); parts();
+}
+
 /** Shows progress without redrawing, so nothing being typed is lost. */
 function say(t) { busy = t; const el = $('[role=status]', app); if (el) el.textContent = t; }
 async function adding(fn) {
   if (busy) return;
   say('Loading\u2026');
   try {
-    const d = await fn((a, b) => say('Loading cards: ' + a + ' of ' + b)); await D.saveDeck(d); busy = ''; await home();
+    const d = await fn((a, b) => say('Loading cards: ' + a + ' of ' + b)); await D.saveDeck(d); busy = ''; find = ''; chip = ''; await home();
     if (d.missing.length) modal('<h2>Some cards weren\u2019t found</h2><p>' + d.missing.map(esc).join('<br>') + '</p><p class="soft">The rest of ' + esc(d.name) + ' was added.</p><div class="row"><button class="go" data-do="close">OK</button></div>'); else toast(d.name + ' is ready');
   } catch (e) { say(''); toast(e.message === 'Failed to fetch' ? 'Couldn\u2019t connect. Check your connection and try again.' : e.message); }
 }
@@ -66,60 +103,60 @@ function submit(e) {
 }
 function click(e) {
   const b = e.target.closest('[data-do]'); if (!b) return;
-  const id = b.dataset.id, d = decks.find(x => x.id === id);
-  ({
-    settings: () => openSettings(), resume: () => openTable(saved, home), play: () => setup(d), add: () => adding(p => D.loadArchidekt(id, p)), refresh: () => adding(p => D.loadArchidekt(d.srcId, p)),
+  const id = b.dataset.id, d = every().find(x => x.id === id), hide = v => { keepHiding({ folders: v ? all.map(s => s.key) : [], decks: [] }); parts(); };
+  (Object.assign(pageDo(app), {
+    tab: () => go(b.dataset.tab), chip: () => { chip = b.dataset.k; app.querySelectorAll('[data-do=chip]').forEach(x => x.setAttribute('aria-pressed', x === b)); sift(); }, showall: () => hide(false), hideall: () => hide(true),
+    resume: () => openTable(saved, home), play: () => setup(d), add: () => adding(p => D.loadArchidekt(id, p)),
     remove: () => modal('<h2>Remove ' + esc(d.name) + '?</h2><p class="soft">It\u2019s only removed from Goldfish in this browser.</p><div class="row"><button class="go" data-do="yes">Remove</button><button data-do="close">Cancel</button></div>', { yes: async () => { closeModal(); await D.deleteDeck(id); home(); } }),
-  })[b.dataset.do]();
+  })[b.dataset.do] || (() => {}))();
 }
-/** Every deck there is for an opponent: yours in this browser, and everyone's from Archidekt. */
-function library() {
-  const own = decks.map(d => ({ id: d.id, name: d.name, cmd: d.commanders.map(i => d.cards[i].name), n: d.main.length + d.commanders.length, who: 'In this browser' })), have = new Set(own.map(d => d.id));
-  const by = (a, b) => a.name.localeCompare(b.name);
-  return own.concat(index.players.flatMap(p => p.decks.filter(x => !have.has('a' + x.id)).map(x => ({ id: 'a' + x.id, name: x.name, cmd: x.cmd || [], n: x.n || 0, who: p.name, src: x })).sort(by)));
-}
+/** Setting up a game. d: the deck you're playing, from the library. */
 function setup(d) {
-  const cmd = d.commanders.length > 0, kept = JSON.parse(localStorage.getItem('gf_setup') || 'null'), last = kept && kept.v === 2 ? kept : { os: ['bot:any', 'bot:any', 'bot:any'], ag: [1, 1, 1], it: [1, 1, 1], first: 'any' };
+  const cmd = d.cmd.length > 0, kept = JSON.parse(localStorage.getItem('gf_setup') || 'null'), last = kept && kept.v >= 2 ? kept : { os: ['bot:any', 'bot:any', 'bot:any'], ag: [1, 1, 1], it: [1, 1, 1], first: 'any' };
   const pre = precons.map(x => ({ id: 'a' + x.id, name: x.name, cmd: x.cmd, n: x.n, src: x })), sets = [...new Set(precons.map(x => x.set))];
-  const all = library(), off = new Set(JSON.parse(localStorage.getItem('gf_off') || '[]')), groups = [...new Set(all.map(x => x.who))];
-  const usable = fmt => all.filter(x => !off.has(x.id) && (fmt !== 'commander' ? x.n > 39 : x.cmd.length && x.n > 85));
+  const lib = shown(all, hiding()), pool = lib.flatMap(s => s.decks), off = new Set(JSON.parse(localStorage.getItem('gf_off') || '[]')), nameOf = s => s.name + (s.who ? ' (' + s.who + ')' : '');
+  const usable = fmt => pool.filter(x => !off.has(x.id) && (fmt !== 'commander' ? x.n > 39 : x.cmd.length && x.n > 85));
   const line = x => esc(x.name) + (x.cmd.length ? ' (' + esc(x.cmd.map(n => n.split(' // ')[0]).join(' + ')) + ')' : '') + (x.n < 86 ? ', ' + x.n + ' cards' : '');
-  const opts = fmt => '<option value="">No one</option><option value="life">Life total only</option><optgroup label="Played by the computer"><option value="bot:any">Random deck</option>' + (pre.length ? '<option value="bot:pre">Random precon</option><option value="bot:pick">Choose a precon\u2026</option>' : '') + all.filter(x => !off.has(x.id) && (fmt !== 'commander' || x.cmd.length)).map(x => '<option value="bot:' + esc(x.id) + '">' + line(x) + '</option>').join('') + '</optgroup><optgroup label="You play both sides">' + decks.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('') + '</optgroup>';
+  const opts = fmt => '<option value="life">Life total only</option><optgroup label="Played by the computer"><option value="bot:any">Random deck</option>' + (pre.length ? '<option value="bot:pre">Random precon</option><option value="bot:pick">Choose a precon\u2026</option>' : '') + pool.filter(x => !off.has(x.id) && x.n > 6 && (fmt !== 'commander' || x.cmd.length)).map(x => '<option value="bot:' + esc(x.id) + '">' + line(x) + '</option>').join('') + '</optgroup><optgroup label="You play both sides">' + pool.filter(x => x.n > 6).map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('') + '</optgroup>';
   const pick = (cls, label, names, v) => '<label>' + label + '<select class="' + cls + '">' + names.map((n, k) => '<option value="' + k + '"' + (k === +v ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>';
-  const m = modal('<h2>Play ' + esc(d.name) + '</h2><div class="setup"><label>Format<select id="fmt">' + Object.entries(FORMATS).map(([k, f]) => '<option value="' + k + '"' + (k === (cmd ? 'commander' : d.main.length < 55 ? 'limited' : 'sixty') ? ' selected' : '') + '>' + f.name + '</option>').join('') + '</select></label><label>Starting life<input id="life" type="number" min="1" value="' + (cmd ? 40 : 20) + '"></label><label>Who goes first<select id="first"><option value="any">Random</option><option value="me">You</option><option value="them">An opponent</option></select></label></div><div class="oppset">' +
-    [0, 1, 2].map(n => '<div class="opprow"><label>Opponent ' + (n + 1) + '<select class="os"></select></label>' + pick('ag', 'Aggression', ['Cautious', 'Balanced', 'Reckless'], last.ag[n]) + pick('it', 'Interaction', ['None', 'Some', 'Lots'], last.it[n]) + '<label class="pre">Precon<select class="pc">' + sets.map(t => '<optgroup label="' + esc(t) + '">' + pre.filter(x => x.src.set === t).map(x => '<option value="' + esc(x.id) + '"' + ((last.pc || [])[n] === x.id ? ' selected' : '') + '>' + line(x) + '</option>').join('') + '</optgroup>').join('') + '</select></label>' + '</div>').join('') + '</div>' +
-    '<details class="pool"><summary>Decks opponents can use <span class="soft" id="pn"></span></summary><div class="row"><button class="plain" data-do="allon">Allow all</button><button class="plain" data-do="alloff">Allow none</button></div><div class="list">' + groups.map(g => '<b>' + esc(g) + '</b>' + all.filter(x => x.who === g).map(x => '<label><input type="checkbox" data-deck="' + esc(x.id) + '"' + (off.has(x.id) ? '' : ' checked') + '><span>' + line(x) + '</span></label>').join('')).join('') + '</div></details>' +
+  const m = modal('<div class="hero">' + pic(d.art, d.name) + '<div><h2>' + esc(d.name) + '</h2><p>' + esc(cmdOf(d)) + '</p></div></div><div class="body"><fieldset class="np"><legend>Players</legend><div>' + [1, 2, 3, 4].map(k => '<label><input type="radio" name="np" value="' + k + '"><span>' + (k === 1 ? 'Just me' : k) + '</span></label>').join('') + '</div></fieldset><div class="setup"><label>Format<select id="fmt">' + Object.entries(FORMATS).map(([k, f]) => '<option value="' + k + '"' + (k === (cmd ? 'commander' : d.n < 55 ? 'limited' : 'sixty') ? ' selected' : '') + '>' + f.name + '</option>').join('') + '</select></label><label>Starting life<input id="life" type="number" min="1" value="' + (cmd ? 40 : 20) + '"></label><label>Who goes first<select id="first"><option value="any">Random</option><option value="me">You</option><option value="them">An opponent</option></select></label></div><div class="oppset">' +
+    [0, 1, 2].map(n => '<div class="opprow"><label>Opponent ' + (n + 1) + '<select class="os"></select></label>' + temperPick('ag' + n, last.ag[n]) + pick('it', 'Interaction', ['None', 'Some', 'Lots'], last.it[n]) + '<label class="pre">Precon<select class="pc">' + sets.map(t => '<optgroup label="' + esc(t) + '">' + pre.filter(x => x.src.set === t).map(x => '<option value="' + esc(x.id) + '"' + ((last.pc || [])[n] === x.id ? ' selected' : '') + '>' + line(x) + '</option>').join('') + '</optgroup>').join('') + '</select></label>' + '</div>').join('') + '</div>' +
+    '<details class="pool"><summary>Decks opponents can use <span class="soft" id="pn"></span></summary><div class="row"><button class="plain" data-do="allon">Allow all</button><button class="plain" data-do="alloff">Allow none</button></div><div class="list">' + lib.map(g => '<b>' + esc(nameOf(g)) + '</b>' + g.decks.map(x => '<label><input type="checkbox" data-deck="' + esc(x.id) + '"' + (off.has(x.id) ? '' : ' checked') + '><span>' + line(x) + '</span></label>').join('')).join('') + '</div></details></div>' +
     (saved ? '<p class="soft">This replaces your game in progress.</p>' : '') + '<p class="bad" id="sx" role="alert"></p><div class="row"><button class="go" data-do="ok">Shuffle up</button><button data-do="close">Cancel</button></div>', { allon: () => tick(true), alloff: () => tick(false), ok: async b => {
     if (b.disabled) return; const fail = t => { $('#sx', m).textContent = t; b.disabled = false; b.textContent = 'Shuffle up'; }; b.disabled = true; $('#sx', m).textContent = ''; b.textContent = 'Shuffling\u2026';
-    const rows = [...m.querySelectorAll('.opprow')].map(r => ({ v: $('.os', r).value, pc: $('.pc', r).value, ag: +$('.ag', r).value, it: +$('.it', r).value })), fmt = $('#fmt', m).value, life = +$('#life', m).value || 20, first = $('#first', m).value;
-    localStorage.setItem('gf_setup', JSON.stringify({ v: 2, os: rows.map((r, k) => (r.v === '' && fmt !== 'commander' ? last.os[k] : r.v)), ag: rows.map(r => r.ag), it: rows.map(r => r.it), pc: rows.map(r => r.pc), first }));
+    const every_ = [...m.querySelectorAll('.opprow')].map(r => ({ v: $('.os', r).value, pc: $('.pc', r).value, ag: +$('.ag input:checked', r).value, it: +$('.it', r).value })), rows = every_.slice(0, seatsWanted() - 1), fmt = $('#fmt', m).value, life = +$('#life', m).value || 20, first = $('#first', m).value;
+    localStorage.setItem('gf_setup', JSON.stringify({ v: 3, os: every_.map(r => r.v), ag: every_.map(r => r.ag), it: every_.map(r => r.it), pc: every_.map(r => r.pc), first, np: Object.assign({}, last.np, { [fmt]: seatsWanted() }) }));
     rows.forEach(r => { if (r.v === 'bot:pick') r.v = 'bot:' + r.pc; });
-    const seats = [{ name: d.name, kind: 'deck', deck: { commanders: d.commanders, main: d.main } }], defs = Object.assign({}, d.cards), toks = [d.tokens], roll = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+    const seats = [], defs = {}, toks = [], load = e => open(e, (a, z) => { b.textContent = 'Loading ' + e.name.slice(0, 24) + ': ' + a + ' of ' + z; }), roll = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
     const used = new Set(rows.map(r => r.v.slice(4)).concat(d.id)); let n = 0;
+    let gone = [];
     try {
+      const own = await load(d); gone = own.missing || []; Object.assign(defs, own.cards); seats.push({ name: own.name, kind: 'deck', deck: { commanders: own.commanders, main: own.main } }); toks.push(own.tokens);
       for (const r of rows) {
-        if (!r.v) continue; n++; const x = decks.find(y => y.id === r.v);
+        n++; const e2 = r.v.startsWith('bot:') || r.v === 'life' ? null : pool.find(y => y.id === r.v), x = e2 && await load(e2);
         if (r.v.startsWith('bot:')) {
           let id = r.v.slice(4); if (id === 'any' || id === 'pre') { const can = id === 'pre' ? pre : usable(fmt); let left = can.filter(y => !used.has(y.id)); if (!left.length) left = can; if (!left.length) return fail('Opponents have no deck to use. Allow at least one full deck' + (fmt === 'commander' ? ' with a commander' : '') + ' below.'); id = left[roll(left.length)].id; used.add(id); }
-          const e = all.concat(pre).find(y => y.id === id), deck = decks.find(y => y.id === id) || await D.borrow(e.src, (a, z) => { b.textContent = 'Loading ' + e.name.slice(0, 24) + ': ' + a + ' of ' + z; });
+          const e = pool.concat(pre).find(y => y.id === id), deck = await load(e);
           const seat = botSeat(deck, r.ag, r.it, fmt === 'commander'), twins = seats.filter(y => y.name.startsWith(seat.name)).length; if (twins) seat.name += ' ' + (twins + 1); Object.assign(defs, deck.cards); seats.push(seat); toks.push(deck.tokens);
         } else if (x) { Object.assign(defs, x.cards); seats.push({ name: x.name, kind: 'deck', deck: { commanders: x.commanders, main: x.main } }); toks.push(x.tokens); } else { seats.push({ name: 'Opponent ' + n, kind: 'life' }); toks.push([]); }
       }
-    } catch (e) { return fail(e.message === 'Failed to fetch' ? 'Couldn\u2019t load an opponent\u2019s deck. Check your connection and try again.' : e.message); }
+    } catch (e) { return fail(e.message === 'Failed to fetch' ? 'Couldn\u2019t load a deck. Check your connection and try again.' : e.message); }
     const able = seats.map((x, k) => k).filter(k => seats[k].kind === 'deck'), others = able.filter(k => k), goes = first === 'me' || !others.length ? 0 : first === 'them' ? others[roll(others.length)] : able[roll(able.length)];
     // in a duel, whoever goes first skips their first draw
     const o = { format: fmt, life: life, first: goes, skipFirstDraw: seats.length === 2 && (goes !== 0 || others.length > 0 || first === 'me') };
-    if (!m.isConnected && !$('.dlg')) return; closeModal(); openTable({ state: newGame(seats, Object.assign({ seed: roll(4294967295) }, o)), defs, toks, start: { seats, opts: o } }, home);
+    if (!m.isConnected && !$('.dlg')) return; closeModal(); openTable({ state: newGame(seats, Object.assign({ seed: roll(4294967295) }, o)), defs, toks, start: { seats, opts: o } }, home); if (gone.length) toast(count(gone.length, 'card') + ' in ' + d.name + ' couldn\u2019t be found, so ' + (gone.length === 1 ? 'it isn\u2019t' : 'they aren\u2019t') + ' in the deck.', 'OK', () => {});
   } });
   $('#first', m).value = last.first;
   const boxes = () => [...m.querySelectorAll('[data-deck]')], show = () => m.querySelectorAll('.opprow').forEach(r => { const v = $('.os', r).value; r.classList.toggle('sim', v.startsWith('bot:')); r.classList.toggle('picking', v === 'bot:pick'); });
   // redraws the lists of decks, keeping what was picked when it's still allowed
-  const lists = want => { const fmt = $('#fmt', m).value; m.querySelectorAll('.os').forEach((x, k) => { const v = want ? want[k] : x.value; x.innerHTML = opts(fmt); x.value = v; if (x.selectedIndex < 0) x.value = 'bot:any'; }); $('#pn', m).textContent = (all.length - off.size) + ' of ' + all.length; show(); };
-  const keepOff = () => { off.clear(); boxes().forEach(x => { if (!x.checked) off.add(x.dataset.deck); }); localStorage.setItem('gf_off', JSON.stringify([...off])); $('#sx', m).textContent = ''; lists(); };
+  const lists = want => { const fmt = $('#fmt', m).value; m.querySelectorAll('.os').forEach((x, k) => { const v = want ? want[k] : x.value; x.innerHTML = opts(fmt); x.value = v; if (x.selectedIndex < 0) x.value = 'bot:any'; }); $('#pn', m).textContent = pool.filter(x => !off.has(x.id)).length + ' of ' + pool.length; show(); };
+  const keepOff = () => { boxes().forEach(x => { if (x.checked) off.delete(x.dataset.deck); else off.add(x.dataset.deck); }); localStorage.setItem('gf_off', JSON.stringify([...off])); $('#sx', m).textContent = ''; lists(); };
   function tick(v) { boxes().forEach(x => { x.checked = v; }); keepOff(); }
   $('.pool', m).onchange = keepOff;
-  // Commander is a four-player pod, everything else a duel
-  const fill = () => lists(last.os.map((v, n) => (n && $('#fmt', m).value !== 'commander' ? '' : v)));
+  // Commander is a four-player pod, everything else a duel, until you choose otherwise
+  function seatsWanted() { return +$('.np input:checked', m).value; }
+  const table = () => { const k = seatsWanted(); m.querySelectorAll('.opprow').forEach((r, n) => { r.hidden = n >= k - 1; }); $('.pool', m).hidden = k < 2; $('#first', m).parentElement.hidden = k < 2; };
+  const fill = () => { const fmt = $('#fmt', m).value; $('.np input[value="' + ((last.np || {})[fmt] || (fmt === 'commander' ? 4 : 2)) + '"]', m).checked = true; lists(last.os.map(v => v || 'bot:any')); table(); }; $('.np', m).onchange = table;
   fill(); $('#fmt', m).onchange = e => { $('#life', m).value = FORMATS[e.target.value].life; fill(); }; m.querySelectorAll('.os').forEach(x => { x.onchange = show; });
 }
 const broken = e => { app.innerHTML = '<div class="home"><h1>Goldfish can\u2019t open its storage</h1><p class="soft">' + esc(e.message || e) + '. Private browsing windows can block it.</p></div>'; };

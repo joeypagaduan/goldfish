@@ -43,10 +43,35 @@ export const isCreature = (c, def) => c.down || /Creature/.test(String(face(def,
 export const isLand = (c, def) => !c.down && rowOf(face(def, c)) === 2;
 export const canBlock = (b, bd, a, ad) => !b.tapped && !has(a, ad, 'unblockable') && (!has(a, ad, 'flying') || has(b, bd, 'flying') || has(b, bd, 'reach'));
 
+/* ---------- creatures that have to attack ---------- */
+const GOADED = /\b(?:enchanted|equipped) creature\b[^.\n]*\bgoaded\b/i;
+/**
+ * What makes a creature attack: { goad, by, to, until, src }. Goad: it attacks, and someone other than by if it can. to: the player it has to
+ * attack, or null for anyone. until: 'turn', 'next' (by's next turn), 'end' (the end of by's next turn), 'stay', or 'on' while src is attached.
+ */
+export function orders(s, defs, c) {
+  if (!c || c.z !== 'battlefield' || !isCreature(c, defs[c.d] || {})) return [];
+  const on = Object.values(s.cards).filter(x => x.att === c.i && x.z === 'battlefield' && !x.down && GOADED.test(face(defs[x.d], x).text || '')).map(x => ({ goad: true, by: x.c, to: null, until: 'on', src: x.i }));
+  return (c.must || []).filter(o => o.to == null || (o.to !== c.c && s.seats[o.to] && !s.seats[o.to].lost)).concat(on);
+}
+/** Who a creature that has to attack may attack: as many of its orders as possible are followed. Null when it's free to choose. */
+export function forced(s, defs, c) {
+  const l = orders(s, defs, c); if (!l.length) return null;
+  const score = k => l.reduce((n, o) => n + (o.goad ? (k === o.by ? 1 : 2) : o.to == null || o.to === k ? 1 : 0), 0), foes = s.seats.map((x, k) => k).filter(k => k !== c.c && !s.seats[k].lost), top = Math.max(0, ...foes.map(score));
+  return top ? foes.filter(k => score(k) === top) : null;
+}
+/** Can it attack right now? Tapped creatures, defenders, and ones that arrived this turn without haste can't. */
+export const canAttack = (s, c, def) => c.z === 'battlefield' && isCreature(c, def) && !c.tapped && (c.since !== s.clock || has(c, def, 'haste')) && !has(c, def, 'defender');
+function command(c, o) { c.must = (c.must || []).filter(x => !(x.goad === o.goad && x.by === o.by && x.to === o.to)).concat(o); }
+/** The turn passes to seat n (or past it, when that player is out): orders that were only good until then end. */
+function relent(s, n) {
+  Object.values(s.cards).forEach(c => { if (!c.must) return; const l = c.must.filter(o => o.until !== 'turn' && !o.last && !(o.until === 'next' && o.by === n)); l.forEach(o => { if (o.until === 'end' && o.by === n) o.last = true; }); c.must = l.length ? l : null; });
+}
+
 /* ---------- combat ---------- */
-/** What the combat on the table would do: damage to each seat, life gained, commander damage, and which creatures die. */
+/** What the combat on the table would do: damage to each seat and by whom, life gained, commander damage, and which creatures die. */
 export function combatResult(s, defs) {
-  const out = { life: {}, gain: {}, cmd: [], dies: [] }, cb = s.combat; if (!cb) return out;
+  const out = { life: {}, gain: {}, cmd: [], dies: [], hits: [] }, cb = s.combat; if (!cb) return out;
   const D = c => defs[c.d] || {}, info = {};
   const get = i => info[i] || (info[i] = (c => Object.assign(stats(c, D(c)), { c: c, hurt: c.dmg || 0, dead: false, k: w => has(c, D(c), w) }))(s.cards[i]));
   const add = (o, k, n) => { if (n) o[k] = (o[k] || 0) + n; };
@@ -60,7 +85,7 @@ export function combatResult(s, defs) {
       if (now(x)) {
         let left = x.p;
         live.forEach((b, k) => { const need = Math.max(0, x.k('deathtouch') ? 1 : b.q - b.hurt), n = k === live.length - 1 && !x.k('trample') ? left : Math.min(left, need); blows.push([x, b, n]); left -= n; });
-        if (left > 0 && (!a.by.length || x.k('trample'))) { add(out.life, a.to, left); if (x.k('lifelink')) add(out.gain, x.c.c, left); if (x.c.cmd) out.cmd.push({ to: a.to, from: a.id, n: left }); }
+        if (left > 0 && (!a.by.length || x.k('trample'))) { add(out.life, a.to, left); out.hits.push({ to: a.to, from: a.id }); if (x.k('lifelink')) add(out.gain, x.c.c, left); if (x.c.cmd) out.cmd.push({ to: a.to, from: a.id, n: left }); }
       }
       live.forEach(b => { if (now(b)) blows.push([b, x, b.p]); });
     });
@@ -114,7 +139,7 @@ function lift(s, c) {
 /** Takes back the power and toughness an opponent's aura or equipment gave. */
 function unboost(s, x) { const h = x.boost && s.cards[x.boost.to]; if (h) h.mod = [h.mod[0] - x.boost.p, h.mod[1] - x.boost.q]; x.boost = null; }
 function boost(s, x, h, b) { unboost(s, x); x.att = h.i; h.mod = [h.mod[0] + b.p, h.mod[1] + b.q]; x.boost = { to: h.i, p: b.p, q: b.q }; }
-function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null, aims: null, x: null, left: null }); }
+function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null, aims: null, x: null, left: null, must: null }); }
 function put(s, c, to, a) {
   const from = c.z;
   lift(s, c);
@@ -206,8 +231,11 @@ function effect(s, p, src, fx, defs, nm) {
   if (fx.k === 'drain') return foes().forEach(k => { s.seats[k].life -= fx.n; log(s, k, 'Lost ' + fx.n + ' to ' + nm(src) + ' (life ' + s.seats[k].life + ')'); });
   if (fx.k === 'edict') return foes().forEach(k => { const l = crew(k).sort((a, b) => stats(a, defs[a.d]).p + stats(a, defs[a.d]).q - stats(b, defs[b.d]).p - stats(b, defs[b.d]).q); if (!l.length) return; if (isHuman(s.seats[k])) return ask(s, k, 'Sacrifice a creature (' + nm(src) + ')'); const n = nm(l[0]); perish(s, l[0]); log(s, k, 'Sacrificed ' + n); });
   if (fx.k === 'discard') return foes().forEach(k => { const h = s.seats[k].hand; if (!h.length) return; if (isHuman(s.seats[k])) return ask(s, k, 'Discard ' + Math.min(fx.n, h.length) + ' (' + nm(src) + ')'); for (let j = 0; j < fx.n && h.length; j++) put(s, s.cards[h[Math.floor(rnd(s) * h.length)]], 'graveyard', {}); log(s, k, 'Discarded to ' + nm(src)); });
-  if (/^(pump|turn|count|steal)$/.test(fx.k)) {
+  if (fx.k === 'goad' && fx.on) { const l = s.seats.flatMap(x => x.battlefield).map(i => s.cards[i]).filter(c => isCreature(c, defs[c.d]) && (!fx.on.foe || c.c !== p) && fits(fx.on, facts(s, c, defs[c.d]))); l.forEach(c => command(c, { goad: true, by: p, to: null, until: 'next' })); return say('goaded ' + l.length + (l.length === 1 ? ' creature' : ' creatures')); }
+  if (/^(pump|turn|count|steal|goad|must)$/.test(fx.k)) {
     if (!t || t.z !== 'battlefield') return say('nothing happens, its target is gone'); const n = nm(t), sign = v => (v < 0 ? '-' : '+') + Math.abs(v), weak = () => isCreature(t, defs[t.d]) && stats(t, defs[t.d]).q <= 0;
+    if (fx.k === 'goad') { command(t, { goad: true, by: p, to: null, until: 'next' }); return say('goaded ' + n); }
+    if (fx.k === 'must') { command(t, { goad: false, by: p, to: fx.to == null ? null : fx.to, until: fx.until }); return say(n + ' has to attack' + (fx.to == null ? '' : ' ' + s.seats[fx.to].name)); }
     if (fx.k === 'turn') { t.tapped = fx.val; return say((fx.val ? 'tapped ' : 'untapped ') + n); }
     if (fx.k === 'steal') { lift(s, t); t.c = p; t.since = s.clock; t.att = null; me.battlefield.push(t.i); return say('took control of ' + n); }
     if (fx.k === 'pump') { ebb(t, fx.p, fx.q); const dead = weak(); if (dead) perish(s, t); return say(n + (dead ? ' died' : ' gets ' + sign(fx.p) + '/' + sign(fx.q))); }
@@ -304,6 +332,11 @@ export function reduce(state, a, defs) {
       log(s, p, (v ? 'Tapped ' : 'Untapped ') + names(l)); break;
     }
     case 'untapAll': seat.battlefield.forEach(i => { s.cards[i].tapped = false; }); log(s, p, 'Untapped everything'); break;
+    case 'must': { // by hand: goad, or to: who they have to attack. off: they're free again
+      const l = cards.filter(c => c.z === 'battlefield' && isCreature(c, defs[c.d]) && (a.off ? c.must : a.to !== c.c)); if (!l.length) return state;
+      l.forEach(c => { if (a.off) c.must = null; else command(c, { goad: !!a.goad, by: p, to: a.goad || a.to == null ? null : a.to, until: a.until || 'next' }); });
+      log(s, p, a.off ? names(l) + ': free to attack or not' : a.goad ? 'Goaded ' + names(l) : names(l) + ' must attack' + (a.to == null ? '' : ' ' + s.seats[a.to].name)); break;
+    }
     case 'freeze': cards.forEach(c => { c.frozen = !c.frozen; }); break;
     case 'order': { // drag within the battlefield: a new row or a new place in it
       const c = cards[0]; if (!c || c.z !== 'battlefield') return state;
@@ -322,7 +355,7 @@ export function reduce(state, a, defs) {
     case 'nextTurn': {
       if (!s.started) return state;
       let n = s.turn.seat;
-      for (let k = 0; k < s.seats.length; k++) { n = (n + 1) % s.seats.length; if (n === s.first) s.turn.n++; if (s.seats[n].kind === 'deck' && !s.seats[n].lost) break; }
+      for (let k = 0; k < s.seats.length; k++) { n = (n + 1) % s.seats.length; relent(s, n); if (n === s.first) s.turn.n++; if (s.seats[n].kind === 'deck' && !s.seats[n].lost) break; }
       s.turn.seat = n; startTurn(s, a); break;
     }
     case 'life': seat.life += a.d; log(s, p, 'Life ' + (a.d > 0 ? '+' : '') + a.d + ' (' + seat.life + ')'); break;

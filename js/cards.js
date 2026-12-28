@@ -18,12 +18,20 @@ export function trim(c) {
   if (t.length) d.tokens = t;
   return d;
 }
+let last = 0;
+/** Asks Scryfall, half a second apart even across decks, and again after a wait when it's busy. */
+async function ask(url, o) {
+  for (let k = 0; ; k++) {
+    const gap = last + 500 - Date.now(); last = Math.max(Date.now(), last + 500); if (gap > 0) await wait(gap);
+    const r = await fetch(url, o).catch(e => { if (k === 3) throw e; return null; }); if (r && (k === 3 || (r.status !== 429 && r.status < 500))) return r;
+    await wait(Math.min(20, +(r && r.headers.get('retry-after')) || 2 * (k + 1)) * 1000);
+  }
+}
 /** Looks up any number of cards: identifiers are Scryfall's ({id}, {name}, or {set, collector_number}). */
 export async function lookup(idents, onProgress) {
   const found = [], missing = [];
   for (let i = 0; i < idents.length; i += 75) {
-    if (i) await wait(120); // Scryfall asks for a pause between calls
-    const r = await fetch(API + 'cards/collection', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ identifiers: idents.slice(i, i + 75) }) });
+    const r = await ask(API + 'cards/collection', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ identifiers: idents.slice(i, i + 75) }) });
     if (!r.ok) throw new Error('Scryfall answered ' + r.status + '. Try again in a minute.');
     const j = await r.json();
     found.push(...j.data); missing.push(...(j.not_found || []));

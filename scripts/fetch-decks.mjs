@@ -18,8 +18,15 @@ async function get(url) {
 export const slim = d => ({ id: d.id, name: d.name, updatedAt: d.updatedAt, categories: (d.categories || []).map(c => ({ name: c.name, includedInDeck: c.includedInDeck })),
   cards: (d.cards || []).filter(c => c.card && !c.deletedAt).map(c => ({ quantity: c.quantity, categories: c.categories, card: { uid: c.card.uid, oracleCard: { name: (c.card.oracleCard || {}).name } } })) });
 
-/** For picking opponents' decks without loading them: the commanders and the number of cards. */
-export const outline = deck => { const l = fromArchidekt(deck).rows; return { cmd: l.filter(r => r.commander).map(r => r.name), n: l.reduce((n, r) => n + r.qty, 0) }; };
+/** For showing and picking decks without loading them: the commanders, the first one's picture (a Scryfall id), and the number of cards. */
+export const outline = deck => { const l = fromArchidekt(deck).rows, c = l.filter(r => r.commander); return Object.assign({ cmd: c.map(r => r.name), n: l.reduce((n, r) => n + r.qty, 0) }, c.length ? { art: c[0].ident.id } : {}); };
+/** The folders some decks are in: [{ id, name }]. A private folder's name isn't copied. get(id) asks Archidekt; before: what was known last time. */
+export async function foldersOf(list, get, before) {
+  const out = []; for (const id of [...new Set(list.map(d => d.folder).filter(Boolean))]) {
+    const was = (before || []).find(f => f.id === id); try { const f = await get(id); out.push({ id: id, name: f.private ? 'Private folder' : f.name || 'Folder' }); } catch (e) { out.push(was || { id: id, name: 'Folder' }); }
+  }
+  return out.sort((a, b) => (b.name === 'Home') - (a.name === 'Home') || a.name.localeCompare(b.name));
+}
 
 async function main() {
   const [cfgFile = 'archidekt.json', out = 'data'] = process.argv.slice(2), site = (process.env.SITE_URL || '').replace(/\/?$/, '/');
@@ -40,12 +47,13 @@ async function main() {
     try {
       for (let page = 1; page <= 20; page++) {
         const r = await get(API + 'decks/v3/?pageSize=50&orderBy=-updatedAt&ownerUsername=' + encodeURIComponent(name) + '&page=' + page);
-        list.push(...r.results.filter(d => d.owner && d.owner.username.toLowerCase() === name.toLowerCase() && !d.private && !d.unlisted).map(d => ({ id: d.id, updatedAt: d.updatedAt })));
+        list.push(...r.results.filter(d => d.owner && d.owner.username.toLowerCase() === name.toLowerCase() && !d.private && !d.unlisted).map(d => ({ id: d.id, updatedAt: d.updatedAt, folder: d.parentFolderId ? String(d.parentFolderId) : '' })));
         if (!r.next) break; await wait(700);
       }
     } catch (e) { problems.push(name + '\u2019s decks: Archidekt ' + e.message); const o = old.players.find(p => p.name === name); list = o ? o.decks : []; }
-    const decks = []; for (const d of list) { const k = await keep(d); if (k) decks.push(k); }
-    index.players.push({ name, decks });
+    const folders = await foldersOf(list, async id => { await wait(400); return get(API + 'decks/folders/' + id + '/'); }, (old.players.find(p => p.name === name) || {}).folders);
+    const decks = []; for (const d of list) { const k = await keep(d); if (k) decks.push(d.folder ? Object.assign(k, { folder: d.folder }) : k); }
+    index.players.push({ name, folders, decks });
   }
   const extra = [];
   for (const link of cfg.decks || []) {

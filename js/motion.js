@@ -84,7 +84,7 @@ export function spotlight(i, el, from, o) {
     me.seen = true; if (!box.isConnected) return; if (o.stay && o.stay()) { t = setTimeout(leave, 100); return; }
     stage.classList.add('off'); const r = el.isConnected && el.getBoundingClientRect(); if (!r || !r.width) return land(i);
     const to = mid(r), out = box.animate([{ transform: 'translate(0,0) rotate(0deg) scale(1)' }, { transform: 'translate(0,-14px) rotate(2deg) scale(1.05)', offset: .2 }, { transform: 'translate(' + (to.x - cx) + 'px,' + (to.y - cy) + 'px) rotate(' + (el._rot || 0) + 'deg) scale(' + el.offsetWidth / W + ')' }], { duration: 460, easing: 'cubic-bezier(.5, 0, .2, 1)', fill: 'both' });
-    out.onfinish = () => { if (!flying.get(i) || flying.get(i).box !== box) return; land(i); thud(el, o.chief ? '#ffd36b' : o.ac); };
+    out.onfinish = () => { if (!flying.get(i) || flying.get(i).box !== box) return; land(i); thud(el, o.chief ? '#ffd36b' : o.ac); if (o.down) o.down(); };
   };
   t = setTimeout(leave, IN + o.hold);
 }

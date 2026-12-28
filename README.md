@@ -19,8 +19,11 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/answers.js` whether a player could respond right now, so the game only stops when they can
 - `js/spells.js` reads the player's own spells and abilities: targets, modes, X, and which effects are certain; `js/aim.js` choosing targets, and the arrows
 - `js/dice.js` counters drawn as dice, and thrown dice and coins
+- `js/sound.js` sound effects, made in code (no audio files): which sounds a move makes, and how each is made
+- `js/music.js` background music: original tunes written as notes, the instruments that play them, and which one plays when
 - `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
+- `js/library.js` every deck by Archidekt folder, and which are hidden; `js/icons.js` the badges for how opponents play
 - `js/settings.js` game options, features, sharing and about; `js/art.js` the opening screen's cartoon; `js/config.js` the version, link and credit
 - `js/decks.js` Archidekt and pasted lists, saved in the browser (IndexedDB); `js/cards.js` Scryfall
 - `scripts/fetch-decks.mjs` copies decks from Archidekt, and `scripts/fetch-precons.mjs` official Commander precons from MTGJSON, both run by GitHub
