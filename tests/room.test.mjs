@@ -81,3 +81,18 @@ test('random games: nothing hidden gets out, and nobody gets stuck', () => {
     o.out.filter(x => x[1].k === 'state').forEach(([t, m]) => { const p = o.all.indexOf(t); Object.values(m.state.cards).forEach(c => assert.ok(c.o === p || !/^(hand|library)$/.test(c.z))); });
   }
 });
+test('voice chat: the table introduces the players in it to each other, and nobody else', () => {
+  const o = table(['Ana', 'Bob', 'Cy']), at = k => o.box[o.all[k]], ids = k => at(k).voice.list.map(x => x.p + ':' + x.id + (x.mute ? ' mute' : ''));
+  o.say(1, { k: 'voice', on: true, id: 'bbbbbbbb' }); assert.deepEqual(ids(0), ['1:bbbbbbbb']); assert.deepEqual(ids(2), ids(0)); assert.equal(at(0).voice.list[0].name, 'Bob');
+  o.say(0, { k: 'rtc', to: 'bbbbbbbb', d: { n: 1 } }); assert.equal(at(1).rtc, undefined); // not in voice chat themselves
+  o.say(2, { k: 'voice', on: true, id: 'bbbbbbbb' }); o.say(2, { k: 'voice', on: true, id: '<b>nope</b>' }); assert.equal(ids(0).length, 1); // taken, and not an id
+  o.say(0, { k: 'voice', on: true, id: 'aaaaaaaa', mute: true }); assert.deepEqual(ids(2), ['1:bbbbbbbb', '0:aaaaaaaa mute']);
+  o.say(0, { k: 'rtc', to: 'bbbbbbbb', from: 'cccccccc', d: { n: 1 } }); assert.deepEqual(at(1).rtc, { k: 'rtc', from: 'aaaaaaaa', d: { n: 1 } }); assert.equal(at(2).rtc, undefined);
+  delete at(1).rtc; o.say(0, { k: 'rtc', to: 'bbbbbbbb', d: { x: 'y'.repeat(50000) } }); o.say(0, { k: 'rtc', to: 'bbbbbbbb' }); assert.equal(at(1).rtc, undefined);
+  o.room.left('t1'); assert.deepEqual(ids(2), ['0:aaaaaaaa mute']); o.room.join('t1', 'Bob'); assert.deepEqual(ids(1), ['0:aaaaaaaa mute']); o.say(0, { k: 'voice', on: false }); assert.deepEqual(ids(1), []);
+  assert.ok(!JSON.stringify(o.R).includes('aaaaaaaa')); // not kept with the saved game
+});
+test('voice chat: seats stay right when someone is removed from the lobby', () => {
+  const o = table(['Ana', 'Bob', 'Cy'], false); o.say(1, { k: 'voice', on: true, id: 'bbbbbbbb' }); o.say(2, { k: 'voice', on: true, id: 'cccccccc' }); o.say(0, { k: 'kick', seat: 1 });
+  assert.deepEqual(o.box.host.voice.list.map(x => [x.p, x.id, x.name]), [[1, 'cccccccc', 'Cy']]);
+});

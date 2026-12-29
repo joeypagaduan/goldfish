@@ -5,34 +5,41 @@ import { TUNES, setMusic, sample } from './music.js';
 import { APP_VERSION, APP_URL, MAKER } from './config.js';
 
 /** Game options. The table reads these as it plays. */
-export const opt = Object.assign({ stopAtUpkeep: false, stackAll: false, manualDraw: false, mine: false, auto: true, show: 2, zoom: 1, pace: 1, tune: 'mix', trig: 2, ends: false, hush: false, mixer: true }, JSON.parse(localStorage.getItem('gf_opts') || '{}'));
+export const opt = Object.assign({ stopAtUpkeep: false, stackAll: false, manualDraw: false, mine: false, auto: true, show: 2, zoom: 1, pace: 1, tune: 'mix', trig: 2, ends: false, hush: false, mixer: true, fxOn: true, bgOn: true, bgLive: false }, JSON.parse(localStorage.getItem('gf_opts') || '{}'));
 /** Volumes from 0 to 100. Before 0.10 there were four steps, 0 to 3. */
-opt.vol = Object.assign({ main: 100, fx: 70, bg: 70 }, opt.vol || Object.fromEntries([['fx', opt.snd], ['bg', opt.mus]].filter(x => x[1] != null).map(([k, v]) => [k, [0, 45, 70, 100][v]]))); delete opt.snd; delete opt.mus;
+opt.vol = Object.assign({ main: 100, fx: 70, bg: 70, talk: 100 }, opt.vol || Object.fromEntries([['fx', opt.snd], ['bg', opt.mus]].filter(x => x[1] != null).map(([k, v]) => [k, [0, 45, 70, 100][v]]))); delete opt.snd; delete opt.mus;
+/** Effects and music can each be off. Music has a setting of its own for games with friends, where it starts off so you can talk. */
+let friends = false; const switchOf = k => ({ fx: 'fxOn', bg: friends ? 'bgLive' : 'bgOn' })[k], isOn = k => !switchOf(k) || opt[switchOf(k)];
+/** Sitting down at a table with friends, or leaving it. */
+export function withFriends(v) { friends = v; loud(); showVolumes(); }
 /** Our ears hear a slider's middle as half as loud when the sound is really about a quarter. */
-const gain = k => (opt.hush ? 0 : Math.pow(opt.vol.main / 100, 2) * Math.pow(opt.vol[k] / 100, 2)), loud = () => { setVolume(gain('fx')); setMusic(gain('bg'), opt.tune); };
+const gain = k => (opt.hush || !isOn(k) ? 0 : Math.pow(opt.vol.main / 100, 2) * Math.pow(opt.vol[k] / 100, 2)), loud = () => { setVolume(gain('fx')); setMusic(gain('bg'), opt.tune); talk.changed(); };
+/** Friends' voices: whether you're in voice chat, how loud they are, and what to do when that changes (voice.js). */
+export const talk = { on: false, gain: () => gain('talk'), changed: () => {} };
 export const keepOpts = () => { localStorage.setItem('gf_opts', JSON.stringify(opt)); loud(); };
 /** Nothing can be heard: muted, or turned all the way down. */
-export const silent = () => opt.hush || !opt.vol.main || !(opt.vol.fx || opt.vol.bg);
+export const silent = () => opt.hush || !opt.vol.main || !((isOn('fx') && opt.vol.fx) || (isOn('bg') && opt.vol.bg) || (talk.on && opt.vol.talk));
 loud();
 
 /* ---------- the volume sliders: in settings and beside the game, always showing the same ---------- */
-const VOL = [['main', 'Main'], ['fx', 'FX'], ['bg', 'Background']], fill = v => '--v:' + v + '%';
-export const mixer = () => '<div class="mixer' + (opt.hush ? ' hushed' : '') + '">' + VOL.map(([k, n]) => '<label><span>' + n + '</span><input type="range" min="0" max="100" step="5" data-vol="' + k + '" value="' + opt.vol[k] + '" style="' + fill(opt.vol[k]) + '"><output>' + opt.vol[k] + '</output></label>').join('') + '</div>';
+const VOL = [['main', 'Main'], ['fx', 'FX'], ['bg', 'Background'], ['talk', 'Voices']], fill = v => '--v:' + v + '%';
+export const mixer = (voices = true) => '<div class="mixer' + (opt.hush ? ' hushed' : '') + '">' + VOL.filter(x => voices || x[0] !== 'talk').map(([k, n]) => '<div class="vol' + (isOn(k) ? '' : ' off_') + '"><span>' + n + '</span>' + (switchOf(k) ? '<input type="checkbox" class="switch" data-switch="' + k + '" aria-label="' + n + ' on"' + (isOn(k) ? ' checked' : '') + '>' : '<i></i>') + '<input type="range" aria-label="' + n + ' volume" min="0" max="100" step="5" data-vol="' + k + '" value="' + opt.vol[k] + '" style="' + fill(opt.vol[k]) + '"><output>' + opt.vol[k] + '</output></div>').join('') + '</div>';
 /** Brings every slider and speaker button on the page up to date. */
 export function showVolumes() {
-  document.querySelectorAll('[data-vol]').forEach(x => { const v = opt.vol[x.dataset.vol]; x.value = v; x.style.cssText = fill(v); x.nextElementSibling.textContent = v; }); document.querySelectorAll('.mixer').forEach(x => x.classList.toggle('hushed', opt.hush));
+  document.querySelectorAll('[data-vol]').forEach(x => { const v = opt.vol[x.dataset.vol]; x.value = v; x.style.cssText = fill(v); x.nextElementSibling.textContent = v; }); document.querySelectorAll('[data-switch]').forEach(x => { x.checked = isOn(x.dataset.switch); x.parentNode.classList.toggle('off_', !x.checked); }); document.querySelectorAll('[data-opt=bgLive]').forEach(x => { x.checked = opt.bgLive; }); document.querySelectorAll('.mixer').forEach(x => x.classList.toggle('hushed', opt.hush));
   document.querySelectorAll('[data-do=mute]').forEach(b => { b.outerHTML = speaker(b.className); });
 }
 export const speaker = cls => { const t = silent() ? 'Turn sound on' : 'Mute all sound'; return '<button type="button" class="' + cls + '" data-do="mute" title="' + t + '" aria-label="' + t + '"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.500l5 4v-13l-5 4z' + (silent() ? 'M16.500 9.500l5 5M21.500 9.500l-5 5' : 'M16 9.200a4 4 0 010 5.600M18.700 6.500a8 8 0 010 11') + '"/></svg></button>'; };
-export function mute() { if (silent()) { opt.hush = false; if (!opt.vol.main) opt.vol.main = 100; if (!opt.vol.fx && !opt.vol.bg) opt.vol.fx = opt.vol.bg = 70; } else opt.hush = true; keepOpts(); play('turn'); showVolumes(); }
+export function mute() { if (silent()) { opt.hush = false; if (!opt.vol.main) opt.vol.main = 100; if (!opt.vol.fx && !opt.vol.bg) opt.vol.fx = opt.vol.bg = 70; if (silent()) { opt.fxOn = true; opt.vol.fx = opt.vol.fx || 70; } } else opt.hush = true; keepOpts(); play('turn'); showVolumes(); }
 if (typeof document !== 'undefined') {
-  document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.vol; if (!k) return; opt.vol[k] = +e.target.value; opt.hush = false; loud(); showVolumes(); }); // moving a slider also unmutes
-  document.addEventListener('pointerup', () => { const x = document.activeElement; if (x && x.matches('.side [data-vol]')) x.blur(); }); // so the game's keys work again
+  document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.vol; if (!k) return; opt.vol[k] = +e.target.value; opt.hush = false; if (switchOf(k)) opt[switchOf(k)] = true; loud(); showVolumes(); }); // moving a slider also turns it on
+  document.addEventListener('pointerup', () => { const x = document.activeElement; if (x && x.matches('.side [data-vol], .side [data-switch]')) x.blur(); }); // so the game's keys work again
 }
 
 const TICKS = [['ends', 'Ask me before each turn ends', 'With friends: when you could still do something, their turn waits for you.'], ['auto', 'Skip when I can\u2019t respond', 'With no answer in your hand or on your board, their spells and attacks are shown and then carry on. If in doubt, the game stops.'], ['mine', 'Only stop me for things that affect me', 'Off, you can also respond when they target each other.'], ['stackAll', 'Use the stack for every spell', 'Off, your permanents resolve right away.'], ['stopAtUpkeep', 'Stop at upkeep each turn', 'For upkeep triggers.'], ['manualDraw', 'Draw by hand every turn', 'Off, cards are drawn for you after turn one.']];
 const FEATURES = [
   ['Live games with friends', 'Send a link, choose decks and play, two to four at a table. Hands stay hidden, spells wait for everyone, and if someone drops out their seat is kept.'],
+  ['Voice chat', 'Talk to everyone at a live table with your microphone. A light by each name shows who\u2019s speaking, and I mutes you.'],
   ['Your Archidekt decks', 'Public decks appear on their own, in your folders, and update every six hours. Hide the folders you don\u2019t want to see. You can also paste a decklist.'],
   ['Opponents that play back', 'Up to three, each piloting a real deck with its commander. They attack, block, counter your spells and remove your cards. A shield, scales or a flame by their name shows how boldly they play.'],
   ['Time to respond', 'The game waits for you on their spells and attacks. Counter it, block it, or let it happen. With nothing to respond with, it carries on for you.'],
@@ -41,7 +48,7 @@ const FEATURES = [
   ['Sagas, tokens and copies', 'Sagas gain lore counters, play their chapters and leave when they finish. Tokens are made for you, including myriad and mobilize, and cards that double or stop triggers are followed.'],
   ['Goad and forced attacks', 'Goad a creature, or choose who it has to attack. Opponents follow it, even when it\u2019s a bad attack for them.'],
   ['Big card moments', 'Every card played takes the middle of the screen before it lands on its player\u2019s board.'],
-  ['Music and sound', 'Original tunes in the style of 80s, 90s and 2000s role-playing games, with a battle theme when your life runs low. Cards, spells, combat and dice have their own sounds. Set the volumes in Settings or beside the game, or mute it all with the speaker button.'],
+  ['Music and sound', 'Original tunes in the style of 80s, 90s and 2000s role-playing games, with a battle theme when your life runs low. Cards, spells, combat and dice have their own sounds. Set the volumes or turn either one off, in Settings or beside the game, or mute it all with the speaker button.'],
   ['You choose their decks', 'Pick a deck for each opponent, or let them draw one at random from the decks you allow.'],
   ['Commander precons', 'Play against any official precon, or let an opponent pick one at random. You can play them yourself too.'],
   ['The full table', 'Mulligans, the stack, tokens, counters, attachments, dice, and commander tax and damage.'],
@@ -51,7 +58,7 @@ const FEATURES = [
 ];
 const PAGES = {
   Options: () => '<label>Triggers on your cards<select id="trig">' + ['Off', 'Ask me about each one', 'Do the simple ones for me'].map((n, k) => '<option value="' + k + '"' + (k === opt.trig ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label><label>Opponent speed<select id="pace">' + ['Slow', 'Normal', 'Fast'].map((n, k) => '<option value="' + k + '"' + (k === opt.pace ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label><label>Show played cards big<select id="show">' + ['Off', 'Spells only', 'Spells and lands'].map((n, k) => '<option value="' + k + '"' + (k === opt.show ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label><label>Enlarge the card I point at<select id="zoom">' + ['Off', 'While I hold Z', 'Always'].map((n, k) => '<option value="' + k + '"' + (k === opt.zoom ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' + TICKS.map(([k, n, why]) => '<label class="tick opt"><input type="checkbox" data-opt="' + k + '"' + (opt[k] ? ' checked' : '') + '><span>' + n + '<small>' + why + '</small></span></label>').join(''),
-  Sound: () => mixer() + '<p class="soft">Main turns everything up or down. FX is cards, combat and dice. Background is the music.</p><label>Music at the table<select id="tune"><option value="mix">A mix of all three</option>' + Object.entries(TUNES).filter(x => x[1].scene === 'table').map(([k, t]) => '<option value="' + k + '"' + (k === opt.tune ? ' selected' : '') + '>' + t.name + ' (' + t.era + ')</option>').join('') + '</select></label>',
+  Sound: () => mixer() + '<p class="soft">Main turns everything up or down. FX is cards, combat and dice. Background is the music. Voices is your friends, in voice chat. Use the switches to turn FX or music off.</p><label class="tick opt"><input type="checkbox" data-opt="bgLive"' + (opt.bgLive ? ' checked' : '') + '><span>Music when playing with friends<small>Off to start with, so you can hear each other.</small></span></label><label>Music at the table<select id="tune"><option value="mix">A mix of all three</option>' + Object.entries(TUNES).filter(x => x[1].scene === 'table').map(([k, t]) => '<option value="' + k + '"' + (k === opt.tune ? ' selected' : '') + '>' + t.name + ' (' + t.era + ')</option>').join('') + '</select></label>',
   Features: () => '<dl>' + FEATURES.map(([n, t]) => '<dt>' + n + '</dt><dd>' + t + '</dd>').join('') + '</dl>',
   Share: () => '<p>Send this link to anyone who plays. It opens in a web browser on a computer, with nothing to install and no account.</p><div class="link"><input id="url" readonly aria-label="Link to Goldfish" value="' + esc(APP_URL) + '"><button class="go" data-do="copy">Copy link</button></div>' + (navigator.share ? '<div><button data-do="send">Share another way\u2026</button></div>' : '') + '<p class="soft">To play against someone, host a table on the Friends tab and send them that link instead.</p><p class="soft">Friends see the same Archidekt decks you do. Games, options and pasted decks stay in each person\u2019s own browser.</p>',
   About: () => '<p class="name">gold<i>fish</i></p><p>Goldfishing is playing a deck against nobody to see how it runs. This goldfish plays back.</p><p>Created by <b>' + esc(MAKER) + '</b><br><span class="soft">Version ' + APP_VERSION + '</span></p><p class="soft">Card data and images come from Scryfall, decks from Archidekt, precon decklists from MTGJSON. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</p>',
@@ -64,7 +71,7 @@ export const pageDo = root => ({
   send: () => navigator.share({ title: 'Goldfish', text: 'Playtest your Magic decks against opponents that play back.', url: APP_URL }).catch(e => { if (e.name !== 'AbortError') toast('Couldn\u2019t share. Copy the link instead.'); }),
 });
 /** Keeps a changed option. False when t isn't one. */
-export function optionChanged(t) { if (t.dataset.vol) { keepOpts(); if (t.dataset.vol !== 'bg') play('life'); return true; } if (t.id === 'tune') opt.tune = t.value; else if (/^(pace|zoom|show|trig)$/.test(t.id)) opt[t.id] = +t.value; else if (t.dataset.opt) opt[t.dataset.opt] = t.checked; else return false; keepOpts(); if (t.id === 'tune' && !opt.hush) sample(opt.tune); return true; }
+export function optionChanged(t) { if (t.dataset.vol) { keepOpts(); if (!/^(bg|talk)$/.test(t.dataset.vol)) play('life'); return true; } if (t.dataset.switch) { opt[switchOf(t.dataset.switch)] = t.checked; if (t.checked) opt.hush = false; keepOpts(); showVolumes(); if (t.checked && t.dataset.switch === 'fx') play('life'); return true; } if (t.id === 'tune') opt.tune = t.value; else if (/^(pace|zoom|show|trig)$/.test(t.id)) opt[t.id] = +t.value; else if (t.dataset.opt) opt[t.dataset.opt] = t.checked; else return false; keepOpts(); if (t.dataset.opt === 'bgLive') showVolumes(); if (t.id === 'tune' && !opt.hush) sample(opt.tune); return true; }
 /** Opens settings over a game. changed() runs after an option changes. */
 export function openSettings(changed, page) {
   const go = n => { m.querySelectorAll('[data-page]').forEach(b => { if (b.dataset.page === n) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); const s = $('.page', m); s.innerHTML = '<h2>' + n + '</h2>' + PAGES[n](); s.scrollTop = 0; };

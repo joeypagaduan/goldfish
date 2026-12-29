@@ -7,7 +7,7 @@ Playtest Magic decks from Archidekt in a browser. Made for a computer screen. Pl
 ## Where it's at
 1. **Solo playtester (done):** decks, mulligans, every zone, tokens, counters, attachments, commander tax and damage, a stack, undo. Opponents can be life totals, or other decks you play yourself.
 2. **Simulated opponents (done):** up to three, each piloting a real deck (picked, or at random from the ones you allow) with its commander, and with its own aggression and amount of interaction. The game stops for you on their spells and attacks, so you can respond.
-3. **Live games with friends (done):** two to four players, each on their own computer. Send a link, choose decks, play. Hands stay hidden, spells wait for everyone's answer, and a dropped player gets their seat back.
+3. **Live games with friends (done):** two to four players, each on their own computer. Send a link, choose decks, play. Hands stay hidden, spells wait for everyone's answer, and a dropped player gets their seat back. Voice chat is built in.
 4. AI opponents.
 
 The app doesn't enforce Magic's rules. In combat it reads power, toughness and printed keywords (flying, trample and so on) and works out the damage, which you can change. When you cast a spell or use an ability, it asks for modes, X and targets, and does the effects whose wording it fully understands. Anything else it lists for you to do by hand.
@@ -26,7 +26,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/dice.js` counters drawn as dice, and thrown dice and coins
 - `js/sound.js` sound effects, made in code (no audio files): which sounds a move makes, and how each is made
 - `js/music.js` background music: original tunes written as notes, the instruments that play them, and which one plays when
-- `js/room.js` a live game as the host runs it: whose move is allowed, who still has to answer, and what each player may see; `js/net.js` connections; `js/live.js` the Friends tab and lobby
+- `js/room.js` a live game as the host runs it: whose move is allowed, who still has to answer, and what each player may see; `js/net.js` connections; `js/voice.js` voice chat; `js/live.js` the Friends tab and lobby
 - `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
 - `js/library.js` every deck by Archidekt folder, and which are hidden; `js/icons.js` the badges for how opponents play
@@ -39,6 +39,7 @@ There is no server. The host's browser runs the game and the others connect to i
 
 - The host's tab has to stay open. If it closes, the game is saved in that browser and carries on when the host opens the table again.
 - Guests' browsers never receive other players' hands, other players' libraries, or what a face-down card is. The host's browser holds the whole game, and each player's own library arrives in order, so someone who goes looking with developer tools could peek at those. It's made for friends.
+- Voice chat connects each pair of players directly, with the table introducing them, so only people with a seat can join. Nothing is recorded, and the microphone is on only between joining and leaving. The sound is encrypted between the two browsers, also when it's passed along.
 - To use your own PeerJS server, set `gf_broker` in localStorage to its options, such as `{"host":"example.com","port":443,"path":"/","secure":true}`.
 
 ## Decks from Archidekt

@@ -6,6 +6,9 @@ const load = () => lib || (lib = new Promise((ok, no) => { const s = document.cr
 /** gf_broker in localStorage points at another PeerJS server, for tests or for running your own. */
 const options = () => Object.assign({ debug: 0 }, JSON.parse(localStorage.getItem('gf_broker') || '{}'));
 
+/** How two browsers find a route to each other. Voice chat uses the same as the game. */
+export const ice = async () => { await load(); return options().config || window.peerjs.util.defaultConfig; };
+
 /** One connection: messages both ways, and gone() once when it ends or goes quiet. */
 function wire(c, heard, gone) {
   let quiet = 0, over = false; const end = () => { if (over) return; over = true; clearInterval(t); try { c.close(); } catch (e) { /* already closed */ } gone(w); };

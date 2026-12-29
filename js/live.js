@@ -6,6 +6,7 @@ import { getKv, setKv } from './decks.js';
 import { open } from './library.js';
 import { FORMATS } from './engine.js';
 import { openTable, receive, closeTable } from './table.js';
+import { voiceAt, voiceOff, voiceBack, voiceHeard, voiceBox, micOf } from './voice.js';
 import { setScene } from './music.js';
 import { play as sound } from './sound.js';
 import { APP_VERSION, APP_URL } from './config.js';
@@ -51,7 +52,7 @@ function host(R) {
   const wires = new Map(); let t = 0; keep({ code: R.code, host: true }); history.replaceState(null, '', location.pathname);
   const save = now => { clearTimeout(t); const go = () => setKv('room', R).catch(() => {}); if (now) return go(); t = setTimeout(go, 400); };
   const room = openRoom(R, (token, m) => { if (token === 'host') { const x = JSON.stringify(m); setTimeout(() => { if (L && L.room === room) heard(JSON.parse(x)); }); } else { const w = wires.get(token); if (w) w.send(m); } }, () => save(), pick);
-  L = { code: R.code, host: true, room: room, defs: {}, state: 'opening', send: m => { room.handle('host', JSON.parse(JSON.stringify(m))); return true; } };
+  L = { code: R.code, host: true, room: room, defs: {}, state: 'opening', send: m => { room.handle('host', JSON.parse(JSON.stringify(m))); return true; } }; voiceAt(L.send);
   const net = listen(R.code, {
     up: () => status('up'), down: why => status(why),
     heard: (m, w) => {
@@ -66,11 +67,11 @@ function host(R) {
 }
 function join(code, token) {
   keep({ code: code, token: token }); history.replaceState(null, '', location.pathname);
-  const net = dial(code, { up: w => { status('up'); w.send({ k: 'hi', token: token, name: myName(), v: APP_VERSION }); }, down: why => status(why), heard: heard });
-  const me = L = { code: code, defs: {}, state: 'opening', send: m => net.send(m) || (toast('Not connected right now. Trying again\u2026'), false), end: async () => { if (L === me) L = null; net.stop(); } }; waitScreen('Looking for the table\u2026');
+  const net = dial(code, { up: w => { status('up'); w.send({ k: 'hi', token: token, name: myName(), v: APP_VERSION }); voiceBack(); }, down: why => status(why), heard: heard });
+  const me = L = { code: code, defs: {}, state: 'opening', send: m => net.send(m) || (toast('Not connected right now. Trying again\u2026'), false), end: async () => { if (L === me) L = null; net.stop(); } }; voiceAt(m => net.send(m)); waitScreen('Looking for the table\u2026');
 }
 function heard(m) {
-  if (!L) return;
+  if (!L) return; if (m.k === 'voice' || m.k === 'rtc') return voiceHeard(m);
   if (m.k === 'room') { const first = !L.info; L.info = m; L.me = m.me; if (!m.going) { if (L.G) { L.G = null; closeTable(); closeModal(); } lobby(); if (first && !L.host) lastDeck(); } else if (L.G) receive(null); return; }
   if (m.k === 'state') {
     Object.assign(L.defs, m.defs); if (m.toks) L.toks = m.toks;
@@ -83,7 +84,7 @@ function heard(m) {
 async function leave(how) {
   if (!L) return home(); if (how === 'lobby') return L.send({ k: 'lobby' }); if (how === 'out') { L.send({ k: 'leave' }); keep(null); await new Promise(ok => setTimeout(ok, 250)); } if (how === 'close') { await stop(true); await forget(); } else await stop(); home('friends');
 }
-async function stop(close) { const x = L; if (!x) return; closeTable(); const end = x.end(close); if (L === x) L = null; bar(); await end; }
+async function stop(close) { const x = L; if (!x) return; voiceOff(); closeTable(); const end = x.end(close); if (L === x) L = null; bar(); await end; }
 addEventListener('beforeunload', e => { if (L && L.host && L.info && L.info.seats.filter(x => x.on).length > 1) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------- saying how the connection is ---------- */
@@ -97,8 +98,8 @@ function frame(body) { app.onsubmit = e => e.preventDefault(); app.oninput = nul
 const label = x => x.name + (x.cmd.length ? ' (' + x.cmd.map(n => n.split(' // ')[0]).join(' + ') + ')' : ''), art = u => (/^https:\/\//.test(u || '') ? '<img src="' + esc(u.replace('/normal/', '/art_crop/')) + '" alt="">' : '');
 function lobby() {
   const I = L.info, me = I.seats[I.me], host_ = I.me === 0, idle = I.seats.filter(x => !x.deck), alone = I.seats.length < 2, was = document.activeElement && document.activeElement.id;
-  const seat = (x, p) => '<li class="seat' + (x.on ? '' : ' away') + '"><div class="art">' + (x.deck ? art(x.deck.img) : '') + '</div><div><b>' + esc(x.name) + (p === I.me ? ' <span class="soft">you</span>' : p ? '' : ' <span class="soft">host</span>') + '</b><small>' + (!x.on ? 'Disconnected' : x.deck ? esc(x.deck.name) + (x.deck.cmd.length ? '<br>' + esc(x.deck.cmd.map(n => n.split(' // ')[0]).join(' + ')) : '') : p === I.me && L.busy ? 'Loading your deck\u2026' : 'Choosing a deck\u2026') + '</small></div>' + (host_ && p ? '<button class="plain" data-do="kick" data-p="' + p + '" aria-label="Remove ' + esc(x.name) + '">Remove</button>' : '') + '</li>';
-  frame('<div class="cols"><section><div class="tools"><h2>At the table</h2></div><ul class="seats">' + I.seats.map(seat).join('') + (I.seats.length < MAX ? '<li class="seat open">' + (MAX - I.seats.length) + ' open ' + (MAX - I.seats.length === 1 ? 'seat' : 'seats') + '</li>' : '') + '</ul></section><aside><section class="box"><h2>Invite friends</h2><div class="link"><input id="url" readonly aria-label="Link to this table" value="' + esc(linkTo(L.code)) + '"><button data-do="copy">Copy link</button></div><p class="soft">Or they can type the code <b class="code">' + esc(L.code) + '</b> on their Friends tab.</p></section>' +
+  const seat = (x, p) => '<li class="seat' + (x.on ? '' : ' away') + '"><div class="art">' + (x.deck ? art(x.deck.img) : '') + '</div><div><b>' + esc(x.name) + (p === I.me ? ' <span class="soft">you</span>' : p ? '' : ' <span class="soft">host</span>') + micOf(p) + '</b><small>' + (!x.on ? 'Disconnected' : x.deck ? esc(x.deck.name) + (x.deck.cmd.length ? '<br>' + esc(x.deck.cmd.map(n => n.split(' // ')[0]).join(' + ')) : '') : p === I.me && L.busy ? 'Loading your deck\u2026' : 'Choosing a deck\u2026') + '</small></div>' + (host_ && p ? '<button class="plain" data-do="kick" data-p="' + p + '" aria-label="Remove ' + esc(x.name) + '">Remove</button>' : '') + '</li>';
+  frame('<div class="cols"><section><div class="tools"><h2>At the table</h2></div><ul class="seats">' + I.seats.map(seat).join('') + (I.seats.length < MAX ? '<li class="seat open">' + (MAX - I.seats.length) + ' open ' + (MAX - I.seats.length === 1 ? 'seat' : 'seats') + '</li>' : '') + '</ul><section class="box chat"><h2>Voice chat</h2>' + voiceBox() + '<p class="soft">Talk while you play, with your microphone. Headphones stop echoes.</p></section></section><aside><section class="box"><h2>Invite friends</h2><div class="link"><input id="url" readonly aria-label="Link to this table" value="' + esc(linkTo(L.code)) + '"><button data-do="copy">Copy link</button></div><p class="soft">Or they can type the code <b class="code">' + esc(L.code) + '</b> on their Friends tab.</p></section>' +
     '<section class="box"><h2>Your deck</h2><select id="ld" aria-label="Your deck"' + (L.busy ? ' disabled' : '') + '><option value="">Choose a deck\u2026</option>' + library().map(s => '<optgroup label="' + esc(s.name) + '">' + s.decks.filter(d => d.n > 6).map(d => '<option value="' + esc(d.id) + '"' + (me.deck && me.deck.id === d.id ? ' selected' : '') + '>' + esc(label(d)) + '</option>').join('') + '</optgroup>').join('') + '</select></section>' +
     (host_ ? '<section class="box"><h2>Game</h2><div class="two"><label>Format<select id="lf">' + Object.entries(FORMATS).map(([k, f]) => '<option value="' + k + '"' + (k === I.fmt ? ' selected' : '') + '>' + f.name + '</option>').join('') + '</select></label><label>Starting life<input id="ll" type="number" min="1" value="' + (+I.life) + '"></label></div></section>' : '') +
     '<div class="row act_">' + (host_ ? '<button class="go" data-do="start"' + (alone || idle.length ? ' disabled' : '') + '>Start the game</button>' : '') + '<button data-do="away">' + (host_ ? 'Close the table' : 'Leave') + '</button></div><p class="soft">' + (alone ? 'You need at least one friend here to start.' : idle.length ? 'Waiting for ' + esc(idle.map(x => x.name).join(' and ')) + ' to choose a deck.' : host_ ? 'Everyone\u2019s ready.' : 'Waiting for ' + esc(I.seats[0].name) + ' to start.') + '</p></aside></div>');
