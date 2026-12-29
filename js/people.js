@@ -14,12 +14,15 @@ export const keyOf = n => n.toLowerCase().replace(/[ ._'\-]/g, '');
 /** A username as it will be kept, or '' when it won't do. */
 export const tidy = t => { const n = String(t || '').normalize('NFKC').replace(/\s+/g, ' ').trim(); return /^[\p{L}\p{N}][\p{L}\p{N} ._'\-]{1,19}$/u.test(n) && keyOf(n).length > 1 ? n : ''; };
 const online = () => { const c = cloud(); if (!c || !c.prof) throw new Error('Couldn\u2019t connect. Check your connection and try again.'); return c; };
+let heard = () => {};
+/** f runs whenever you change your username. */
+export const onName = f => { heard = f; };
 async function claim(name) {
   const c = online(), { S, db, uid, prof } = c, key = keyOf(name), old = prof.name ? keyOf(prof.name) : ''; if (name === prof.name) return;
   await S.runTransaction(db, async t => {
     const at = S.doc(db, 'names', key), x = await t.get(at); if (x.exists() && x.data().uid !== uid) throw new Error('Someone already has that name. Try another.');
     t.set(at, { uid: uid, name: name }); if (old && old !== key) t.delete(S.doc(db, 'names', old)); t.set(S.doc(db, 'users', uid), { name: name }, { merge: true });
-  }); learned({ name: name });
+  }); learned({ name: name }); heard();
 }
 async function setPhoto(v) { const { S, db, uid } = online(); await S.setDoc(S.doc(db, 'users', uid), { photo: v }, { merge: true }); learned({ photo: v }); }
 /** Any picture, cut to a small square. Drawing it again also leaves behind where and when it was taken. */

@@ -23,7 +23,7 @@ export function stageDoing(l) {
 function pills() {
   const l = layer(), keep = [...doing.values()].filter(d => !(now && now.p === d.p) && !queue.some(x => x.p === d.p && x.doing));
   l.querySelectorAll('.busy').forEach(e => { if (!keep.some(d => e.dataset.key === d.p + d.what + d.n)) e.remove(); });
-  keep.forEach(d => { const key = d.p + d.what + d.n; let e = [...l.querySelectorAll('.busy')].find(x => x.dataset.key === key); if (!e) { e = document.createElement('div'); e.className = 'busy'; e.dataset.key = key; e.style.cssText = env.tint(d.p); e.innerHTML = '<i class="back"></i><i class="back"></i><i class="back"></i><span>' + esc(env.name(d.p) + ' ' + during(d)) + '</span>'; l.append(e); } at(e, d.p); });
+  keep.forEach(d => { const key = d.p + d.what + d.n; let e = [...l.querySelectorAll('.busy')].find(x => x.dataset.key === key); if (!e) { e = document.createElement('div'); e.className = 'busy'; e.dataset.key = key; e.style.cssText = env.tint(d.p); e.innerHTML = '<i class="back"></i><i class="back"></i><i class="back"></i><span>' + esc(env.name(d.p) + ' ' + ours(during(d))) + '</span>'; l.append(e); } at(e, d.p); });
 }
 function at(e, p) { const r = env.home(p) || env.middle(); e.style.left = r.left + 10 + 'px'; e.style.maxWidth = Math.max(150, r.width - 150) + 'px'; e.style.top = r.top + r.height - 34 + 'px'; }
 /** The table was redrawn, so the players' places may have moved. */
@@ -44,6 +44,8 @@ function build(p) {
   s.innerHTML = '<div class="dim"></div><div class="plate">' + env.face(p) + '<div><b></b><em></em></div></div><div class="play" aria-hidden="true"></div>'; layer().append(s); s._play = s.querySelector('.play'); s._cards = [];
   if (!calm.matches) { s.querySelector('.plate').animate([{ opacity: 0, transform: 'translateY(-18px) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: EASE }); s.querySelector('.dim').animate([{ opacity: 0 }, { opacity: 1 }], 260); } return s;
 }
+/** With one library for everyone, it isn't "theirs". */
+const ours = t => (env.shared && env.shared() ? t.replace(/\btheir library\b/, 'the shared library') : t);
 const words = (s, name, verb, more) => { const b = s.querySelector('.plate b'), e = s.querySelector('.plate em'); b.innerHTML = '<span>' + esc(name) + '</span> ' + esc(verb); e.textContent = more || ''; e.hidden = !more; };
 function piece(s, cls, html) { const e = document.createElement('div'); e.className = cls; e.innerHTML = html || ''; s._play.append(e); return e; }
 function deck(s, x) { if (s._deck) return; s._deck = [0, 1, 2, 3, 4, 5, 6, 7].map(k => { const e = piece(s, 'tc back deck_'); e.style.zIndex = 10 + k; to(e, [x - k * .6, DY - k * 1.7], [[x, DY + 60, 0, .6]], { delay: k * 16 }); return e; }); }
@@ -62,13 +64,13 @@ function riffle(s, x) {
 async function perform(x, id) {
   const live = () => id === run && !!env, p = x.p, name = env.name(p), s = build(p); let t = x.tale, still = null;
   if (x.doing) {
-    const d = x.doing; words(s, name, during(d), d.by ? 'for ' + d.by : ''); sound('slide', 0, .7);
+    const d = x.doing; words(s, name, ours(during(d)), d.by ? 'for ' + d.by : ''); sound('slide', 0, .7);
     if (!s.classList.contains('slim')) { deck(s, 0); lift(s, d.what === 'search' ? 9 : d.n, 0); idle(s); const i = piece(s, 'lens' + (d.what === 'search' ? ' sweep' : ''), d.what === 'search' ? GLASS : EYES); still = i; }
     const mine = () => queue.some(y => y.p === p && y.tale); await wait(2800, () => mine() || !doing.has(p) || queue.length > 1); if (!live()) return;
     if (!mine() && !doing.has(p)) await wait(350, mine); if (!live()) return; const k = queue.findIndex(y => y.p === p && y.tale); if (k < 0) return leave(s, p, live);
     t = queue.splice(k, 1)[0].tale; if (still) still.remove(); s._cards.forEach(e => { if (e._idle) e._idle.cancel(); });
   }
-  const [head, more] = tell(t); words(s, name, head, more);
+  const [head, more] = tell(t); words(s, name, ours(head), ours(more));
   if (s.classList.contains('slim')) { await wait(2300); return leave(s, p, live); }
   const slots = t.parts.filter(q => !/^(top|bottom|library)$/.test(q.to)), solo = t.what === 'discard', cols = slots.length + (solo ? 0 : 1), col = k => (k - (cols - 1) / 2) * 132, dx = solo ? 0 : col(0), left = t.parts.some(q => /^(top|bottom|library)$/.test(q.to)), box = {};
   if (!s._deck && !solo) deck(s, dx); else shift(s, dx); if (t.what === 'mulligan') { await wait(420); if (!live()) return; sound('shuffle', 0, .8); riffle(s, dx); await wait(1650); if (!live()) return; }

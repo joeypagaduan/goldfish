@@ -43,6 +43,11 @@ export function openRoom(R, send, changed, roll, later = soon) {
   const everyone = m => { R.seats.forEach((x, p) => { if (on(p)) send(x.token, m); }); fans.forEach((f, t) => send(t, m)); }, called = token => (seatOf(token) < 0 ? fans.get(token) : R.seats[seatOf(token)]).name;
   const no = (p, text) => { if (text && R.seats[p]) send(R.seats[p].token, { k: 'no', text: text }); };
 
+  /** With a shared deck, everyone plays the host's. */
+  const one = () => R.fmt === 'shared', deckAt = x => (one() ? R.seats[0].deck : x.deck);
+  /** The shared library is hidden from everyone. What a player may see of it, while they look or search: a set of cards, or true for all of it. seen_: what they saw last, which they may still move. */
+  const glance = new Map(), seen_ = new Map(), glimpsed = (m, p, i) => { const t = p < 0 ? null : R.seats[p].token, x = m.get(t); return x === true || (!!x && x.has(i)); };
+
   /* ---------- waiting for each other ---------- */
   /** What the table is waiting on: a spell, blocks, or the end of a turn, and who gets a say. */
   function asks() {
@@ -98,7 +103,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
   function check(a, p) {
     if (!moveOk(a, R.g.seats.length)) return 'That didn\u2019t work.'; const g = R.g, seat = a.seat == null ? g.turn.seat : a.seat, cards = (a.ids || (a.id ? [a.id] : [])).map(i => g.cards[i]).filter(Boolean), T = g.turn.seat;
     if (!g.seats[seat] || !sane(a)) return 'That didn\u2019t work.'; if (g.seats[p].lost && a.t !== 'roll') return 'You\u2019re out of this game.'; if (!g.started && !/^(keep|mulligan|out|roll)$/.test(a.t)) return 'Everyone has to keep a hand first.';
-    if (cards.some(c => (c.z === 'hand' || c.z === 'library') && c.o !== p)) return 'You can\u2019t do that with ' + nameOf(cards[0].o) + '\u2019s hidden cards.';
+    if (cards.some(c => (c.z === 'hand' && c.o !== p) || (c.z === 'library' && (g.shared ? !glimpsed(seen_, p, c.i) : c.o !== p)))) return g.shared && cards.some(c => c.z === 'library') ? 'Look at those cards first.' : 'You can\u2019t do that with ' + nameOf(cards[0].o) + '\u2019s hidden cards.';
     if (OWN.test(a.t)) { if (sim(seat) && /^(draw|discard)$/.test(a.t)) return null; if (seat !== p) return 'Only ' + nameOf(seat) + ' can do that.'; if (/^(fire|pass)$/.test(a.t)) { const l = (g.trig || []).filter(x => (a.t === 'fire' ? x.k === a.k : (a.ks || []).includes(x.k))); return l.length && l.every(x => x.seat === p) ? null : ''; } if (a.t === 'use' && cards.some(c => c.c !== p)) return 'You don\u2019t control that.'; return null; }
     if (TURN.test(a.t)) {
       if (p !== T) return 'It\u2019s ' + nameOf(T) + '\u2019s turn.'; if (R.hold != null && R.hold !== p) return nameOf(R.hold) + ' asked you to hold on.';
@@ -122,7 +127,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
     if (acts[0].t === 'nextTurn') { if (R.g.turn.phase !== 'end') apply([{ t: 'phase', to: 'end', seat: T }], p); R.ending = true; current(); show(); return progress(); }
     acts.forEach(a => { if (a.t === 'keep') Object.assign(a, { stopAtUpkeep: false, manualDraw: false }, R.seats[T].prefs); if (/^(phase)$/.test(a.t)) a.manualDraw = !!R.seats[T].prefs.manualDraw; if (a.t === 'block') R.oks = R.oks.filter(q => q !== p); if (a.t === 'fire') { a.all = reaches(p, a); if (playing().some(q => q !== p && on(q) && (a.all || R.seats[q].every))) a.t = 'hang'; } });
     const l0 = acts.find(a => a.t === 'attack'); if (l0 && (l0.list || []).some(x => x && sim(x.to))) for (let k = acts.length - 1; k >= 0; k--) if (acts[k].t === 'blocked') acts.splice(k, 1); // computer opponents choose their blocks first
-    if (p === T && acts.some(a => /^(cast|phase|attack)$/.test(a.t))) R.ending = false; const gone = acts.some(a => a.t === 'out'); if (!apply(acts, p)) return;
+    if (p === T && acts.some(a => /^(cast|phase|attack)$/.test(a.t))) R.ending = false; const gone = acts.some(a => a.t === 'out'); if (!apply(acts, p)) return; if (!glance.has(R.seats[p].token)) seen_.delete(R.seats[p].token);
     if (gone) { if (R.hold === p) R.hold = null; if (R.g.started && R.g.seats[R.g.turn.seat].lost && playing().length) { R.ending = false; apply([turnTo()], p, true); } else if (!R.g.started) begin(); }
     progress();
   }
@@ -139,24 +144,24 @@ export function openRoom(R, send, changed, roll, later = soon) {
 
   /* ---------- what each player sees ---------- */
   /** p is -1 for people watching: they see a hand only when its player shows it to everyone, or lets watchers see it. */
-  const sees = (p, q) => p === q || R.open.includes(q) || (p < 0 && !!R.seats[q].peek), secret = (c, p) => (c.z === 'library' && c.o !== p) || (c.z === 'hand' && !sees(p, c.o));
+  const sees = (p, q) => p === q || R.open.includes(q) || (p < 0 && !!R.seats[q].peek), secret = (c, p) => (c.z === 'library' && (R.g.shared ? !glimpsed(glance, p, c.i) : c.o !== p)) || (c.z === 'hand' && !sees(p, c.o));
   /** The game as one player may see it: no one else's hand, no library but their own, and no luck to look ahead at. */
   function view(p) {
     const g = R.g, cards = {}; Object.values(g.cards).forEach(c => { if (secret(c, p)) return; cards[c.i] = c.down && c.o !== p ? Object.assign({}, c, { d: DOWN.id, face: 0 }) : c; });
-    return Object.assign({}, g, { hung: (g.hung || []).map(h => Object.assign({}, h, { fx: h.fx.map(f => { const x = Object.assign({}, f); delete x.ids; return x; }) })), rng: 0, dead: [], cards: cards, seats: g.seats.map((x, k) => (k === p ? x : Object.assign({}, x, { friend: true, library: x.library.map(() => null), hand: sees(p, k) ? x.hand : x.hand.map(() => null) }))) });
+    return Object.assign({}, g, { hung: (g.hung || []).map(h => Object.assign({}, h, { fx: h.fx.map(f => { const x = Object.assign({}, f); delete x.ids; return x; }) })), rng: 0, dead: [], cards: cards, seats: g.seats.map((x, k) => (k === p && !g.shared ? x : Object.assign({}, x, k === p ? {} : { friend: true }, { library: x.library.map(i => (g.shared && glimpsed(glance, p, i) ? i : null)), hand: sees(p, k) ? x.hand : x.hand.map(() => null) }))) });
   }
   /** Sends everyone their view. was, acts: what just happened, for the animations. */
   function show(was, acts, tale) { if (R.g) { settle(); R.seats.forEach((x, p) => { if (on(p)) state(p, was, acts, null, tale); }); fans.forEach((f, t) => state(-1, was, acts, t, tale)); } changed(); lag = R.g && R.g.started && slow().length ? lag || Date.now() : 0; pilot(); }
   function state(p, was, acts, token, tale) {
-    const x = p < 0 ? { token: token } : R.seats[p], s = view(p), a = current(), fresh = !told.has(x.token); if (fresh) told.set(x.token, new Set()); const has = told.get(x.token), defs = {};
-    const text = JSON.stringify(s), want = fresh && x.deck ? Object.keys(x.deck.cards).concat(DOWN.id) : []; (function walk(v) { if (typeof v === 'string') { if (!has.has(v) && R.defs[v]) want.push(v); } else if (v && typeof v === 'object') Object.values(v).forEach(walk); })({ c: s.cards, t: s.trig, h: s.hung, s: s.seats, x: (tale || []).map(y => y.parts.map(q => q.d)) });
+    const x = p < 0 ? { token: token } : R.seats[p], s = view(p), a = current(), fresh = !told.has(x.token), deck_ = p < 0 ? null : deckAt(x); if (fresh) told.set(x.token, new Set()); const has = told.get(x.token), defs = {};
+    const text = JSON.stringify(s), want = fresh && deck_ ? Object.keys(deck_.cards).concat(DOWN.id) : []; (function walk(v) { if (typeof v === 'string') { if (!has.has(v) && R.defs[v]) want.push(v); } else if (v && typeof v === 'object') Object.values(v).forEach(walk); })({ c: s.cards, t: s.trig, h: s.hung, s: s.seats, x: (tale || []).map(y => y.parts.map(q => q.d)) });
     want.forEach(i => { has.add(i); defs[i] = i === DOWN.id ? DOWN : R.defs[i]; }); const from = {}, gone = {};
     // cards that come out of hiding, or go into it: where from, and where to
     if (was) { Object.values(R.g.cards).forEach(c => { const b = was.cards[c.i]; if (!b || b.z === c.z) return; if (secret(b, p) && !secret(c, p)) from[c.i] = [b.z, b.o]; if (!secret(b, p) && secret(c, p)) gone[c.i] = [c.z, c.o]; }); }
     const seen = (acts || []).map(y => { const o = {}; ['t', 'seat', 'id', 'ids', 'sides', 'd', 'down', 'val'].forEach(k => { if (y[k] != null && !(y.t === 'arrange' && k === 'ids')) o[k] = y[k]; }); if (/^(handOrder|sortHand|keep)$/.test(y.t)) { delete o.id; delete o.ids; } if (Array.isArray(o.ids)) o.ids = o.ids.filter(i => s.cards[i]); if (o.id && !s.cards[o.id] && !(was && was.cards[o.id] && !secret(was.cards[o.id], p))) delete o.id; return o; });
     let top = past.length - 1; while (top >= 0 && past[top].sys) top--;
     send(x.token, Object.assign({ k: 'state', game: R.game, state: JSON.parse(text), defs: defs, mats: R.seats.map(y => y.mat), acts: seen, tales: tale || [], from: from, gone: gone,
-      live: { me: p, game: R.game, watch: p < 0, host: p === 0, code: R.code, on: R.seats.map((y, k) => near(k)), what: a ? a.what : '', key: a ? a.key : '', by: a ? a.by : null, need: a ? a.who.filter(q => !R.oks.includes(q)) : [], slow: R.g.started ? busyNow() : [], hold: R.hold, open: R.open, over: !!R.done, undo: p >= 0 && top >= 0 && past[top].p === p, alive: playing().length } }, fresh ? { toks: x.deck ? x.deck.tokens : [] } : {}));
+      live: { me: p, game: R.game, watch: p < 0, host: p === 0, code: R.code, on: R.seats.map((y, k) => near(k)), what: a ? a.what : '', key: a ? a.key : '', by: a ? a.by : null, need: a ? a.who.filter(q => !R.oks.includes(q)) : [], slow: R.g.started ? busyNow() : [], hold: R.hold, open: R.open, over: !!R.done, undo: p >= 0 && top >= 0 && past[top].p === p, alive: playing().length } }, fresh ? { toks: deck_ ? deck_.tokens : [] } : {}));
   }
   function lobby() { const w = [...fans.values()].map(f => ({ name: f.name, photo: f.photo })), l = R.seats.map((x, p) => ({ name: x.name, photo: x.photo || '', on: near(p), busy: !!x.busy && near(p), bot: x.bot || null, deck: x.deck && { id: x.deck.id, name: x.deck.name, n: x.deck.main.length + x.deck.commanders.length, cmd: x.deck.commanders.map(i => x.deck.cards[i].name), img: ((x.deck.cards[x.deck.commanders[0]] || {}).img || '') } })); const tell = (t, p) => send(t, { k: 'room', ask: R.ask ? seatOf(R.ask) : null, code: R.code, me: p, fmt: R.fmt, life: R.life, max: R.max, list: R.list, lock: R.lock, fans: w, seats: l, going: !!R.g }); R.seats.forEach((x, p) => { if (on(p)) tell(x.token, p); }); fans.forEach((f, t) => tell(t, -1)); changed(); }
 
@@ -177,14 +182,15 @@ export function openRoom(R, send, changed, roll, later = soon) {
   function react(token, m) { if (Number.isInteger(m.e) && m.e >= 0 && m.e < 12 && calmly(token)) everyone({ k: 'react', p: seatOf(token), who: called(token), e: m.e }); }
 
   /* ---------- who is looking at hidden cards right now: everyone hears that it's happening, and never which cards ---------- */
-  const eyes = new Map(), tellEyes = () => everyone({ k: 'doing', list: [...eyes].map(([t, d]) => Object.assign({ p: seatOf(t) }, d)).filter(d => d.p >= 0) }), noEyes = t => { if (t == null ? eyes.size : eyes.has(t)) { if (t == null) eyes.clear(); else eyes.delete(t); tellEyes(); } };
+  const eyes = new Map(), tellEyes = () => everyone({ k: 'doing', list: [...eyes].map(([t, d]) => Object.assign({ p: seatOf(t) }, d)).filter(d => d.p >= 0) }), noEyes = t => { if (t == null) { glance.clear(); seen_.clear(); } else if (glance.delete(t) && R.g && here.has(t) && seatOf(t) >= 0) state(seatOf(t)); if (t == null ? eyes.size : eyes.has(t)) { if (t == null) eyes.clear(); else eyes.delete(t); tellEyes(); } };
   function peeks(p, m) {
     const t = R.seats[p].token; if (!m.what) return noEyes(t); if (!R.g || R.g.seats[p].lost || !/^(search|look|scry|surveil)$/.test(m.what) || !calmly('eyes ' + t)) return;
     const f = (R.g.seats[p].find || [])[0], n = Number.isInteger(m.n) ? Math.max(1, Math.min(m.n, R.g.seats[p].library.length)) : 1; eyes.set(t, Object.assign({ what: m.what, n: m.what === 'search' ? 0 : n }, m.what === 'search' && m.find && f ? { by: String(f.by) } : {})); tellEyes();
+    if (R.g.shared) { const l = m.what === 'search' ? true : new Set(R.g.seats[p].library.slice(0, n)); glance.set(t, l); seen_.set(t, l); state(p); }
   }
 
   /** Anyone in the game, or watching it, may look at any player's deck list. */
-  function list(token, m) { const x = R.seats[m.seat]; if (R.g && x && x.deck) send(token, { k: 'decklist', game: R.game, seat: m.seat, name: x.deck.name, rows: rowsOf(x.deck) }); }
+  function list(token, m) { const x = R.seats[m.seat]; if (R.g && x && deckAt(x)) send(token, { k: 'decklist', game: R.game, seat: m.seat, name: deckAt(x).name, rows: rowsOf(deckAt(x)) }); }
 
   /* ---------- how a game ended ---------- */
   /** One player left: they've won. Taking that back takes the result back too. */
@@ -194,7 +200,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
   }
   /** Tells everyone who played, so each can keep it in their own stats. said: the host says who won, and players may still be in. */
   function finish(winner, said) {
-    const g = R.g; R.done = { said: !!said, tokens: R.seats.map(x => x.token), rec: { id: R.code + '-' + R.game, at: Date.now(), mins: Math.round(R.ms / 60000), turns: g.turn.n, fmt: R.fmt, winner: winner, players: R.seats.map((x, p) => ({ name: x.name, deck: x.deck.name, cmd: x.deck.commanders.map(i => x.deck.cards[i].name), life: g.seats[p].life })) } };
+    const g = R.g; R.done = { said: !!said, tokens: R.seats.map(x => x.token), rec: { id: R.code + '-' + R.game, at: Date.now(), mins: Math.round(R.ms / 60000), turns: g.turn.n, fmt: R.fmt, winner: winner, players: R.seats.map((x, p) => ({ name: x.name, deck: deckAt(x).name, cmd: one() ? [] : x.deck.commanders.map(i => x.deck.cards[i].name), life: g.seats[p].life })) } };
     if (R.seats.filter((x, p) => !sim(p)).length < 2) R.done.tokens = []; // only the computer to play against: that isn't kept
     R.done.tokens.forEach(t => { if (here.has(t)) ended(t); }); changed();
   }
@@ -222,7 +228,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
   function left(token) { if (fans.has(token)) return unwatch(token); if (!here.delete(token)) return; const p = seatOf(token); told.delete(token); busy.delete(token); busy.delete('eyes ' + token); noEyes(token); if (p < 0) return; if (R.hold === p) R.hold = null; voice.delete(token); if (R.ask === token) R.ask = null; lobby(); tellVoices(); if (R.g) { show(); progress(); } }
   function drop(p) { const t = R.seats[p].token; if (R.ask === t) R.ask = null; R.seats.splice(p, 1); here.delete(t); told.delete(t); voice.delete(t); lobby(); tellVoices(); }
   /** Whether everyone has a deck. If not, p hears who it's waiting for. */
-  function ready(p) { const idle = R.seats.find(x => !x.deck); if (idle) no(p, (idle === R.seats[p] ? 'You haven\u2019t' : idle.name + ' hasn\u2019t') + ' chosen a deck yet.'); return !idle; }
+  function ready(p) { const idle = R.seats.find(x => !deckAt(x)); if (idle) no(p, one() ? nameOf(0) + ' hasn\u2019t chosen the deck everyone shares yet.' : (idle === R.seats[p] ? 'You haven\u2019t' : idle.name + ' hasn\u2019t') + ' chosen a deck yet.'); return !idle; }
   /** Anyone with a seat can click Start game. Nothing starts until the host, who opened the table, says yes to it. */
   function wish(p) { if (R.g || R.ask || !ready(p)) return; R.ask = R.seats[p].token; lobby(); }
   /** The host's answer. */
@@ -230,9 +236,9 @@ export function openRoom(R, send, changed, roll, later = soon) {
     if (p !== 0 || R.g || !R.ask) return; const q = seatOf(R.ask); if (yes && ready(p)) return start(); R.ask = null; if (q > 0) no(q, yes ? 'The game couldn\u2019t start yet. Someone needs to choose a deck.' : nameOf(0) + ' isn\u2019t ready to start yet.'); lobby();
   }
   function start() {
-    const l = R.seats; R.ask = null; noEyes(); if (due) due(); due = null; stuck = null; lag = 0; l.forEach(x => { x.busy = false; });
-    R.defs = {}; l.forEach(x => Object.assign(R.defs, x.deck.cards)); past = []; told.clear(); Object.assign(R, { game: R.game + 1, oks: [], key: '', hold: null, ending: false, open: [], done: null, ms: 0, at: Date.now() });
-    R.g = newGame(l.map(x => (x.bot ? Object.assign(botSeat(x.deck, x.bot.aggro, x.bot.inter, R.fmt === 'commander'), { name: x.name }) : { name: x.name, kind: 'deck', deck: { commanders: x.deck.commanders, main: x.deck.main } })), { format: R.fmt, life: R.life, seed: roll(4294967295), first: roll(l.length), rolled: true, skipFirstDraw: l.length === 2 }); lobby(); show();
+    const l = R.seats, decks = l.map(deckAt); R.ask = null; noEyes(); if (due) due(); due = null; stuck = null; lag = 0; l.forEach(x => { x.busy = false; });
+    R.defs = {}; decks.forEach(d => Object.assign(R.defs, d.cards)); past = []; told.clear(); Object.assign(R, { game: R.game + 1, oks: [], key: '', hold: null, ending: false, open: [], done: null, ms: 0, at: Date.now() });
+    R.g = newGame(l.map((x, k) => (x.bot ? Object.assign(botSeat(decks[k], x.bot.aggro, x.bot.inter, R.fmt === 'commander'), { name: x.name }) : { name: x.name, kind: 'deck', deck: { commanders: decks[k].commanders, main: decks[k].main } })), { format: R.fmt, life: R.life, seed: roll(4294967295), first: roll(l.length), rolled: true, skipFirstDraw: l.length === 2 }); lobby(); show();
   }
   function handle(token, m) {
     const p = seatOf(token); if (!m || typeof m !== 'object' || sim(p)) return;
@@ -257,17 +263,17 @@ export function openRoom(R, send, changed, roll, later = soon) {
       busy: () => { if (R.g || !!x.busy === !!m.on) return; x.busy = !!m.on; lobby(); },
       deck: () => { if (R.g) return no(p, 'The game has started, so decks can\u2019t change until the next one.'); const d = m.deck && deckOf(m.deck); if (m.deck && !d) return no(p, 'That deck is empty or couldn\u2019t be read.'); x.deck = d; x.busy = false; lobby(); },
       bot: () => {
-        if (p || R.g) return; const old = m.seat == null ? null : sim(m.seat) && R.seats[m.seat]; if (old === false || old === undefined) return; if (!old && R.seats.length >= R.max) return no(p, 'There isn\u2019t a free seat.'); const d = deckOf(m.deck), n = v => ([0, 1, 2].includes(v) ? v : 1); if (!d) return no(p, 'That deck is empty or couldn\u2019t be read.');
+        if (p || R.g) return; const old = m.seat == null ? null : sim(m.seat) && R.seats[m.seat]; if (old === false || old === undefined) return; if (!old && R.seats.length >= R.max) return no(p, 'There isn\u2019t a free seat.'); const d = m.deck ? deckOf(m.deck) : one() && old ? old.deck : null, n = v => ([0, 1, 2].includes(v) ? v : 1); if (!d && !(one() && !m.deck)) return no(p, 'That deck is empty or couldn\u2019t be read.');
         if (old) { Object.assign(old, { bot: { aggro: n(m.aggro), inter: n(m.inter) }, deck: d }); return lobby(); }
         let k = 1; while (R.seats.some(x => x.token === 'bot:' + k)) k++; seat('bot:' + k, called_('Computer', 'Computer'), {}); Object.assign(R.seats[R.seats.length - 1], { bot: { aggro: n(m.aggro), inter: n(m.inter) }, deck: d }); lobby();
       },
-      setup: () => { if (p || R.g) return; if (/^(commander|sixty|limited)$/.test(m.fmt)) R.fmt = m.fmt; if (num(m.life) && m.life > 0) R.life = Math.floor(m.life); if (Number.isInteger(m.max) && m.max >= 2 && m.max <= MAX) R.max = Math.max(m.max, R.seats.length); lobby(); },
+      setup: () => { if (p || R.g) return; if (/^(commander|sixty|limited|shared)$/.test(m.fmt)) R.fmt = m.fmt; if (num(m.life) && m.life > 0) R.life = Math.floor(m.life); if (Number.isInteger(m.max) && m.max >= 2 && m.max <= MAX) R.max = Math.max(m.max, R.seats.length); lobby(); },
       start: () => wish(p), begin: () => answer(p, m.yes === true), kick: () => { if (p || R.g || !(m.seat > 0) || !R.seats[m.seat]) return; send(R.seats[m.seat].token, { k: 'bye', text: 'The host removed you from the table.' }); if (!sim(m.seat)) bar(R.seats[m.seat]); drop(m.seat); },
       lobby: () => { if (p || !R.g) return; noEyes(); R.g = null; R.defs = {}; past = []; told.clear(); Object.assign(R, { oks: [], key: '', hold: null, ending: false, open: [] }); if (due) due(); due = null; R.seats.filter((y, q) => q && !near(q)).forEach(y => R.seats.splice(R.seats.indexOf(y), 1)); lobby(); tellVoices(); },
       leave: () => { if (!p) return; if (R.g) { if (!R.g.seats[p].lost) moves(p, { acts: [{ t: 'out', seat: p }] }); left(token); } else drop(p); },
     }; if (Object.hasOwn(does, m.k)) does[m.k]();
   }
   /** What people who aren't at the table may know about it, or null while it's hidden. */
-  const about = () => (R.list ? { code: R.code, going: !!R.g, turn: R.g && R.g.started ? R.g.turn.n : 0, fmt: R.fmt, max: R.max, lock: R.lock, fans: fans.size, seats: R.seats.map(x => ({ name: x.name, bot: !!x.bot, cmd: x.deck ? x.deck.commanders.map(i => clip(x.deck.cards[i].name, 60)).join(' + ') : '' })) } : null);
+  const about = () => (R.list ? { code: R.code, going: !!R.g, turn: R.g && R.g.started ? R.g.turn.n : 0, fmt: R.fmt, max: R.max, lock: R.lock, fans: fans.size, seats: R.seats.map(x => ({ name: x.name, bot: !!x.bot, cmd: one() ? '' : x.deck ? x.deck.commanders.map(i => clip(x.deck.cards[i].name, 60)).join(' + ') : '' })) } : null);
   return { join, watch, canWatch, about, left, handle, room: R, rest: () => { shut = true; if (due) due(); due = null; }, close: text => { R.seats.forEach((x, p) => { if (p && on(p)) send(x.token, { k: 'bye', text: text }); }); fans.forEach((f, t) => send(t, { k: 'bye', text: text })); } };
 }

@@ -1,6 +1,6 @@
 // Simulated opponents. Each pilots a real deck: read.js turns its cards into things it can do, and think() looks at the
 // state and answers with the next engine action. It needs no screen and no memory, so undo and saved games just work.
-import { isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack } from './engine.js';
+import { landHeld, isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack } from './engine.js';
 import { read, fits, playable, effects } from './read.js';
 import { abilityOf, outcome } from './triggers.js';
 import { aimed, legal } from './spells.js';
@@ -114,7 +114,7 @@ export function counterFor(s, defs, id) {
     if (v < [99, 4, 2.6][b.inter] || luck(s, 'counter' + p + id) > [0, .7, .9][b.inter]) continue;
     for (const h of pile(s, p, 'hand')) {
       const r = know(h, defs); if (!r.spellType) continue; const l = r.spell.find(m => m.some(f => f.k === 'counter' && kindFits(f.only, type) && (f.max == null || d.cmc <= f.max) && (f.min == null || d.cmc >= f.min))); if (!l) continue;
-      const w = afford(s, defs, p, h); if (!w) continue; const rest = l.filter(f => f.k !== 'counter'); return castFx(p, h, w, [{ k: 'counter', tgt: id }].concat((rest.length && ready(s, defs, p, h, rest, { loose: true, x: w.x })) || []));
+      const w = afford(s, defs, p, h); if (!w) continue; const rest = l.filter(f => f.k !== 'counter'); return castFx(p, h, w, [Object.assign({ k: 'counter', tgt: id }, l.some(f => f.k === 'counter' && f.top) ? { top: true } : {})].concat((rest.length && ready(s, defs, p, h, rest, { loose: true, x: w.x })) || []));
     }
   }
   return null;
@@ -129,7 +129,7 @@ export function chooseAttack(s, defs, p) {
   const free = can.filter(c => !made.has(c) && stats(c, D(c)).p > 0 && !(know(c, defs).mana && stats(c, D(c)).p < 2));
   let best = null;
   foes(s, p).forEach(k => {
-    const able = free.concat([...made.keys()].filter(c => made.get(c).includes(k))), walls = crew(s, defs, k).filter(c => !c.tapped), life = s.seats[k].life, total = able.reduce((n, c) => n + stats(c, D(c)).p, 0);
+    const able = free.concat([...made.keys()].filter(c => made.get(c).includes(k))).filter(c => landHeld(s, defs, c, k)), walls = crew(s, defs, k).filter(c => !c.tapped), life = s.seats[k].life, total = able.reduce((n, c) => n + stats(c, D(c)).p, 0);
     const go = able.filter(a => {
       if (made.has(a)) return true;
       const bl = walls.filter(b => canBlock(b, D(b), a, D(a))); if (!bl.length) return true;
@@ -167,13 +167,13 @@ export function chooseBlocks(s, defs, p) {
 }
 
 /* ---------- triggers ---------- */
-const HARM = /^(kill|exile|bounce|dmg|shrink|steal|goad|must|counter)$/;
+const HARM = /^(kill|exile|bounce|dmg|shrink|steal|goad|must|counter|tuck)$/;
 /** Targets for an ability read by spells.js: the best of theirs for something nasty, the best of its own for something nice. */
 function points(s, defs, p, id, r) {
   const picks = []; for (let k = 0; k < r.slots.length; k++) {
     const slot = r.slots[k], fx = r.fx.filter(f => f.at === k || (f.who && (f.who.slot === k || f.who.ctl === k))), bad = slot.foe || fx.some(f => HARM.test(f.k) || (f.k === 'turn' && f.val) || (f.k === 'count' && /^(-1|stun)/.test(f.name)) || (f.k === 'pump' && f.p + f.q < 0) || (f.who && /^(drain|mill|discard|edict)$/.test(f.k))), used = picks.flat(), D = c => defs[c.d] || NONE;
     const seats = slot.kinds.includes('player') ? s.seats.map((x, q) => q).filter(q => legal(s, defs, p, id, slot, 'p' + q) === 'yes' && (q !== p) === !!bad).sort((a, b) => s.seats[b].life - s.seats[a].life) : [];
-    const all = (slot.kinds.includes('perm') ? s.seats.flatMap(x => x.battlefield) : []).concat(slot.kinds.includes('card') ? s.seats.flatMap(x => x.graveyard) : []).filter(i => !used.includes(i) && legal(s, defs, p, id, slot, i, used) === 'yes').map(i => s.cards[i]).filter(c => c.z === 'graveyard' || (c.c !== p) === !!bad), v = c => (c.z === 'graveyard' ? (D(c).cmc || 0) : value(s, defs, c) + (isCreature(c, D(c)) ? worth(c, D(c)) / 10 : 0));
+    const all = (slot.kinds.includes('perm') ? s.seats.flatMap(x => x.battlefield) : []).concat(slot.kinds.includes('card') ? [...new Set(s.seats.flatMap(x => x.graveyard))] : []).filter(i => !used.includes(i) && legal(s, defs, p, id, slot, i, used) === 'yes').map(i => s.cards[i]).filter(c => c.z === 'graveyard' || (c.c !== p) === !!bad), v = c => (c.z === 'graveyard' ? (D(c).cmc || 0) : value(s, defs, c) + (isCreature(c, D(c)) ? worth(c, D(c)) / 10 : 0));
     const l = all.sort((a, b) => v(b) - v(a)).map(c => c.i).concat(fx.some(f => f.k === 'dmg') || !all.length ? seats.map(q => 'p' + q) : []).slice(0, Math.min(slot.max, 3)); if (l.length < slot.min) return null; picks.push(l);
   }
   return picks.some(l => l.length) ? picks : null;

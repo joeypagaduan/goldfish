@@ -98,7 +98,7 @@ export function answer(s, defs, p, top, fight) {
   });
   const able = (c, zone) => low((faceOf(D(c), c) || D(c)).text, D(c).name).split('\n').some(l => usable(l.trim(), s, defs, p, c, money, zone, fight)), name = c => String(D(c).name || 'a card').split(' // ')[0];
   for (const z of ['hand', 'command', 'graveyard', 'exile']) for (const i of S[z]) { const c = s.cards[i]; if (cast(c, z) || ((z === 'hand' || z === 'graveyard') && able(c, z))) return name(c); }
-  if (elsewhere && S.library.length && cast(s.cards[S.library[0]], 'library')) return 'the top card of your library';
+  if (elsewhere && S.library[0] && cast(s.cards[S.library[0]], 'library')) return 'the top card of your library';
   const c = own.find(x => able(x, 'battlefield')); return c ? name(c) : '';
 }
 /** An attack nobody needs to decide anything about: no creature could block, and it isn't lethal. Answers are checked separately. */

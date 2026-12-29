@@ -55,8 +55,16 @@ There is no server. The host's browser runs the game and the others connect to i
 - Voice chat connects each pair of players directly, with the table introducing them, so only people with a seat can join. Nothing is recorded, and the microphone is on only between joining and leaving. The sound is encrypted between the two browsers, also when it's passed along.
 - To use your own PeerJS server, set `gf_broker` in localStorage to its options, such as `{"host":"example.com","port":443,"path":"/","secure":true}`.
 
+## Shared decks
+The Shared deck format is for Dandân and decks like it. `state.shared` is set, and every seat's `library` and `graveyard` are the same two lists (`join` in `js/engine.js` makes them one again after a copy through JSON).
+
+- A card belongs to whoever takes it out of a shared pile, until it goes back.
+- A hand with fewer than two lands or fewer than two spells is a free mulligan, until that player has paid for one.
+- At a table, everyone plays the host's deck. No player's browser gets the shared library, not even the host's own screen, until that player looks or searches. Then only they get those cards, and they can move only what they saw. The host's browser itself still holds the whole game, as always.
+
 ## Friends and messages
 - Anyone signed in with a username is listed while Goldfish is open: `online/{uid}` is written again every minute, and other browsers read the list every half minute while it's on screen.
+- Friendships go by account, not username. A new username is written to all of that person's pairs at once, so friends keep each other and see the new name.
 - `friends/{uid}_{uid}` is a pair of people, from the first request on. Only the one who was asked can answer, and a no can't be asked again. Their messages are below it, and only the two of them can read those. They aren't encrypted from end to end.
 - Requests and messages arrive as they happen, through Firestore's full library. It's loaded after the page, and everything else uses the small one.
 - A table is a tab until its game starts, so its host and guests can use the rest of the app. A practice game is saved when the table's game takes over the screen.

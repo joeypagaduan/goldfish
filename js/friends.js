@@ -2,21 +2,21 @@
 // online/{uid} says you're here, written again every minute. friends/{two uids} is a pair, from the first request on, with their messages below it.
 import { $, esc, toast, modal, closeModal, avatar } from './ui.js';
 import { cloud, listener } from './account.js';
-import { myName, myPhoto, named, editMe, keyOf, tidy, clock } from './people.js';
+import { myName, myPhoto, named, editMe, onName, keyOf, tidy, clock } from './people.js';
 import { play as sound } from './sound.js';
 
 const BEAT = 60000, STALE = 200000, MOST = 50, LONG = 500;
 let doing = () => '', online = null, pairs = new Map(), first = true, off = false, stop = null, talking = null; // online: null until it's known. talking: the conversation on screen
 const c_ = () => { const c = cloud(); return c && c.prof && c.prof.name ? c : null; }, at = (c, ...p) => c.S.doc(c.db, ...p), idOf = (a, b) => (a < b ? [a, b] : [b, a]).join('_');
 /** Pairs, seen from your side. */
-const them = x => x.who.find(u => u !== x.me), nameOf = x => String(x.names[them(x)] || '?'), here = u => (online || []).find(x => x.uid === u), list = f => [...pairs.values()].filter(f).sort((a, b) => !!here(them(b)) - !!here(them(a)) || nameOf(a).localeCompare(nameOf(b)));
+const them = x => x.who.find(u => u !== x.me), here = u => (online || []).find(x => x.uid === u), nameOf = x => String((here(them(x)) || {}).name || x.names[them(x)] || '?'), list = f => [...pairs.values()].filter(f).sort((a, b) => !!here(them(b)) - !!here(them(a)) || nameOf(a).localeCompare(nameOf(b)));
 const isPal = x => x.status === 'yes', asksMe = x => x.status === 'ask' && x.from !== x.me, asked = x => x.status !== 'yes' && x.from === x.me; // someone who said no is only shown as not having answered
 const read = () => { try { return JSON.parse(localStorage.getItem('gf_read')) || {}; } catch (e) { return {}; } }, isNew = x => isPal(x) && x.said > (read()[x.id] || 0) && x.by !== x.me;
 function seen(x) { const r = read(); if (!x || !(x.said > (r[x.id] || 0))) return; r[x.id] = x.said; Object.keys(r).forEach(k => { if (!pairs.has(k)) delete r[k]; }); localStorage.setItem('gf_read', JSON.stringify(r)); showPeople(); }
 
 /* ---------- being here ---------- */
 /** f(): 'game', 'table' or ''. */
-export function startPeople(f) { doing = f; setInterval(beHere, BEAT); document.addEventListener('visibilitychange', () => { if (!document.hidden) { beHere(); lookForPeople(); if (talking) seen(pairs.get(talking.id)); } }); beHere(); }
+export function startPeople(f) { doing = f; onName(() => { rename(); beHere(); }); setInterval(beHere, BEAT); document.addEventListener('visibilitychange', () => { if (!document.hidden) { beHere(); lookForPeople(); if (talking) seen(pairs.get(talking.id)); } }); beHere(); }
 export async function beHere() {
   const c = c_(); if (!c || off) return; listen(c); if (online === null) lookForPeople(true);
   try { await c.S.setDoc(at(c, 'online', c.uid), { name: c.prof.name, photo: myPhoto(), doing: doing(), at: c.S.serverTimestamp() }); } catch (e) { /* the next beat tries again */ }
@@ -25,6 +25,8 @@ export async function beHere() {
 export async function goAway() { const c = c_(); hush(); if (c) await Promise.race([c.S.deleteDoc(at(c, 'online', c.uid)), new Promise(ok => setTimeout(ok, 2000))]).catch(() => {}); }
 /** No more news and no more signs of life: you're leaving. */
 export function hush() { off = true; if (stop) stop(); stop = null; }
+/** Friendships are kept by account, so they outlast any username. This only brings your name up to date on your friends' lists. */
+function rename() { const c = c_(); if (c) pairs.forEach(x => { if (x.names[c.uid] !== c.prof.name) c.S.updateDoc(at(c, 'friends', x.id), { ['names.' + c.uid]: c.prof.name }).catch(() => {}); }); }
 let looked = 0, timer = 0;
 /** Looks who's online: every half minute where it's shown, otherwise hardly ever. */
 export function lookForPeople(now) {
@@ -44,10 +46,10 @@ async function listen(c) {
 }
 function news(was, c) {
   const open = talking && pairs.get(talking.id); if (talking && (!open || !isPal(open))) { closeModal(); toast('You\u2019re no longer friends.'); } else if (open && !document.hidden) seen(open);
-  pairs.forEach(x => { if (x.names[c.uid] !== c.prof.name) c.S.updateDoc(at(c, 'friends', x.id), { ['names.' + c.uid]: c.prof.name }).catch(() => {}); }); // you changed your name
+  rename();
   if (first || document.querySelector('#coach')) return;
   pairs.forEach((x, id) => {
-    const y = was.get(id), n = nameOf(x); if (asksMe(x) && !(y && asksMe(y))) { sound('life', 0, .5); toast(n + ' sent you a friend request', 'Answer', () => answer(x)); }
+    const y = was.get(id), n = nameOf(x), u = them(x); if (y && isPal(x) && isPal(y) && y.names[u] !== x.names[u]) { const o = (online || []).find(z => z.uid === u); if (o) o.name = String(x.names[u]); toast(String(y.names[u]) + ' is now called ' + String(x.names[u])); } if (asksMe(x) && !(y && asksMe(y))) { sound('life', 0, .5); toast(n + ' sent you a friend request', 'Answer', () => answer(x)); }
     else if (isPal(x) && y && asked(y)) { sound('life', 0, .5); toast(n + ' is now your friend', 'Write', () => talkTo(id)); }
     else if (isNew(x) && (!y || x.said > y.said) && !(talking && talking.id === id)) { sound('life', 0, .5); toast('New message from ' + n, 'Read', () => talkTo(id)); }
   });
@@ -58,6 +60,7 @@ const known = async () => named() || await editMe('Other players need to know wh
 async function ask(uid, name) {
   if (!await known()) return false; const c = c_(); if (!c) { toast('Couldn\u2019t connect. Check your connection and try again.'); return false; } beHere(); const id = idOf(c.uid, uid), x = pairs.get(id);
   if (x && isPal(x)) { toast('You\u2019re already friends'); return true; } if (x && x.from === c.uid) { toast('You\u2019ve already asked ' + name); return true; } if (x) return reply(x, 'yes');
+  try { const d = await c.S.getDoc(at(c, 'online', uid)); if (d.exists()) name = String(d.data().name); } catch (e) { /* the name we saw will do */ } // they may have changed it a moment ago
   return tried(c.S.setDoc(at(c, 'friends', id), { who: id.split('_'), from: c.uid, status: 'ask', names: { [c.uid]: c.prof.name, [uid]: name } }).then(() => { toast('Friend request sent to ' + name); return true; }));
 }
 const reply = (x, what) => { const c = c_(); return c ? tried(c.S.updateDoc(at(c, 'friends', x.id), { status: what }).then(() => { if (what === 'yes') toast('You and ' + nameOf(x) + ' are friends'); return true; })) : false; };

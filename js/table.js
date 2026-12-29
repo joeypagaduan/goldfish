@@ -1,7 +1,7 @@
 // The table: draws the game and turns clicks, drags and keys into engine actions.
 import { $, esc, toast, modal, modalOpen, modalStays, closeModal, menu, closeMenu, avatar } from './ui.js';
 import { logAndChat, chatNow, chatDown } from './chat.js';
-import { newGame, reduce, drawWaiting, combatResult, isHuman, isCreature, has, canBlock, orders, forced, canAttack, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent, tally, rises, asksKind, kindsIn } from './engine.js';
+import { newGame, reduce, drawWaiting, combatResult, isHuman, isCreature, has, canBlock, orders, forced, canAttack, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent, tally, holds, common, freeHand, stranded, rises, asksKind, kindsIn } from './engine.js';
 import { matches } from './read.js';
 import { think, counterFor, weakest, touches, concerns, describe } from './bot.js';
 import { searchCards } from './cards.js';
@@ -45,15 +45,17 @@ const watching = () => !!G && !!G.live && !!G.live.watch, you = p => p === me &&
 const NONE = { name: 'Unknown card', type: '', text: '' }; // a card we have no details for
 const st = () => G.state, card = i => st().cards[i], def = c => G.defs[c.d] || NONE, f = c => faceOf(def(c), c), my = () => st().seats[me];
 /** Whose card it is to act with: its controller on the battlefield, its owner anywhere else. */
-const whose = c => (c.z === 'battlefield' || c.z === 'stack' ? c.c : c.o);
+const whose = c => (c.z === 'battlefield' || c.z === 'stack' ? c.c : common(st(), c.z) ? me : c.o);
+/** One library and graveyard for everyone. With friends, nobody's browser knows what's in the library until its player looks. */
+const shared = () => !!st().shared, blind = () => shared() && !!G.live;
 
 export function openTable(game, onLeave) {
   G = game; past = []; future = []; sel.clear(); els = {}; leave = onLeave; aim = null; hover = null; viewer = null; shown = null; held = ending = skip = false; atk = pick = coming = null; clearTimeout(botT);
-  known = new Set(Object.keys(G.defs)); myKey = sent = ''; came = {}; gone = {}; redo_ = null; clearTimeout(okT);
+  reveal = null; known = new Set(Object.keys(G.defs)); myKey = sent = ''; came = {}; gone = {}; redo_ = null; clearTimeout(okT);
   me = G.live ? Math.max(0, G.live.me) : Math.max(0, st().seats.findIndex(s => s.kind === 'deck' && !s.kept)); if (st().started && !G.live) me = isHuman(st().seats[st().turn.seat]) ? st().turn.seat : st().seats.findIndex(isHuman);
   if (!G.toks) G.toks = []; flash = null; marked = []; tried.clear(); chain = 0; clearTimeout(pumpT);
   connect({ state: st, defs: () => G.defs, el: i => { const e = els[i]; return e && e.isConnected ? e : null; }, color: p => mat(p)[2], name: w => (/^p\d/.test(w) ? st().seats[+w.slice(1)].name : f(card(w)).name), copy: i => { const e = cardEl(i, true); e.onmouseenter = () => preview(i); return e; } }, arrows);
-  stageAt({ name: p => (st().seats[p] || {}).name || 'Someone', tint, face: p => dot(p).replace('<button', '<i').replace('</button', '</i') + face(p), home: placeOf, middle: () => $('#md').getBoundingClientRect(), card: frontOf, slim: () => modalOpen() || aiming() || !!drag || !!sel.size && !!viewer, ready: () => !showing() && !!$('#md') });
+  stageAt({ name: p => (st().seats[p] || {}).name || 'Someone', tint, face: p => dot(p).replace('<button', '<i').replace('</button', '</i') + face(p), home: placeOf, middle: () => $('#md').getBoundingClientRect(), card: frontOf, slim: () => modalOpen() || aiming() || !!drag || !!sel.size && !!viewer, ready: () => !showing() && !!$('#md'), shared });
   app.onsubmit = null; app.onclick = click; app.onchange = e => { optionChanged(e.target); };
   app.innerHTML = '<div class="table' + (G.live ? ' live' : '') + (watching() ? ' watch' : '') + '"><div class="top" id="tp"></div><aside class="side"><div class="preview" id="pv"><p>Point at a card to see it here.' + (watching() ? '' : '<br><br>Right-click for everything you can do.') + '</p></div><div class="cardtext" id="pt"></div>' + (G.live ? logAndChat() + voiceBox() : '<div class="log" id="lg" aria-label="Game log"></div>') + '<details class="snd"' + (opt.mixer ? ' open' : '') + '><summary>Sound</summary>' + mixer(!!G.live) + '</details></aside><section class="mid" id="md"><div class="fallen" id="fl" aria-label="Eliminated players" hidden></div><div class="others" id="ot"></div><div id="ft" hidden></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside></div>';
   $('.snd').ontoggle = e => { if (e.target.open !== opt.mixer) { opt.mixer = e.target.open; keepOpts(); } };
@@ -67,6 +69,13 @@ export const peekTable = () => (G && $('.table') ? { state: st(), lesson: !!G.le
 export function putAway() { if (!$('.table')) return; if (G && !G.live) save(); closeModal(); closeTable(); }
 export function closeTable() { stageOff(); cancelAim(); [botT, pumpT, okT, slowT, saveT, rollT].forEach(clearTimeout); thrown = 0; coming = null; app.onclick = null; if ($('.table')) app.innerHTML = ''; ['#cbar', '#bigcard', '#aimbar'].forEach(q => { const x = $(q); if (x) x.remove(); }); }
 /* ---------- live games: moves go to the host, and everyone's view comes back ---------- */
+/** Shows you cards of the library, then goes on with then(). In a shared library they have to come from the host first. what: 'search', or a way to look at the top n. */
+let reveal = null;
+function lift(what, n, find, then) {
+  looking(what, n, find); if (!blind()) return then(); if (reveal) clearTimeout(reveal.t);
+  reveal = { ok: () => { const l = my().library; return l.slice(0, what === 'search' ? l.length : n).every(i => i && card(i)); }, then, t: setTimeout(() => { reveal = null; looking(''); toast('The host didn\u2019t answer. Try again.'); }, 6000) }; lifted();
+}
+function lifted() { if (!reveal || !reveal.ok()) return; const r = reveal; reveal = null; clearTimeout(r.t); r.then(); }
 let known = new Set();
 /** Sends a move, with any tokens the host hasn't heard of. */
 /** Where a player is on screen: their side of the table, or null. */
@@ -88,9 +97,9 @@ export function receive(v) {
   if (!G || !G.live || !$('.table')) return; if (!v) { render(); return plan(); } const before = st(), acts = v.acts || [], next = v.state;
   Object.keys(v.defs).forEach(i => known.add(i)); G.live = v.live; G.mats = v.mats; came = v.from || {}; gone = v.gone || {};
   const hit = acts.find(x => (x.t === 'cast' && !x.down) || (x.t === 'move' && !x.down && (x.ids || []).length === 1 && next.cards[x.ids[0]] && next.cards[x.ids[0]].z === 'battlefield' && /^(hand|command)$/.test((came[x.ids[0]] || [(before.cards[x.ids[0]] || {}).z])[0])));
-  aimedAt(before, acts); star = hit ? hit.id || hit.ids[0] : null; G.state = next; const mine = next.seats[me], old = before.seats[me]; if (next.started && !before.started) closeModal(); after(); star = null; came = {}; gone = {};
+  aimedAt(before, acts); star = hit ? hit.id || hit.ids[0] : null; G.state = next; const mine = next.seats[me], old = before.seats[me]; if (next.started && !before.started) closeModal(); after(); star = null; came = {}; gone = {}; lifted();
   storied(v.tales); if (acts.length) { hear(before, next, acts); news(before, next); acts.forEach(x => { if (x.t === 'roll') { const l = next.log.slice().reverse().find(y => /^(Coin|d\d+): /.test(y.text)); if (l) rolled(x.sides, l.text, x.seat); } if (x.t === 'shuffle' && x.seat === me) riffle($('[data-pile="library"]')); if (x.t === 'undo' && x.seat !== me) toast(next.seats[x.seat].name + ' took back a move.'); }); }
-  if (!watching() && !next.started && !mine.kept && Date.now() > thrown && (mine.mulls !== old.mulls || !modalOpen())) opening();
+  if (!watching() && !next.started && !mine.kept && Date.now() > thrown && (mine.mulls !== old.mulls || mine.spared !== old.spared || !modalOpen())) opening();
 }
 const say = m => !watching() && G.link.send(m), names_ = l => l.map(p => (you(p) ? 'you' : st().seats[p].name)).join(' and ');
 const okay = () => { myKey = ''; if (G.live.key && G.live.need.includes(me)) say({ k: 'ok', key: G.live.key }); };
@@ -152,7 +161,8 @@ function after() {
 function news(a, b) {
   const in_ = s => s.seats.map((x, p) => p).filter(p => !s.seats[p].lost); if (G.live && b.started && in_(a).length > 1 && in_(b).length === 1 && !you(in_(b)[0])) toast(b.seats[in_(b)[0]].name + ' wins on turn ' + b.turn.n + '.');
   const fallen = in_(a).filter(p => b.seats[p].lost && !you(p)); if (b.started && fallen.length && in_(b).length > 1) toast(fallen.map(p => b.seats[p].name).join(' and ') + (fallen.length > 1 ? ' are' : ' is') + ' eliminated.'); if (watching()) return;
-  b.log.filter(l => l.seq && !a.log.some(x => x.seq === l.seq) && isHuman(b.seats[l.p])).forEach(l => { const from = MAKES.test(l.text.toLowerCase()) && Object.values(b.cards).find(c => l.text.endsWith('(' + faceOf(G.defs[c.d], c).name + ')')); const dig = l.text.toLowerCase().match(/^(?:you )?(scry|surveil) (\d+)\b/); toast('Left for you: ' + l.text.toLowerCase(), from ? 'Make tokens' : dig ? cap(dig[1]) : 'OK', () => { if (from) makeFor(from.d); else if (dig && $('.table')) look(dig[1], +dig[2]); }); });
+  b.log.filter(l => l.seq && !a.log.some(x => x.seq === l.seq) && isHuman(b.seats[l.p])).forEach(l => { const from = MAKES.test(l.text.toLowerCase()) && Object.values(b.cards).find(c => l.text.endsWith('(' + faceOf(G.defs[c.d], c).name + ')')); const dig = l.text.toLowerCase().replace(/\b(two|three|four|five|six|seven)\b/, w => ['two', 'three', 'four', 'five', 'six', 'seven'].indexOf(w) + 2).match(/^(?:you )?(scry|surveil|look at the top) (\d+)\b/), eye = dig && /^look/.test(dig[1]); toast('Left for you: ' + l.text.toLowerCase(), from ? 'Make tokens' : dig ? (eye ? 'Look' : cap(dig[1])) : 'OK', () => { if (from) makeFor(from.d); else if (dig && $('.table')) look(eye ? undefined : dig[1], +dig[2]); }); });
+  const had = stranded(a, G.defs).map(x => x.c.i), lone = stranded(b, G.defs).filter(x => !had.includes(x.c.i) && (!G.live || x.c.c === me)); if (lone.length) toast((you(lone[0].c.c) ? 'You control' : b.seats[lone[0].c.c].name + ' controls') + ' no ' + (lone[0].land === 'Plains' ? 'Plains' : lone[0].land + 's') + ': sacrifice ' + [...new Set(lone.map(x => faceOf(G.defs[x.c.d], x.c).name))].join(' and '), 'Sacrifice', () => { const now = new Set(stranded(st(), G.defs).map(x => x.c.i)), l = lone.filter(x => now.has(x.c.i)); [...new Set(l.map(x => x.c.c))].forEach(p => act({ t: 'sac', ids: l.filter(x => x.c.c === p).map(x => x.c.i), seat: p })); });
   const foesIn = s => s.seats.filter((x, p) => p !== me && !x.lost).length, S = b.seats[me];
   if (foesIn(a) && !foesIn(b)) return over('You win on turn ' + b.turn.n, 'Every opponent is out, and you finished at ' + S.life + ' life.');
   if (G.live && b.seats[me].lost) return; const dead = x => x.life <= 0 || (x.counters.Poison || 0) >= 10 || Object.values(x.cmd).some(v => v >= 21);
@@ -228,7 +238,7 @@ function move(ids, to, extra) {
 /** Playing a card: lands are put down; spells are cast, and permanents resolve right away unless you use the stack for everything. */
 function play(i, face, hint) {
   const c = card(i), d = def(c), x = (d.faces || [])[face || 0] || d; if (aiming()) return; if (/^(exile|graveyard)$/.test(c.z)) closeModal(); // cast from the list of what's in there
-  const s = st(), seat = c.o, land = () => act({ t: 'move', ids: [i], to: 'battlefield', face: face, seat: seat }), all = ways(d, face), l = c.adv ? all.slice(0, 1) : all.filter(w => !!w.copy === (c.z === 'battlefield')); // after its adventure, only the rest of the card is left
+  const s = st(), seat = whose(c), land = () => act({ t: 'move', ids: [i], to: 'battlefield', face: face, seat: seat }), all = ways(d, face), l = c.adv ? all.slice(0, 1) : all.filter(w => !!w.copy === (c.z === 'battlefield')); // after its adventure, only the rest of the card is left
   if (rowOf(x) === 2 && l.length < 2) return land();
   askWay(x.name.split(' // ')[0], l, w => (rowOf(x) === 2 && !w.half ? land() : askKick(w.half == null ? x.name.split(' // ')[0] : faceOf(d, w).name, w.text, kick => {
     const y = w.half == null ? x : faceOf(d, w), name = y.name, dug = c.z === 'library', more = Object.assign(w.half == null ? {} : { half: w.half }, w.copy ? { copy: true } : {}, kick ? { kick } : {}), go = extra => { cast(i, y, Object.assign({ t: 'cast', id: i, face: face, seat: seat }, more, extra)); if (dug && !modalOpen()) toast('That came from your library.', 'Shuffle', () => act({ t: 'shuffle', seat: seat })); }, tax = c.z === 'command' ? (s.seats[seat].tax[i] || 0) * 2 : 0;
@@ -251,8 +261,8 @@ const choice = () => { const s = st(), z = Object.values(s.cards).find(c => c.ba
 function choosing() {
   clearTimeout(chT); const m = $('.dlg [data-find]'); if (m && !st().seats.some(x => (x.find || []).some(q => String(q.k) === m.dataset.find))) closeModal(); // taken back
   const h = $('.dlg [data-home]'); if (h && !(card(h.dataset.home) || {}).back) closeModal();
-  if (!$('.table') || watching() || !choice()) return; if (modalOpen() || aiming() || showing() || drag || !$('#menu').hidden) { chT = setTimeout(choosing, 300); return; }
-  const c = choice(); if (c.z) goHome(c.p, c.z); else if (c.q) search(c.p, c.q); else typeOf_(c.i, () => later.add(c.i));
+  if (!$('.table') || watching() || reveal || !choice()) return; if (modalOpen() || aiming() || showing() || drag || !$('#menu').hidden) { chT = setTimeout(choosing, 300); return; }
+  const c = choice(); if (c.z) goHome(c.p, c.z); else if (c.q) lift('search', 0, true, () => search(c.p, c.q)); else typeOf_(c.i, () => later.add(c.i));
 }
 /** A commander went to the graveyard or exile: its owner says whether it goes to the command zone. The question waits for an answer. */
 function goHome(p, i) {
@@ -265,7 +275,7 @@ const typeOf_ = (i, no) => askKind(f(card(i)).name, kindsIn(st(), card(i).c, G.d
 function search(p, q) {
   const lib = st().seats[p].library.filter(i => card(i)).sort((a, b) => String(def(card(a)).name).localeCompare(def(card(b)).name)), fit_ = q.want ? lib.filter(i => matches(q.want, def(card(i)))) : lib, got = []; let every = !q.want || !fit_.length;
   const where = { hand: 'into your hand', graveyard: 'into your graveyard', battlefield: 'onto the battlefield' + (q.tapped ? ' tapped' : ''), top: 'on top of your library', exile: 'into exile', split: 'the first one onto the battlefield' + (q.tapped ? ' tapped' : '') + ', the other into your hand' }[q.to];
-  const m = modal('<h2 data-find="' + q.k + '">Search your library</h2><p class="soft">' + esc(q.by) + ': ' + esc(q.words) + ', ' + where + '.' + (q.want && !fit_.length ? ' Nothing in your library looks right.' : '') + '</p><input id="fq" placeholder="Filter by name, type or text" autocomplete="off" autofocus><div class="grid" data-nomenu></div><div class="row"><button class="go" data-do="ok"></button><button data-do="all">Show every card</button></div>', { ok: () => { closeModal(); act({ t: 'found', k: q.k, ids: got, seat: p }); }, all: () => { every = !every; draw(); } }, { stay: true, onclose: () => looking('') }); looking('search', 0, true);
+  const m = modal('<h2 data-find="' + q.k + '">Search your library</h2><p class="soft">' + esc(q.by) + ': ' + esc(q.words) + ', ' + where + '.' + (q.want && !fit_.length ? ' Nothing in your library looks right.' : '') + '</p><input id="fq" placeholder="Filter by name, type or text" autocomplete="off" autofocus><div class="grid" data-nomenu></div><div class="row"><button class="go" data-do="ok"></button><button data-do="all">Show every card</button></div>', { ok: () => { closeModal(); act({ t: 'found', k: q.k, ids: got, seat: p }); }, all: () => { every = !every; draw(); } }, { stay: true, onclose: () => looking('') });
   m.style.width = '1000px'; const box = $('#fq', m), draw = () => {
     const w = box.value.toLowerCase(), l = (every ? lib : fit_).filter(i => { const d = def(card(i)); return !w || (d.name + ' ' + d.type + ' ' + d.text).toLowerCase().includes(w); });
     $('.grid', m).replaceChildren(...l.map(i => { const e = cardEl(i, true); delete e.dataset.i; e.classList.toggle('sel', got.includes(i)); e.title = def(card(i)).name; e.onclick = () => { const at = got.indexOf(i); if (at !== -1) got.splice(at, 1); else { if (got.length >= q.n) got.shift(); got.push(i); } draw(); }; return e; }));
@@ -519,7 +529,7 @@ function render() {
     const who = 'data-p="' + p + '"';
     d.innerHTML = '<div class="head">' + dot(p) + face(p) + '<b class="who" title="' + esc(x.name) + '">' + esc(x.name) + '</b>' + (G.live ? micOf(p) : '') + (x.bot ? temper(x.bot) : '') + '<span class="big" data-life="' + p + '">' + num('Life', x.life, 'data-do="life" ' + who + ' data-v="-1"', 'data-do="life" ' + who + ' data-v="1"') + '</span>' +
       myCmds.filter(c => hits(c, x)).map(c => chip(short(c), 'Commander damage from ' + def(c).name, x.cmd[c.i] || 0, 'data-do="cdmg" ' + who + ' data-i="' + c.i + '"')).join('') + chip('Poison', 'Poison', x.counters.Poison || 0, 'data-do="poison" ' + who) +
-      (x.kind === 'deck' ? '<span class="small">' + x.hand.length + ' in hand, ' + x.library.length + ' in library</span><button class="plain" data-do="zone" ' + who + ' data-v="graveyard">Graveyard ' + x.graveyard.length + '</button>' + (x.kind === 'deck' ? '<button class="plain" data-do="decks" ' + who + '>Deck list</button>' : '') + (x.bot ? '<button class="plain" data-do="foe" ' + who + '>Make them\u2026</button>' : G.live ? (G.live.on[p] ? '' : '<span class="off">Disconnected</span>') + (x.hand.some(i => i) ? '<button class="plain" data-do="zone" ' + who + ' data-v="hand">See hand</button>' : '') + (watching() ? '<button class="take" data-do="focus" ' + who + '>View this side</button>' : '') + '<button class="plain" data-do="zone" ' + who + ' data-v="exile">Exile ' + x.exile.length + '</button>' : '<button class="take" data-do="focus" ' + who + '>Play this side</button>') : '') + '</div>';
+      (x.kind === 'deck' ? '<span class="small">' + x.hand.length + ' in hand' + (s.shared ? '' : ', ' + x.library.length + ' in library') + '</span>' + (s.shared ? '' : '<button class="plain" data-do="zone" ' + who + ' data-v="graveyard">Graveyard ' + x.graveyard.length + '</button>') + (x.kind === 'deck' && !s.shared ? '<button class="plain" data-do="decks" ' + who + '>Deck list</button>' : '') + (x.bot ? '<button class="plain" data-do="foe" ' + who + '>Make them\u2026</button>' : G.live ? (G.live.on[p] ? '' : '<span class="off">Disconnected</span>') + (x.hand.some(i => i) ? '<button class="plain" data-do="zone" ' + who + ' data-v="hand">See hand</button>' : '') + (watching() ? '<button class="take" data-do="focus" ' + who + '>View this side</button>' : '') + '<button class="plain" data-do="zone" ' + who + ' data-v="exile">Exile ' + x.exile.length + '</button>' : '<button class="take" data-do="focus" ' + who + '>Play this side</button>') : '') + '</div>';
     if (x.kind === 'deck') {
       const w = document.createElement('div'), z = document.createElement('div'), cs = Object.values(s.cards).filter(c => c.cmd && c.o === p); w.className = 'field'; z.className = 'chiefs'; w.append(board(p)); w.append(z);
       if (cs.length) { z.innerHTML = '<div class="row"></div><span>' + (x.command.length ? 'Commander' : cs.map(c => esc(short(c)) + (c.z === 'battlefield' ? ' is in play' : c.z === 'stack' ? ' is being cast' : ' is in the ' + c.z)).join(', ')) + cs.filter(c => x.tax[c.i]).map(c => '<br>' + (cs.length > 1 ? esc(short(c)) + ' tax ' : 'Tax ') + x.tax[c.i] * 2).join('') + '</span>'; $('.row', z).append(...x.command.map(i => cardEl(i))); } z.prepend(fanOf(p, x.hand.length)); d.append(w);
@@ -533,9 +543,9 @@ function render() {
   const mine = 'data-p="' + me + '"', foe = (id, n, full) => chip(n, 'Commander damage from ' + (full || n), S.cmd[id] || 0, 'data-do="cdmg" ' + mine + ' data-i="' + id + '"');
   const pile = z => '<div class="pile" data-drop="' + z + '" ' + mine + '><div class="face" data-pile="' + z + '" ' + (z === 'library' ? 'data-do="draw" title="Click to draw, right-click for more"' : '') + '>' + (z === 'library' ? '<div class="back"></div>'.repeat(Math.min(3, Math.ceil(S.library.length / 25))) : '') + '</div><button class="plain" data-do="zone" ' + mine + ' data-v="' + z + '" aria-label="' + (z === 'library' ? 'Search library' : 'View ' + z) + '"><b>' + S[z].length + '</b> ' + z[0].toUpperCase() + z.slice(1) + '</button></div>';
   pl.classList.toggle('many', foes.length + anon.length > 3); pl.innerHTML = '<div class="life" data-seat="' + me + '"><div class="whose">' + dot(me) + face(me) + '<span title="' + esc(S.name) + '">' + esc(S.name) + '</span>' + (G.live ? micOf(me) : '') + '</div>' + (imOut ? '<span class="tag_">Eliminated</span>' : '') + '<output aria-label="Your life" data-life="' + me + '">' + S.life + '</output><div class="steps">' + [-5, -1, 1, 5].map(v => '<button data-do="life" ' + mine + ' data-v="' + v + '">' + (v > 0 ? '+' : '\u2212') + Math.abs(v) + '</button>').join('') + '</div></div>' +
-    '<button class="plain lists-btn" data-do="decks" ' + mine + '>Deck lists</button><div class="mana" title="Click to add mana, right-click to spend it">' + COLORS.map(([c, h]) => '<button data-do="mana" data-v="' + c + '" class="' + (S.mana[c] ? 'has' : '') + '" style="background:' + h + '" aria-label="' + c + ' mana, ' + (S.mana[c] || 0) + '">' + (S.mana[c] || c) + '</button>').join('') + '</div>' +
-    '<div class="cz"><div class="cmds" data-drop="command" ' + mine + ' id="cz"></div>' + (myCmds.length ? '<div class="small">Command zone' + myCmds.filter(c => S.tax[c.i]).map(c => ', ' + esc(short(c)) + ' tax: ' + S.tax[c.i] * 2).join('') + '</div>' : '') + '</div>' +
-    '<div class="pilegrid' + (undrawn && you(T.seat) ? ' draw' : '') + '">' + ['library', 'graveyard', 'exile'].map(pile).join('') + '</div>' + (undrawn && you(T.seat) ? '<button class="go drawbtn" data-do="draw" title="D">Draw for the turn</button>' : '') +
+    '<button class="plain lists-btn" data-do="decks" ' + mine + '>' + (s.shared ? 'Deck list' : 'Deck lists') + '</button><div class="mana" title="Click to add mana, right-click to spend it">' + COLORS.map(([c, h]) => '<button data-do="mana" data-v="' + c + '" class="' + (S.mana[c] ? 'has' : '') + '" style="background:' + h + '" aria-label="' + c + ' mana, ' + (S.mana[c] || 0) + '">' + (S.mana[c] || c) + '</button>').join('') + '</div>' +
+    '<div class="cz"' + (s.shared && !S.command.length ? ' hidden' : '') + '><div class="cmds" data-drop="command" ' + mine + ' id="cz"></div>' + (myCmds.length ? '<div class="small">Command zone' + myCmds.filter(c => S.tax[c.i]).map(c => ', ' + esc(short(c)) + ' tax: ' + S.tax[c.i] * 2).join('') + '</div>' : '') + '</div>' +
+    '<div class="pilegrid' + (undrawn && you(T.seat) ? ' draw' : '') + '">' + (s.shared ? '<span class="common">Shared by everyone</span>' : '') + ['library', 'graveyard', 'exile'].map(pile).join('') + '</div>' + (undrawn && you(T.seat) ? '<button class="go drawbtn" data-do="draw" title="D">Draw for the turn</button>' : '') +
     '<div class="chips">' + chip('Poison', 'Poison', S.counters.Poison || 0, 'data-do="poison" ' + mine) + Object.entries(S.counters).filter(x => x[0] !== 'Poison').map(([k, v]) => chip(k, k, v, 'data-do="pcount" data-n="' + esc(k) + '"')).join('') + '</div>' +
     (foes.length || anon.length ? '<div class="chips"><div class="small">Commander damage' + (watching() ? '' : ' to you') + '</div>' + foes.map(c => foe(c.i, short(c), def(c).name)).join('') + anon.map(([x, p]) => foe('p' + p, x.name)).join('') + '</div>' : '');
   $('#cz').append(...S.command.map(i => cardEl(i)));
@@ -577,7 +587,7 @@ function deckOf_(p) {
   const k = G.live.code + ':' + p, key = G.live.game + ':' + p, had = lists.get(key); if (had && had.data) return Promise.resolve(had.data);
   return new Promise((ok, no) => { const t = setTimeout(() => { lists.delete(key); no(new Error('slow ' + k)); }, 9000); lists.set(key, { done: d => { clearTimeout(t); lists.set(key, { data: d }); ok(d); } }); G.link.send({ k: 'list', seat: p }); });
 }
-const decklists = p => showLists(st().seats.map((x, q) => ({ p: q, name: x.name, out: x.lost, deck: x.kind === 'deck' })).filter(x => x.deck), p, deckOf_);
+const decklists = p => showLists(st().shared ? [{ p: me, name: 'The shared deck' }] :  st().seats.map((x, q) => ({ p: q, name: x.name, out: x.lost, deck: x.kind === 'deck' })).filter(x => x.deck), st().shared ? me : p, deckOf_);
 const f_ = c => faceOf(def(c), c) || {};
 /** The moment a card is played: it takes the middle of the screen, then goes where it belongs. */
 function big(i, el, c, from) {
@@ -590,7 +600,7 @@ function big(i, el, c, from) {
 function dealt_(p, n) { const l = [...document.querySelectorAll('[data-fan="' + p + '"] .back')], f = l.slice(-Math.min(n, 7)); f.forEach((e, k) => deal(e, k)); }
 function travel(from, was) {
   const s = st(), size = { w: 60, rot: 0 };
-  const spot = (z, p) => { const fan = p !== me && z === 'hand' && $('[data-fan="' + p + '"]'), e = p === me ? $('[data-pile="' + z + '"]') || $('#hd') : fan && fan.offsetWidth ? fan : $('[data-opp="' + p + '"] .head'); if (!e) return null; const r = e.getBoundingClientRect(); return Object.assign({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, size); };
+  const spot = (z, p) => { if (common(s, z)) p = me; const fan = p !== me && z === 'hand' && $('[data-fan="' + p + '"]'), e = p === me ? $('[data-pile="' + z + '"]') || $('#hd') : fan && fan.offsetWidth ? fan : $('[data-opp="' + p + '"] .head'); if (!e) return null; const r = e.getBoundingClientRect(); return Object.assign({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, size); };
   let dealt = 0, made = 0, tapped = 0, left = 0;
   Object.entries(els).forEach(([i, el]) => {
     const c = s.cards[i], b = was.cards[i] || (came[i] && { z: came[i][0], o: came[i][1], c: came[i][1] }), f = from.get(i);
@@ -722,7 +732,7 @@ function drop(e) {
     if (c.z === 'hand' && !st().started) return;
     const x = f(c), natural = rowOf(x);
     if (!isPermanent(x)) return /^(hand|command)$/.test(c.z) || ids.length === 1 ? play(ids[0]) : undefined;
-    if (c.z === 'command' || (c.z === 'hand' && natural !== 2 && p === c.o)) { if (ids.length === 1) return play(ids[0]); }
+    if (c.z === 'command' || (c.z === 'hand' && natural !== 2 && p === whose(c))) { if (ids.length === 1) return play(ids[0]); }
     return act({ t: 'move', ids: ids, to: to, seat: p, row: row === natural ? null : row, before: before });
   }
   if (to === 'hand' && c.z === 'hand') return act({ t: 'handOrder', id: ids[0], before: before, seat: me });
@@ -765,7 +775,7 @@ function cardMenu(i, x, y) {
     !bf && c.z !== 'stack' && isPermanent(f(c)) && ['Put onto the battlefield' + n, 'B', () => move(ids, 'battlefield')],
     !bf && c.z !== 'stack' && ['Put onto the battlefield tapped' + n, '', () => move(ids, 'battlefield', { tapped: true })],
     !bf && c.z !== 'stack' && ['Play face down', 'V', () => move(ids, 'battlefield', { down: true })],
-    c.z === 'graveyard' && c.o === me && rises(d) && [cap(rises(d).how) + ' (' + rises(d).cost.replace(/[{}]/g, '') + ')', '', () => { closeModal(); act({ t: 'rise', ids: [i], seat: c.o }); }],
+    c.z === 'graveyard' && holds(st(), c, me) && rises(d) && [cap(rises(d).how) + ' (' + rises(d).cost.replace(/[{}]/g, '') + ')', '', () => { closeModal(); act({ t: 'rise', ids: [i], seat: whose(c) }); }],
     bf && c.c === me && !c.down && ways(d).filter(w => w.copy).map(w => ['Cast a copy of ' + w.label.slice(5), '', () => play(i)])[0],
     bf && isHuman(st().seats[c.c]) && asksKind(d, c) && ['Creature type\u2026', '', () => typeOf_(i)],
     c.z === 'stack' && !G.live && ['Resolve', 'Space', () => act({ t: 'resolve', id: i, seat: s })],
@@ -787,7 +797,7 @@ function startAim(i) { closeMenu(); aim = i; render(); toast('Click the card to 
 function give(ids) { const c = card(ids[0]); const m = modal('<h2>Give control to</h2><div class="row">' + st().seats.map((q, p) => (q.kind === 'deck' && !q.lost && p !== c.c ? '<button data-do="to" data-p="' + p + '">' + esc(q.name) + '</button>' : '')).join('') + '</div>', { to: b => { closeModal(); act({ t: 'control', ids: ids, to: +b.dataset.p }); } }); return m; }
 function libraryMenu(x, y) {
   menu(x, y, [['Draw', 'D', () => act({ t: 'draw', seat: me })], ['Draw several\u2026', '', () => ask('Draw how many?', 7, n => act({ t: 'draw', n: n, seat: me }))], null, ['Look at the top\u2026', 'Y', () => look()], ['Scry\u2026', '', () => look('scry')], ['Surveil\u2026', '', () => look('surveil')], ['Search', '/', () => view(me, 'library')], ['Shuffle', 'S', () => act({ t: 'shuffle', seat: me })], null,
-    ['Mill\u2026', 'M', mill], ['Exile from the top\u2026', '', () => ask('Exile how many?', 1, n => act({ t: 'mill', n: n, to: 'exile', seat: me }))], ['Put the top card onto the battlefield', '', () => { const i = my().library[0]; if (i) act({ t: 'move', ids: [i], to: 'battlefield', seat: me }); }]]);
+    ['Mill\u2026', 'M', mill], ['Exile from the top\u2026', '', () => ask('Exile how many?', 1, n => act({ t: 'mill', n: n, to: 'exile', seat: me }))], ['Put the top card onto the battlefield', '', () => { if (blind()) return act({ t: 'mill', n: 1, to: 'battlefield', seat: me }); const i = my().library[0]; if (i) act({ t: 'move', ids: [i], to: 'battlefield', seat: me }); }]]);
 }
 const mill = () => ask('Mill how many?', 1, n => act({ t: 'mill', n: n, seat: me }));
 function moreMenu(x, y) {
@@ -846,11 +856,14 @@ function counters(ids) {
 function modPt(ids) { const s = whose(card(ids[0])); const m = modal('<h2>Change power/toughness</h2><p class="soft">For effects like \u201cgets +3/+3\u201d. Remove it when it wears off.</p><div class="row"><label style="flex:1">Power<input id="mp" type="number" value="1" autofocus></label><label style="flex:1">Toughness<input id="mq" type="number" value="1"></label></div><div class="row"><button class="go" data-do="ok">Apply</button><button data-do="clr">Remove changes</button><button data-do="close">Cancel</button></div>', { ok: () => { const a = +$('#mp', m).value || 0, b = +$('#mq', m).value || 0; closeModal(); act({ t: 'mod', ids: ids, p: a, q: b, seat: s }); }, clr: () => { closeModal(); act({ t: 'clearMod', ids: ids, seat: s }); } }); }
 /** Every card in a zone, live: it follows moves made from here. The library is listed by name, so its order stays unknown. */
 function view(p, z) {
+  if (z !== 'library') return showZone(p, z); if (watching()) return toast('Only players can search a library.'); lift('search', 0, false, () => showZone(p, z));
+}
+function showZone(p, z) {
   const lib = z === 'library';
-  const m = modal('<h2></h2><input id="vq" placeholder="Filter by name, type or text" autofocus autocomplete="off"><div class="grid"></div>' + (watching() ? '' : '<p class="soft">Right-click a card, or point at it and press a key: <kbd>H</kbd> hand, <kbd>B</kbd> battlefield, <kbd>G</kbd> graveyard, <kbd>E</kbd> exile.</p>') + '<div class="row">' + (lib ? '<button class="go" data-do="shuf">Shuffle and close</button>' : '') + '<button data-do="close">Close</button></div>', { shuf: () => { closeModal(); act({ t: 'shuffle', seat: p }); } }, { onclose: () => { viewer = null; if (lib) looking(''); } }); if (lib) looking('search');
+  const m = modal('<h2></h2><input id="vq" placeholder="Filter by name, type or text" autofocus autocomplete="off"><div class="grid"></div>' + (watching() ? '' : '<p class="soft">Right-click a card, or point at it and press a key: <kbd>H</kbd> hand, <kbd>B</kbd> battlefield, <kbd>G</kbd> graveyard, <kbd>E</kbd> exile.</p>') + '<div class="row">' + (lib ? '<button class="go" data-do="shuf">Shuffle and close</button>' : '') + '<button data-do="close">Close</button></div>', { shuf: () => { closeModal(); act({ t: 'shuffle', seat: p }); } }, { onclose: () => { viewer = null; if (lib) looking(''); } });
   m.style.width = '1000px'; const q = $('#vq', m);
   viewer = () => {
-    const w = q.value.toLowerCase(); let l = st().seats[p][z].slice(); $('h2', m).textContent = st().seats[p].name + '\u2019s ' + ZONE_NAMES[z] + ' (' + l.length + ')';
+    const w = q.value.toLowerCase(); let l = st().seats[p][z].filter(i => card(i)); $('h2', m).textContent = (common(st(), z) ? 'Shared ' : st().seats[p].name + '\u2019s ') + ZONE_NAMES[z] + ' (' + l.length + ')';
     if (lib) l.sort((a, b) => String(def(card(a)).name).localeCompare(def(card(b)).name)); else l.reverse();
     if (w) l = l.filter(i => { const d = def(card(i)); return (d.name + ' ' + d.type + ' ' + d.text).toLowerCase().includes(w); });
     $('.grid', m).replaceChildren(...l.map(i => cardEl(i, true)));
@@ -860,15 +873,15 @@ function view(p, z) {
 /** as: 'scry' or 'surveil', or nothing for any other look at the top cards. n: how many, when that's known. */
 function look(as, n) {
   const kinds = { scry: [['top', 'Keep on top'], ['bottom', 'Bottom']], surveil: [['top', 'Keep on top'], ['graveyard', 'Graveyard']] }[as] || [['top', 'Keep on top'], ['bottom', 'Bottom'], ['hand', 'Hand'], ['graveyard', 'Graveyard'], ['exile', 'Exile'], ['battlefield', 'Battlefield']], rest = as === 'surveil' ? 'graveyard' : 'bottom', go = f => (n ? f(n) : ask(as ? cap(as) + ' how many?' : 'Look at how many cards?', 1, f));
-  go(n => {
-    const ids = my().library.slice(0, n), to = {}; if (!ids.length) return toast('Your library is empty.'); ids.forEach(i => { to[i] = 'top'; });
-    const m = modal('<h2>' + (as ? cap(as) + ' ' + ids.length : 'Top of your library') + '</h2><p class="soft">The first card is on top. Use the arrows to change the order.</p><div class="grid" data-nomenu></div><div class="row"><button class="go" data-do="ok">Done</button><button data-do="bot">' + (as === 'surveil' ? 'Rest into the graveyard' : 'Rest on the bottom') + '</button></div>', {
+  go(want => {
+    const n = Math.min(want, my().library.length); if (!n) return toast(shared() ? 'The library is empty.' : 'Your library is empty.'); lift(as || 'look', n, false, () => { const ids = my().library.slice(0, n), to = {}; ids.forEach(i => { to[i] = 'top'; });
+    const m = modal('<h2>' + (as ? cap(as) + ' ' + ids.length : shared() ? 'Top of the library' : 'Top of your library') + '</h2><p class="soft">The first card is on top. Use the arrows to change the order.</p><div class="grid" data-nomenu></div><div class="row"><button class="go" data-do="ok">Done</button><button data-do="bot">' + (as === 'surveil' ? 'Rest into the graveyard' : 'Rest on the bottom') + '</button></div>', {
       l: b => swap(+b.dataset.k, -1), r: b => swap(+b.dataset.k, 1), bot: () => { ids.forEach(i => { if (to[i] === 'top') to[i] = rest; }); draw(); },
       ok: () => { const a = Object.assign({ t: 'arrange', n: ids.length, seat: me }, as ? { as: as } : {}); ids.forEach(i => { (a[to[i]] = a[to[i]] || []).push(i); }); closeModal(); act(a); }
-    }, { stay: true, onclose: () => looking('') }); looking(as || 'look', ids.length);
+    }, { stay: true, onclose: () => looking('') });
     const swap = (k, d) => { if (ids[k + d]) { [ids[k], ids[k + d]] = [ids[k + d], ids[k]]; draw(); } };
     const draw = () => { $('.grid', m).replaceChildren(...ids.map((i, k) => { const w = document.createElement('div'); w.className = 'look'; w.append(cardEl(i, true)); w.insertAdjacentHTML('beforeend', '<select aria-label="Where it goes">' + kinds.map(o => '<option value="' + o[0] + '"' + (to[i] === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select><div class="row"><button data-do="l" data-k="' + k + '" aria-label="Move earlier">\u2190</button><button data-do="r" data-k="' + k + '" aria-label="Move later">\u2192</button></div>'); $('select', w).onchange = e => { to[i] = e.target.value; }; return w; })); };
-    draw();
+    draw(); });
   });
 }
 /** Opens the token maker on the tokens one card makes. */
@@ -884,7 +897,7 @@ function tokens(any, only) {
 }
 /** One roll decides who goes first, seen by everyone at the table, before the opening hands. */
 function rollFirst(then) {
-  const s = st(), l = s.seats.map((x, p) => p).filter(p => s.seats[p].kind === 'deck'); clearTimeout(rollT); if (!s.rolled || l.length < 2 || s.seats.some(x => x.mulls || (x.kept && x.kind === 'deck' && !x.bot))) return then(); // already under way
+  const s = st(), l = s.seats.map((x, p) => p).filter(p => s.seats[p].kind === 'deck'); clearTimeout(rollT); if (!s.rolled || l.length < 2 || s.seats.some(x => x.mulls || x.spared || (x.kept && x.kind === 'deck' && !x.bot))) return then(); // already under way
   const game = G, wait = 3200, first = s.turn.seat; thrown = Date.now() + wait; throwFirst(l.map(p => ({ text: s.seats[p].name.length > 26 ? s.seats[p].name.slice(0, 25) + '\u2026' : s.seats[p].name, color: mat(p)[2] })), l.indexOf(first), G.live && first === me ? 'You go first' : s.seats[first].name + ' goes first', $('#md').getBoundingClientRect()); sound('dice', 60); sound('turn', 1250);
   rollT = setTimeout(() => { if (G === game && $('.table') && !st().started) then(); }, wait);
 }
@@ -892,7 +905,7 @@ function rollFirst(then) {
 function opening() {
   if (G.live && st().seats[me].kept) return; const p = G.live ? me : st().seats.findIndex((s, k) => s.kind === 'deck' && !s.kept); if (p < 0) return; focus(p);
   const S = my(), free = st().format === 'commander' && st().seats.length !== 2 ? 1 : 0, owe = Math.min(7, Math.max(0, S.mulls - free)), back = new Set();
-  const m = modal('<h2>' + (!G.lesson && st().seats.filter(x => x.kind === 'deck').length > 1 ? esc(S.name) + ': o' : 'O') + 'pening hand</h2><p class="soft">' + (owe ? 'If you keep, click ' + owe + (owe === 1 ? ' card' : ' cards') + ' to put on the bottom first.' : S.mulls ? 'That mulligan was free, so you keep all seven.' : G.lesson ? 'These are the seven cards you start with.' : 'Keep these seven, or shuffle them back for a new hand.') + (st().seats.filter(x => x.kind === 'deck').length > 1 ? ' ' + ((G.live || G.lesson) && st().turn.seat === me ? 'You go' : esc(st().seats[st().turn.seat].name) + ' goes') + ' first.' : '') + '</p><div class="grid hands"></div><div class="row"><button class="go" data-do="keep">Keep</button>' + (G.lesson ? '' : '<button data-do="mull">Mulligan</button>') + '<button class="plain" data-do="out">' + (G.live ? 'Leave' : 'Back to decks') + '</button></div>', {
+  const m = modal('<h2>' + (!G.lesson && st().seats.filter(x => x.kind === 'deck').length > 1 ? esc(S.name) + ': o' : 'O') + 'pening hand</h2><p class="soft">' + (freeHand(st(), p, G.defs) ? 'With fewer than two lands or two spells, a mulligan is free. Everyone sees how many lands you had. ' : '') + (owe ? 'If you keep, click ' + owe + (owe === 1 ? ' card' : ' cards') + ' to put on the bottom first.' : S.mulls || S.spared ? 'That mulligan was free, so you keep all seven.' : G.lesson ? 'These are the seven cards you start with.' : 'Keep these seven, or shuffle them back for a new hand.') + (st().seats.filter(x => x.kind === 'deck').length > 1 ? ' ' + ((G.live || G.lesson) && st().turn.seat === me ? 'You go' : esc(st().seats[st().turn.seat].name) + ' goes') + ' first.' : '') + '</p><div class="grid hands"></div><div class="row"><button class="go" data-do="keep">Keep</button>' + (G.lesson ? '' : '<button data-do="mull">Mulligan</button>') + '<button class="plain" data-do="out">' + (G.live ? 'Leave' : 'Back to decks') + '</button></div>', {
     keep: () => { closeModal(); act({ t: 'keep', seat: p, ids: [...back], stopAtUpkeep: opt.stopAtUpkeep, manualDraw: opt.manualDraw }); if (G.live) return; if (st().started) focus(st().turn.seat); else opening(); plan(); }, mull: () => { closeModal(); act({ t: 'mulligan', seat: p }); if (!G.live) opening(); }, out: () => { if (G.live) return leaving(); closeModal(); leave(); }
   }, { stay: true });
   const go = $('[data-do=keep]', m), upd = () => { go.disabled = back.size !== owe; }; upd();
@@ -903,7 +916,7 @@ function restart() {
 }
 function again() {
   const s = st(), able = s.seats.map((x, p) => p).filter(p => s.seats[p].kind === 'deck'), first = Object.values(s.cards).filter(c => !c.token), seed = crypto.getRandomValues(new Int32Array(1))[0];
-  const start = G.start || { seats: s.seats.map((x, p) => ({ name: x.name, kind: x.kind, deck: { commanders: first.filter(c => c.o === p && c.cmd).map(c => c.d), main: first.filter(c => c.o === p && !c.cmd).map(c => c.d) } })), opts: { format: s.format, life: s.startLife, skipFirstDraw: s.skipFirstDraw } };
+  const start = G.start || { seats: s.seats.map((x, p) => ({ name: x.name, kind: x.kind, deck: { commanders: first.filter(c => c.o === p && c.cmd).map(c => c.d), main: first.filter(c => (s.shared || c.o === p) && !c.cmd).map(c => c.d) } })), opts: { format: s.format, life: s.startLife, skipFirstDraw: s.skipFirstDraw } };
   openTable({ state: newGame(start.seats, Object.assign({}, start.opts, start.opts.rolled ? { first: able[crypto.getRandomValues(new Uint32Array(1))[0] % able.length] } : {}, { seed: seed })), defs: G.defs, toks: G.toks, mats: G.mats, start: G.start, lesson: G.lesson }, leave);
 }
 function help() {

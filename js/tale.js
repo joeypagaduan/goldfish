@@ -13,19 +13,20 @@ function parts(l, seen) {
 export function tales(a, b, act) {
   if (a === b || /^(sortHand|handOrder|undo|out)$/.test(act.t)) return []; const out = [];
   b.seats.forEach((x, p) => {
-    const w = a.seats[p]; if (x.kind !== 'deck' || x.lost || !w) return; const mine = (act.seat == null ? b.turn.seat : act.seat) === p, add = (what, l, o) => { const q = parts(l, o && o.seen); out.push(Object.assign({ p: p, what: what, n: l.length, parts: q }, o && o.by ? { by: o.by } : {}, o && o.shuffled ? { shuffled: true } : {})); };
-    if (act.t === 'arrange' && mine) { const done = new Set(), l = ['top', 'bottom', 'hand', 'graveyard', 'exile', 'battlefield'].flatMap(z => (act[z] || []).filter(i => !done.has(i) && a.cards[i] && a.cards[i].o === p && a.cards[i].z === 'library' && done.add(i)).map(i => [b.cards[i] || a.cards[i], z])); if (l.length) add(KIND[act.as] || 'look', l); return; }
+    const w = a.seats[p]; if (x.kind !== 'deck' || x.lost || !w) return; const mine = (act.seat == null ? b.turn.seat : act.seat) === p, all = !!b.shared, // all: one library for everyone, so its news is told once, about whoever acted
+       add = (what, l, o) => { const q = parts(l, o && o.seen); out.push(Object.assign({ p: p, what: what, n: l.length, parts: q }, o && o.by ? { by: o.by } : {}, o && o.shuffled ? { shuffled: true } : {})); };
+    if (act.t === 'arrange' && mine) { const done = new Set(), l = ['top', 'bottom', 'hand', 'graveyard', 'exile', 'battlefield'].flatMap(z => (act[z] || []).filter(i => !done.has(i) && a.cards[i] && (all || a.cards[i].o === p) && a.cards[i].z === 'library' && done.add(i)).map(i => [b.cards[i] || a.cards[i], z])); if (l.length) add(KIND[act.as] || 'look', l); return; }
     if (act.t === 'mulligan' && mine) return add('mulligan', x.hand.map(i => [b.cards[i], 'hand']), { shuffled: true });
     if (act.t === 'shuffle' && mine) return add('shuffle', [], { shuffled: true });
-    const had = new Set(w.library), has = new Set(x.library), gone = w.library.filter(i => !has.has(i)).map(i => b.cards[i]).filter(c => c && c.z !== 'stack'), came = x.library.filter(i => !had.has(i)), spot = i => { const k = x.library.indexOf(i); return k < came.length ? 'top' : k >= x.library.length - came.length ? 'bottom' : 'library'; };
+    const had = new Set(w.library), has = new Set(x.library), gone = w.library.filter(i => !has.has(i)).map(i => b.cards[i]).filter(c => c && c.z !== 'stack' && (!all || (c.z === 'hand' ? c.o === p : mine))), came = all && !mine ? [] : x.library.filter(i => !had.has(i)), spot = i => { const k = x.library.indexOf(i); return k < came.length ? 'top' : k >= x.library.length - came.length ? 'bottom' : 'library'; };
     if (act.t === 'found' && mine) {
       const q = (w.find || []).find(y => y.k === act.k); if (!q) return; const l = q.to === 'top' ? [...new Set(act.ids || [])].filter(i => had.has(i)).slice(0, q.n).map(i => [b.cards[i], 'top']) : gone.map(c => [c, c.z]);
       return add('search', l, { by: q.by, seen: !!q.show || !/^(hand|top)$/.test(q.to), shuffled: true });
     }
     const lost = w.hand.filter(i => b.cards[i] && b.cards[i].z === 'graveyard').map(i => [b.cards[i], 'graveyard']); if (lost.length) add('discard', lost);
     // the order of the cards that stayed: when it changed without anyone placing them, it was shuffled
-    const by = act.t === 'move' ? (act.ids || []).filter(i => had.has(i) && has.has(i)) : [], stay = w.library.filter(i => has.has(i) && !by.includes(i)), left = x.library.filter(i => had.has(i) && !by.includes(i)), mixed = stay.some((i, k) => i !== left[k]);
-    if (by.length) add('put', by.map(i => { const k = x.library.indexOf(i); return [b.cards[i], k < by.length ? 'top' : k >= x.library.length - by.length ? 'bottom' : 'library']; }));
+    const by = act.t === 'move' ? (act.ids || []).filter(i => had.has(i) && has.has(i)) : [], stay = w.library.filter(i => has.has(i) && !by.includes(i)), left = x.library.filter(i => had.has(i) && !by.includes(i)), mixed = (!all || mine) && stay.some((i, k) => i !== left[k]);
+    if (by.length && (!all || mine)) add('put', by.map(i => { const k = x.library.indexOf(i); return [b.cards[i], k < by.length ? 'top' : k >= x.library.length - by.length ? 'bottom' : 'library']; }));
     if (came.length) add(act.t === 'keep' ? 'keep' : 'put', came.map(i => [b.cards[i], mixed ? 'library' : spot(i)]), { shuffled: mixed }); else if (mixed) add('shuffle', [], { shuffled: true });
     const to = z => gone.filter(c => c.z === z).map(c => [c, z]); if (act.t === 'move') { if (gone.length) add('take', gone.map(c => [c, c.z])); return; }
     if (to('graveyard').length) add('mill', to('graveyard')); if (to('exile').length) add('exile', to('exile')); if (to('battlefield').length) add('take', to('battlefield'));

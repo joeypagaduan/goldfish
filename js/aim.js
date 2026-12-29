@@ -21,7 +21,7 @@ export function pickTargets(o) {
   if (h && can(h) !== 'no') { now.sure = h; choose(h); } else { sole(); show(); }
 }
 const can = w => legal(T.state(), T.defs(), now.seat, now.src, now.slots[now.k], w, now.picks.flat());
-const every = () => { const s = T.state(); return s.seats.map((x, p) => 'p' + p).concat(s.seats.flatMap(x => x.battlefield.concat(x.graveyard)), s.stack).filter(w => can(w) !== 'no'); };
+const every = () => { const s = T.state(); return s.seats.map((x, p) => 'p' + p).concat([...new Set(s.seats.flatMap(x => x.battlefield.concat(x.graveyard)))], s.stack).filter(w => can(w) !== 'no'); };
 /** With one spell on the stack, a counterspell doesn't need to ask. */
 function sole() { const s = now && now.slots[now.k]; if (s && s.kinds[0] === 'spell' && s.min === 1 && s.max === 1) { const l = every(); if (l.length === 1) { now.sure = l[0]; choose(l[0]); } } }
 /** A click on a card or player while aiming. */
@@ -46,7 +46,7 @@ export function show() {
 function graves(all) {
   const slot = now.slots[now.k], s = T.state(), l = now.picks[now.k];
   const m = modal('<h2>' + esc(now.name) + '</h2><p class="soft">' + (all.length ? 'Choose ' : 'There is no ') + esc(slot.label) + '</p><div class="grid"></div><div class="row"><button class="go" data-do="ok"' + (l.length || !slot.min ? '' : ' disabled') + '>Done</button><button data-do="skip">No target</button><button class="plain" data-do="cancel">Cancel</button></div>', { ok: () => { closeModal(); next(); }, skip: skipTargets, cancel: cancelAim }, { stay: true });
-  all.forEach(i => { const c = s.cards[i], e = T.copy(i); delete e.dataset.i; e.classList.toggle('sel', l.includes(i)); e.title = s.seats[c.o].name; e.onclick = () => choose(i); $('.grid', m).append(e); });
+  all.forEach(i => { const c = s.cards[i], e = T.copy(i); delete e.dataset.i; e.classList.toggle('sel', l.includes(i)); e.title = s.shared ? 'Shared graveyard' : s.seats[c.o].name; e.onclick = () => choose(i); $('.grid', m).append(e); });
 }
 
 /* ---------- arrows ---------- */

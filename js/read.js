@@ -53,13 +53,15 @@ export function matches(w, d) {
   });
 }
 
+/** Memory Lapse and the like: a countered spell goes on top of the library. */
+export const lapse = t => t.replace(/^(counter target [^.\n]*?spell)\. if that spell is countered this way, put it on top of its owner's library instead of into that player's graveyard/m, '$1 to the top');
 /** One stretch of text ("destroy target creature. you gain 3 life.") as a list of effects. */
 export function effects(text) {
   let m2; const out = [], add = (k, o) => { out.push(Object.assign({ k: k }, o)); return true; };
-  text.split(/\.\s+|\.$|;\s|\n/).forEach(raw => {
+  lapse(text).split(/\.\s+|\.$|;\s|\n/).forEach(raw => {
     let t = raw.trim().replace(/^(then|you may|up to one|and) /, ''), m; if (!t || /\binstead\b|^if |^when you do|^for each|^activate|^spend/.test(t)) return;
     const on = p => { const o = reading(p); return o && !o.mine ? o : null; };
-    if ((m = t.match(/^counter target (.*?)spell(?: with mana value (\d+) or (less|greater))?(?: unless.*)?$/))) { const w = m[1].trim(); if (/^(|creature|noncreature|instant or sorcery|artifact or enchantment|artifact|enchantment|blue|red|instant|sorcery)$/.test(w)) add('counter', { only: w, max: m[3] === 'less' ? +m[2] : null, min: m[3] === 'greater' ? +m[2] : null }); return; }
+    if ((m = t.match(/^counter target (.*?)spell(?: with mana value (\d+) or (less|greater))?(?: unless.*)?$/)) || (m = t.match(/^counter target (.*?)spell to the top$/))) { const w = m[1].trim(); if (/^(|creature|noncreature|instant or sorcery|artifact or enchantment|artifact|enchantment|blue|red|instant|sorcery)$/.test(w)) add('counter', { only: w, top: / to the top$/.test(t), max: m[3] === 'less' ? +m[2] : null, min: m[3] === 'greater' ? +m[2] : null }); return; }
     // the whole board
     if ((m = t.match(/^(destroy|exile) (?:all|each) (?:other )?(.*)$/)) || (m = t.match(/^(return) (?:all|each) (?:other )?(.*?) to (?:their|its) owners?. hands?$/))) { const o = reading(m[2].replace(/^the /, '')); if (o && !o.mine && !(o.any.length === 1 && o.any[0] === 'land')) add('wipe', { by: { destroy: 'kill', exile: 'exile', return: 'bounce' }[m[1]], on: o }); return; }
     if ((m = t.match(new RegExp('deals? ' + N + ' damage to each (?:other )?(creature[^.]*?)(?: and each .*)?$')))) { const o = reading(m[2]); if (o && !o.mine) add('wipe', { by: 'dmg', n: num(m[1]), on: o }); return; }
