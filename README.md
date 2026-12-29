@@ -29,7 +29,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/room.js` a live game as the host runs it: whose move is allowed, who still has to answer, and what each player may see; `js/net.js` connections; `js/voice.js` voice chat; `js/live.js` the Friends tab and lobby
 - `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
-- `js/library.js` every deck by Archidekt folder, and which are hidden; `js/icons.js` the badges for how opponents play
+- `js/library.js` every deck by Archidekt folder, which are hidden, favorites, and folders people make themselves; `js/icons.js` the badges for how opponents play
 - `js/settings.js` game options, features, sharing and about; `js/art.js` the opening screen's cartoon; `js/config.js` the version, link and credit
 - `js/account.js` signing in, and what's kept online; `firestore.rules` who can read it
 - `js/decks.js` Archidekt and pasted lists, saved in the browser (IndexedDB); `js/cards.js` Scryfall

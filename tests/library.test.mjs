@@ -18,3 +18,8 @@ test('fetch: folder names, private ones left unnamed, and last time\u2019s name 
   const got = await foldersOf([{ folder: '3' }, { folder: '1' }, { folder: '2' }, { folder: '1' }, { folder: '' }, { folder: '4' }], async i => { if (i === '3') throw new Error('down'); return { 1: { name: 'Zoo' }, 2: { name: 'Secret', private: true }, 4: { name: 'Home' } }[i]; }, [{ id: '3', name: 'Kept' }]);
   assert.deepEqual(got.map(f => f.name), ['Home', 'Kept', 'Private folder', 'Zoo']); assert.equal(outline({ id: 1, cards: [{ quantity: 1, categories: ['Commander'], card: { uid: id, oracleCard: { name: 'M' } } }] }).art, id);
 });
+test('library: favorites and your own folders come first, and skip decks that are gone', async () => {
+  const { yours, heart, keepFolder, dropFolder, folders, favorites } = await import('../js/library.js'), box = {}; globalThis.localStorage = { getItem: k => (k in box ? box[k] : null), setItem: (k, v) => { box[k] = v; } };
+  const all = shelves([], [me]); assert.deepEqual(yours(all), []); heart('a12'); heart('a10'); assert.equal(heart('a12'), false); const f = keepFolder({ name: ' Tournament ', decks: ['a11', 'a11', 'gone'] }); assert.equal(f.name, 'Tournament');
+  assert.deepEqual(yours(all).map(s => [s.key, s.decks.map(d => d.name)]), [['fav', ['Zed']], [f.id, ['Abe']]]); keepFolder(Object.assign({}, f, { name: 'Cup' })); assert.deepEqual(folders().map(x => x.name), ['Cup']); dropFolder(f.id); assert.deepEqual(folders(), []); box.gf_fav = 'broken'; assert.deepEqual(favorites(), []); delete globalThis.localStorage;
+});

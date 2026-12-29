@@ -136,7 +136,7 @@ export function openRoom(R, send, changed, roll) {
   function start(p) {
     if (p !== 0 || R.g) return; const l = R.seats; if (l.length < 2) return no(p, 'You need at least one friend at the table.'); const idle = l.find(x => !x.deck); if (idle) return no(p, idle.name + ' hasn\u2019t chosen a deck yet.');
     R.defs = {}; l.forEach(x => Object.assign(R.defs, x.deck.cards)); past = []; told.clear(); Object.assign(R, { game: R.game + 1, oks: [], key: '', hold: null, ending: false, open: [] });
-    R.g = newGame(l.map(x => ({ name: x.name, kind: 'deck', deck: { commanders: x.deck.commanders, main: x.deck.main } })), { format: R.fmt, life: R.life, seed: roll(4294967295), first: roll(l.length), skipFirstDraw: l.length === 2 }); lobby(); show();
+    R.g = newGame(l.map(x => ({ name: x.name, kind: 'deck', deck: { commanders: x.deck.commanders, main: x.deck.main } })), { format: R.fmt, life: R.life, seed: roll(4294967295), first: roll(l.length), rolled: true, skipFirstDraw: l.length === 2 }); lobby(); show();
   }
   function handle(token, m) {
     const p = seatOf(token); if (p < 0 || !m || typeof m !== 'object') return; const x = R.seats[p];

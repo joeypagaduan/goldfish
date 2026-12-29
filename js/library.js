@@ -25,6 +25,18 @@ export function shelves(own, players) {
 export const isShown = (d, h) => !h.folders.includes(d.shelf.key) && !h.decks.includes(d.id);
 /** The same folders without anything hidden, and without empty ones. */
 export function shown(all, h) { return all.map(s => Object.assign({}, s, { decks: s.decks.filter(d => isShown(d, h)) })).filter(s => s.decks.length); }
+/* ---------- favorites, and folders you make yourself ---------- */
+const read = k => { try { const l = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+export const favorites = () => read('gf_fav'), folders = () => read('gf_folders');
+export function heart(id) { const l = favorites(), on = !l.includes(id); localStorage.setItem('gf_fav', JSON.stringify(on ? l.concat(id) : l.filter(x => x !== id))); return on; }
+/** Saves a folder: { id, name, decks: [deck ids] }. A new one has no id yet. */
+export function keepFolder(f) { const l = folders(), x = { id: f.id || 'm' + Date.now().toString(36), name: f.name.trim().slice(0, 40), decks: [...new Set(f.decks)] }; localStorage.setItem('gf_folders', JSON.stringify(l.some(y => y.id === x.id) ? l.map(y => (y.id === x.id ? x : y)) : l.concat(x))); return x; }
+export const dropFolder = id => localStorage.setItem('gf_folders', JSON.stringify(folders().filter(x => x.id !== id)));
+/** Your favorites and your own folders, as shelves to put before the others. The same deck can be on several. */
+export function yours(list) {
+  const by = new Map(list.flatMap(s => s.decks).map(d => [d.id, d])), pick = ids => ids.map(i => by.get(i)).filter(Boolean).sort(byName), fav = pick(favorites());
+  return (fav.length ? [{ key: 'fav', name: 'Favorites', who: '', decks: fav }] : []).concat(folders().map(f => ({ key: f.id, name: f.name, who: '', mine: f, decks: pick(f.decks) })));
+}
 /** A deck with all its cards, newest version first. An older copy is better than none. */
 export async function open(e, onProgress) {
   if (e.deck && (!e.src || e.src.updatedAt === e.deck.updatedAt)) return e.deck;

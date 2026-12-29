@@ -101,7 +101,7 @@ export function combatResult(s, defs) {
 /**
  * seats: [{ name, kind: 'deck' | 'life', deck: { commanders: [defId], main: [defId] } }]. A 'life' seat has no cards: just totals to attack.
  * A seat with bot: { aggro, inter } is played by bot.js; its deck lists which cards are lands, for a fair opening hand.
- * opts: { format, life, seed, skipFirstDraw, first }
+ * opts: { format, life, seed, skipFirstDraw, first, rolled }. rolled: who goes first was left to the dice
  */
 export function newGame(seats, opts) {
   const s = { v: 1, rng: (opts.seed || 1) | 0, format: opts.format || 'commander', startLife: +opts.life || 40, skipFirstDraw: !!opts.skipFirstDraw,
@@ -120,7 +120,7 @@ export function newGame(seats, opts) {
     for (let k = 0; x.bot && k < 5; k++) { const n = seat.hand.filter(i => x.deck.lands.includes(s.cards[i].d)).length; if (n >= 2 && n <= 5) break; seat.hand.splice(0).forEach(i => { s.cards[i].z = 'library'; seat.library.push(i); }); shuffle(s, seat.library); take(s, p, 7); }
   });
   s.turn.seat = opts.first != null && s.seats[opts.first].kind === 'deck' ? opts.first : Math.max(0, s.seats.findIndex(x => x.kind === 'deck'));
-  return s;
+  if (opts.rolled) { s.rolled = true; log(s, s.turn.seat, 'Won the roll and goes first'); } return s;
 }
 function make(s, def, owner, z) {
   const c = { i: 'c' + s.nextId++, d: def, o: owner, c: owner, z: z, tapped: false, face: 0, down: false, counters: {}, mod: [0, 0], att: null, row: null, token: false, cmd: false };

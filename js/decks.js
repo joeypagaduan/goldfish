@@ -54,28 +54,48 @@ export function fromArchidekt(d) {
   });
   return list;
 }
-/** Pasted text: Archidekt, Moxfield, Arena and plain "1 Sol Ring" lists. */
+/* ---------- pasted lists and files ---------- */
+const HEADS = { commander: /^commanders?( zone)?$/, side: /^(sideboard|companion|side)$/, skip: /^(maybe ?board|considering|about|tokens?|token cards|wish ?list|acquire ?board)$/, main: /^(deck|main ?deck|main ?board|main|creatures?|lands?|basic lands?|nonbasic lands?|instants?|sorcer(y|ies)|instants? (and|&) sorcer(y|ies)|artifacts?|enchantments?|planeswalkers?|battles?|spells|other( spells)?|noncreature( spells)?)$/ };
+/** Rows of a CSV file, with quotes. */
+function csv(text) { const out = [[]]; let v = '', q = false; for (let k = 0; k < text.length; k++) { const c = text[k]; if (q) { if (c === '"' && text[k + 1] === '"') { v += '"'; k++; } else if (c === '"') q = false; else v += c; } else if (c === '"') q = true; else if (c === ',' || c === '\n') { out[out.length - 1].push(v.trim()); v = ''; if (c === '\n') out.push([]); } else if (c !== '\r') v += c; } out[out.length - 1].push(v.trim()); return out; }
+const plain = x => x.replace(/&(amp|quot|apos|lt|gt|#39);/g, (m, k) => ({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', '#39': "'" }[k]));
+/** Lists from Moxfield, Archidekt, TappedOut, Deckstats, MTGGoldfish, ManaBox, Arena, plain "1 Sol Ring" lists, CSV files, Magic Online (.dek) and Cockatrice (.cod). */
 export function fromText(text, name) {
-  const list = { source: 'text', srcId: '', name: name || 'Pasted deck', updatedAt: '', rows: [], side: [] };
-  let section = 'main', blankAfterCards = false;
-  String(text).split(/\r?\n/).forEach(raw => {
-    let l = raw.trim();
-    if (!l) { blankAfterCards = list.rows.length > 0; return; }
-    const head = l.replace(/^\/\/\s*|[:(].*$/g, '').trim().toLowerCase();
-    if (/^(commanders?|deck|main ?deck|mainboard|sideboard|maybeboard|considering|companion|about|tokens)$/.test(head)) { section = /^comm/.test(head) ? 'commander' : /^(side|companion)/.test(head) ? 'side' : /^(maybe|cons|about|tokens)/.test(head) ? 'skip' : 'main'; return; }
-    if (/^(\/\/|#|name )/i.test(l) || section === 'skip') return;
-    let sec = section;
-    if (/^SB:\s*/i.test(l)) { sec = 'side'; l = l.replace(/^SB:\s*/i, ''); }
-    const cats = (l.match(/\[([^\]]*)\]/) || [])[1] || '';
-    l = l.replace(/\s*\[[^\]]*\]/g, '').replace(/\s*\^[^^]*\^/g, '').replace(/\s*\*[A-Z]+\*/gi, '').trim();
-    const m = l.match(/^(?:(\d+)\s*x?\s+)?(.+?)(?:\s+\(([A-Za-z0-9]{2,6})\)(?:\s+(\S+))?)?$/); if (!m) return;
-    if (/\{noDeck\}/i.test(cats)) return;
-    const first = cats.split(',')[0].replace(/\{.*?\}/g, '').trim();
-    if (first === 'Commander') sec = 'commander'; else if (first === 'Sideboard') sec = 'side'; else if (first === 'Maybeboard') return;
-    const row = { qty: Math.min(250, +(m[1] || 1)), name: m[2], commander: sec === 'commander', ident: m[3] && m[4] ? { set: m[3].toLowerCase(), collector_number: m[4] } : { name: m[2].split(/\s*\/\/?\s*/)[0] } };
-    (sec === 'side' ? list.side : list.rows).push(row);
+  text = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'); const list = { source: 'text', srcId: '', name: name || '', updatedAt: '', rows: [], side: [] }, done = () => { list.name = list.name || 'Pasted deck'; return list; };
+  const row = (qty, n, sec, ident) => { n = n.trim(); if (!n || sec === 'skip') return; const r = { qty: Math.max(1, Math.min(250, +qty || 1)), name: n, commander: sec === 'commander', ident: ident || { name: n.split(/\s*\/\/?\s*/)[0] } }; (sec === 'side' ? list.side : list.rows).push(r); return r; };
+  if (/^\s*https?:\/\/\S+\s*$/.test(text)) throw new Error('That\u2019s a link. Open the deck there, choose Export, and paste the list of cards.');
+  if (/^\s*<(\?xml|deck|cockatrice)/i.test(text)) { // Magic Online and Cockatrice files
+    const at = (t, k) => plain((t.match(new RegExp('\\b' + k + '="([^"]*)"', 'i')) || [])[1] || ''); let zone = 'main'; if (!list.name) list.name = plain((text.match(/<deckname>([^<]*)</i) || [])[1] || '');
+    for (const t of text.match(/<(zone|card|cards)\b[^>]*>/gi) || []) { if (/^<zone/i.test(t)) zone = at(t, 'name'); else if (/^<cards/i.test(t)) row(at(t, 'Quantity'), at(t, 'Name'), /true/i.test(at(t, 'Sideboard')) ? 'side' : 'main'); else row(at(t, 'number'), at(t, 'name'), /side/i.test(zone) ? 'side' : /token/i.test(zone) ? 'skip' : 'main'); } return done();
+  }
+  const top = text.trimStart().split('\n')[0]; if (/,/.test(top) && /(^|,)"?(card ?)?name"?(,|$)/i.test(top)) { // a spreadsheet with a heading row
+    const [h, ...l] = csv(text.trim()), col = re => h.findIndex(x => re.test(x)), n = col(/^(card ?)?name$/i), q = col(/^(count|quantity|qty|amount)$/i), id = col(/scryfall ?id/i), c = col(/^(categor(y|ies)|board|section|zone|type)$/i);
+    l.forEach(r => { if (!r[n]) return; const cat = String(r[c] || '').split(/[,;]/)[0].trim().toLowerCase(), sec = /^commander/.test(cat) ? 'commander' : /^side/.test(cat) ? 'side' : /^(maybe|token|consider)/.test(cat) ? 'skip' : 'main'; row(q < 0 ? 1 : r[q], r[n], sec, /^[0-9a-f-]{36}$/.test(r[id] || '') ? { id: r[id] } : null); }); return done();
+  }
+  let section = 'main', block = 0, fresh = true;
+  text.split('\n').forEach(raw => {
+    let l = raw.trim(); if (!l) { fresh = true; return; } const m0 = l.match(/^(?:\/\/\s*)?name[: ]\s*(.+)$/i); if (m0 && !/^\d/.test(l) && !list.rows.length) { if (!list.name) list.name = m0[1].trim(); return; }
+    const head = l.replace(/^(\/\/|#+)\s*/, '').replace(/^\[(.*)\]$/, '$1').replace(/[:(\u2013-]\s*\d*\)?\s*$|\s*\(\d+\)\s*:?$/, '').replace(/:$/, '').trim().toLowerCase(), h = !/^\d/.test(l) && Object.keys(HEADS).find(k => HEADS[k].test(head)); if (h) { section = h; fresh = true; return; }
+    if (/^\D.*\(\d{1,3}\)$/.test(l)) { section = 'main'; return; } // a heading someone made, with its count
+    if (/^(\/\/|#)/.test(l)) { if (/^\/\/\s*\S/.test(l) && section !== 'side') section = 'main'; return; } if (section === 'skip') return; // any other heading, such as Ramp
+    let sec = section; if (/^SB:\s*/i.test(l)) { sec = 'side'; l = l.replace(/^SB:\s*/i, ''); } if (/\*CMDR\*|#\s*!?commander\b/i.test(l)) sec = 'commander'; // TappedOut and Deckstats
+    l = l.replace(/\s+#.*$/, '').replace(/\s*\^[^^]*\^/g, '').replace(/\s*\*[^*]{1,14}\*/g, '').replace(/\s*<[^>]*>/g, ''); const lead = l.match(/^(\d+\s*x?\s+)\[([A-Za-z0-9]{2,6})(?:#([^\]]+))?\]\s*(.+)$/); if (lead) l = lead[1] + lead[4] + (lead[3] ? ' (' + lead[2] + ') ' + lead[3] : '');
+    const cats = (l.match(/\[([^\]]*)\]/) || [])[1] || ''; l = l.replace(/\s*\[[^\]]*\]/g, '').replace(/\s*\((F|foil|etched)\)\s*$/i, '').trim(); if (/\{noDeck\}/i.test(cats)) return;
+    const first = cats.split(',')[0].replace(/\{.*?\}/g, '').trim(); if (first === 'Commander') sec = 'commander'; else if (first === 'Sideboard') sec = 'side'; else if (first === 'Maybeboard') return;
+    const late = l.match(/^(\D.*?)\s+x\s?(\d+)$/i); if (late) l = late[2] + ' ' + late[1]; const m = l.match(/^(?:(\d+)\s*x?\s+)?(.+?)(?:\s+\(([A-Za-z0-9]{2,6})\)(?:\s+(\S+))?(?:\s+(?:F|E|foil))?)?$/); if (!m) return;
+    if (fresh) { block++; fresh = false; } const r = row(m[1], m[2], sec, m[3] && m[4] ? { set: m[3].toLowerCase(), collector_number: m[4] } : null); if (r) r.block = block;
   });
-  return list;
+  return done();
+}
+/** Whether a card can lead a Commander deck. */
+export const canLead = c => (/Legendary/.test(c.type) && /Creature|Vehicle|Spacecraft/.test(c.type) && c.p != null) || /can be your commander/i.test(c.text || '');
+/** Makes a card of the deck its commander. */
+export function crown(d, id) { const k = d.main.indexOf(id), s = d.side.indexOf(id); if (k >= 0) d.main.splice(k, 1); else if (s >= 0) d.side.splice(s, 1); else return; d.commanders.push(id); }
+/** A Commander-sized list without a commander: who it could be, and the likeliest. A card on its own at the top or bottom usually is. */
+function whoLeads(deck, list, idOf) {
+  const total = deck.main.length + deck.side.length; if (deck.commanders.length || total < 98 || total > 115) return; const all = list.rows.concat(list.side).filter(r => idOf(r) && canLead(deck.cards[idOf(r)])); if (!all.length) return;
+  const size = {}; list.rows.concat(list.side).forEach(r => { size[r.block] = (size[r.block] || 0) + r.qty; }); const alone = all.filter(r => list.side.includes(r) ? list.side.length < 3 : r.block && size[r.block] < 3), firstRow = list.rows[0] && all.includes(list.rows[0]) ? list.rows[0] : null, best = alone[0] || firstRow;
+  deck.maybe = [...new Set((best ? [best] : []).concat(all).map(idOf))]; if (best) deck.guess = idOf(best);
 }
 const front = n => String(n || '').toLowerCase().split(/\s*\/\/?\s*/)[0];
 const keyOf = i => i.id || (i.set ? i.set + '|' + i.collector_number : front(i.name));
@@ -98,6 +118,7 @@ export async function build(list, onProgress) {
     for (let k = 0; k < r.qty; k++) (r.commander ? deck.commanders : side ? deck.side : deck.main).push(d.id);
   });
   fill(list.rows, false); fill(list.side, true);
+  if (list.source === 'text') whoLeads(deck, list, r => (hit(r) || by[front(r.name)] || {}).id);
   const toks = {}; Object.values(deck.cards).forEach(c => (c.tokens || []).forEach(t => { toks[t] = { id: t }; }));
   deck.tokens = [];
   if (Object.keys(toks).length) {
