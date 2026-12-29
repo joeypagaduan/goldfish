@@ -105,8 +105,8 @@ function tick() {
 }
 function fade() { const c = audio(); if (main && c) main.gain.setTargetAtTime(level * (Date.now() < dip ? .12 : 1), c.currentTime, .12); }
 function sync() { if (!level) { fade(); stop(); return; } fade(); if (audio() && playing() !== wanted()) start(wanted()); }
-/** 0 off, 1 quiet, 2 normal, 3 loud. tune: which one plays at the table, or 'mix'. */
-export function setMusic(v, tune) { level = [0, .1, .2, .42][v] || 0; choice = tune; sync(); }
+/** v: from 0, off, to 1. tune: which one plays at the table, or 'mix'. */
+export function setMusic(v, tune) { level = v * .42; choice = tune; sync(); }
 /** 'home', 'table', or 'danger' when your life is low. */
 export function setScene(s) { scene = s; sync(); }
 /** Plays a tune straight away, to hear what it's like. It lasts until you go somewhere else. */

@@ -4,7 +4,7 @@ import { newGame, reduce, drawWaiting, combatResult, isHuman, isCreature, has, c
 import { think, counterFor, weakest } from './bot.js';
 import { searchCards } from './cards.js';
 import { setKv } from './decks.js';
-import { opt, keepOpts, openSettings } from './settings.js';
+import { opt, keepOpts, openSettings, optionChanged, mixer, speaker, mute } from './settings.js';
 import { temper, driven, goaded } from './icons.js';
 import { answer, noBlocks, mostX } from './answers.js';
 import { ways, xOf, parse, aimed, auraOf, startsWith, abilities } from './spells.js';
@@ -38,8 +38,9 @@ export function openTable(game, onLeave) {
   me = Math.max(0, st().seats.findIndex(s => s.kind === 'deck' && !s.kept)); if (st().started) me = isHuman(st().seats[st().turn.seat]) ? st().turn.seat : st().seats.findIndex(isHuman);
   if (!G.toks) G.toks = []; flash = null; marked = []; due = [];
   connect({ state: st, defs: () => G.defs, el: i => { const e = els[i]; return e && e.isConnected ? e : null; }, color: p => mat(p)[2], name: w => (/^p\d/.test(w) ? st().seats[+w.slice(1)].name : f(card(w)).name), copy: i => { const e = cardEl(i, true); e.onmouseenter = () => preview(i); return e; } }, arrows);
-  app.onsubmit = null; app.onclick = click;
-  app.innerHTML = '<div class="table"><div class="top" id="tp"></div><aside class="side"><div class="preview" id="pv"><p>Point at a card to see it here.<br><br>Right-click for everything you can do.</p></div><div class="cardtext" id="pt"></div><div class="log" id="lg" aria-label="Game log"></div></aside><section class="mid" id="md"><div class="others" id="ot"></div><div id="ft" hidden></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside></div>';
+  app.onsubmit = null; app.onclick = click; app.onchange = e => { optionChanged(e.target); };
+  app.innerHTML = '<div class="table"><div class="top" id="tp"></div><aside class="side"><div class="preview" id="pv"><p>Point at a card to see it here.<br><br>Right-click for everything you can do.</p></div><div class="cardtext" id="pt"></div><div class="log" id="lg" aria-label="Game log"></div><details class="snd"' + (opt.mixer ? ' open' : '') + '><summary>Sound</summary>' + mixer() + '</details></aside><section class="mid" id="md"><div class="others" id="ot"></div><div id="ft" hidden></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside></div>';
+  $('.snd').ontoggle = e => { if (e.target.open !== opt.mixer) { opt.mixer = e.target.open; keepOpts(); } };
   save();
   tense = false; mood_music(); render(); if (!st().started) { sound('shuffle'); opening(); } else plan();
 }
@@ -112,9 +113,6 @@ function asking() {
 }
 const allow = no => { const a = coming && coming.ask && coming.act; if (a) { held = false; act(no ? Object.assign({}, a, { fx: [] }) : a); } };
 const hold = v => { held = v; plan(); };
-const silent = () => opt.hush || !(opt.snd || opt.mus);
-const speaker = () => '<button class="icon" data-do="mute" title="' + (silent() ? 'Turn sound on' : 'Mute music and sound') + '" aria-label="' + (silent() ? 'Turn sound on' : 'Mute music and sound') + '">' + svg('M4 9.5v5h3.500l5 4v-13l-5 4z' + (silent() ? 'M16.500 9.500l5 5M21.500 9.500l-5 5' : 'M16 9.200a4 4 0 010 5.600M18.700 6.500a8 8 0 010 11')) + '</button>';
-const mute = () => { if (silent()) { opt.hush = false; if (!opt.snd && !opt.mus) opt.snd = opt.mus = 2; } else opt.hush = true; keepOpts(); sound('turn'); const b = $('[data-do=mute]'); if (b) b.outerHTML = speaker(); };
 /** The battle theme starts when your life is a quarter of what it was, and stops once you're back above a third. */
 let tense = false;
 function mood_music() { const s = st(), S = s.seats[me], k = S.life / s.startLife; tense = s.started && !S.lost && S.life > 0 && k <= (tense ? .34 : .25); setScene(tense ? 'danger' : 'table'); }
@@ -338,7 +336,7 @@ function render() {
   if (from && dropped) dropped.ids.forEach(i => { const f = from.get(i); if (f) Object.assign(f, dropped.at); }); dropped = null;
   $('.table').style.cssText = tint(me); if (s.started) led();
   $('#tp').innerHTML = '<button class="plain" data-do="home">' + svg('M15 5l-7 7 7 7') + 'Decks</button><div class="turn" style="' + tint(T.seat) + '"><b>' + (s.started ? 'Turn ' + T.n : 'Opening hands') + '</b>' + (s.started && decks > 1 ? '<span>' + esc(s.seats[T.seat].name) + '</span>' : '') + '</div><div class="phases">' + PHASES.map(x => '<button data-do="phase" data-v="' + x[0] + '" class="' + (x[0] === T.phase ? 'on' : '') + '"' + (x[0] === T.phase ? ' aria-current="step"' : '') + '>' + x[1] + '</button>').join('') + '</div>' +
-    '<button class="icon" data-do="undo"' + (past.length ? '' : ' disabled') + ' title="Undo (Ctrl+Z)" aria-label="Undo">' + svg('M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3') + '</button><button class="icon" data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Redo (Ctrl+Y)" aria-label="Redo">' + svg('M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3') + '</button>' + speaker() + '<button class="plain" data-do="dice" title="Dice and coins (R rolls a d20)">Dice</button><button class="plain" data-do="tokens" title="W">Tokens</button><button class="plain" data-do="more">More</button><button class="plain" data-do="leave">Quit</button><button class="go" id="nx" data-do="next">Next turn</button>'; mood();
+    '<button class="icon" data-do="undo"' + (past.length ? '' : ' disabled') + ' title="Undo (Ctrl+Z)" aria-label="Undo">' + svg('M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3') + '</button><button class="icon" data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Redo (Ctrl+Y)" aria-label="Redo">' + svg('M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3') + '</button>' + speaker('icon') + '<button class="plain" data-do="dice" title="Dice and coins (R rolls a d20)">Dice</button><button class="plain" data-do="tokens" title="W">Tokens</button><button class="plain" data-do="more">More</button><button class="plain" data-do="leave">Quit</button><button class="go" id="nx" data-do="next">Next turn</button>'; mood();
   const o = $('#ot'), others = s.seats.map((x, p) => p).filter(p => p !== me); if (T.seat !== me || T.phase !== 'combat') atk = null; o.className = 'others' + (others.some(p => s.seats[p].kind === 'deck') ? ' boards' : ''); o.hidden = !others.length;
   const myCmds = Object.values(s.cards).filter(c => c.cmd && c.o === me);
   o.replaceChildren(...others.map(p => {

@@ -83,8 +83,8 @@ const MIX = { slide: 2, draw: 1.900, shuffle: 2.600, tap: 1.500, untap: 1.700, c
 export function render(c, out, name, t) { const v = c.createGain(); v.gain.value = MIX[name] || 1; v.connect(out); SOUNDS[name]({ c: c, out: v }, t); }
 
 let ctx = null, main = null, level = 0; const last = {};
-/** 0 off, 1 quiet, 2 normal, 3 loud. */
-export function setVolume(v) { level = [0, .22, .5, 1][v] || 0; if (main) main.gain.value = level; }
+/** v: from 0, off, to 1. */
+export function setVolume(v) { level = v; if (main) main.gain.value = level; }
 /** The audio clock everything shares, or null: browsers stay silent until the first click. */
 export function audio() {
   if (typeof window === 'undefined' || !window.AudioContext || (!ctx && navigator.userActivation && !navigator.userActivation.hasBeenActive)) return null;
