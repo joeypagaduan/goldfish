@@ -2,10 +2,13 @@
 import { lookup, trim } from './cards.js';
 
 /* ---------- storage (IndexedDB: a hundred decks is more than localStorage holds) ---------- */
-let dbp;
+let dbp, name = 'goldfish';
+/** Everyone who signs in on this computer has a store of their own. */
+export function useStore(n) { name = n; dbp = null; }
+export async function eraseStore() { (await db()).close(); dbp = null; await Promise.all([name, 'goldfish'].map(n => new Promise(ok => { const r = indexedDB.deleteDatabase(n); r.onsuccess = r.onerror = r.onblocked = ok; }))); }
 function db() {
   return dbp || (dbp = new Promise((ok, no) => {
-    const r = indexedDB.open('goldfish', 1);
+    const r = indexedDB.open(name, 1);
     r.onupgradeneeded = () => { r.result.createObjectStore('decks', { keyPath: 'id' }); r.result.createObjectStore('kv'); };
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   }));
@@ -15,19 +18,25 @@ async function tx(store, mode, fn) {
   return new Promise((ok, no) => { const t = d.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => ok(q && q.result); t.onerror = t.onabort = () => no(t.error); });
 }
 export const allDecks = async () => (await tx('decks', 'readonly', s => s.getAll())).sort((a, b) => a.name.localeCompare(b.name));
-export const saveDeck = d => tx('decks', 'readwrite', s => s.put(d));
-export const deleteDeck = id => tx('decks', 'readwrite', s => s.delete(id));
+export const putDeck = d => tx('decks', 'readwrite', s => s.put(d)), dropDeck = id => tx('decks', 'readwrite', s => s.delete(id));
 export const getKv = k => tx('kv', 'readonly', s => s.get(k));
 export const setKv = (k, v) => tx('kv', 'readwrite', s => (v == null ? s.delete(k) : s.put(v, k)));
+/** Filled in by account.js. deck(id): one of your Archidekt decks. changed(): decks you added or removed are waiting to be saved online. */
+export const source = { deck: null, changed: () => {} };
+const waiting = async (id, what) => { await setKv('todo', Object.assign((await getKv('todo')) || {}, { [id]: what })); source.changed(); };
+/** Adding and removing your own decks, here and online. */
+export const saveDeck = async d => { await putDeck(d); await waiting(d.id, 'put'); }, deleteDeck = async id => { await dropDeck(id); await waiting(id, 'del'); };
+/** What this browser had before there were accounts. Copies of Archidekt decks are left out: they come from Archidekt. */
+export async function fromBefore() {
+  const now = name; try { useStore('goldfish'); const x = { decks: (await allDecks()).filter(d => !/^a\d+$/.test(d.id)), game: await getKv('game'), room: await getKv('room') }; (await db()).close(); return x; } finally { useStore(now); }
+}
+export async function adopt(x) { for (const d of x.decks) await saveDeck(d); if (x.game) await setKv('game', x.game); if (x.room) await setKv('room', x.room); }
 
 /* ---------- Archidekt ---------- */
-// GitHub copies the decks of everyone in archidekt.json into data/ every few hours (scripts/fetch-decks.mjs).
 const data = async p => { const r = await fetch('data/' + p, { cache: 'no-cache' }); if (!r.ok) throw new Error('Couldn\u2019t load that deck. Try again in a minute.'); return r.json(); };
-/** { fetchedAt, players: [{ name, decks: [{ id, name, updatedAt }] }] } */
-export const archidektIndex = () => data('index.json').catch(() => ({ players: [] }));
 /** Official Commander precons, newest first: [{ id, name, set, released, cmd, n, updatedAt }] (scripts/fetch-precons.mjs) */
 export const preconIndex = () => data('precons.json').then(d => d.decks, () => []);
-export async function loadArchidekt(id, onProgress) { return build(fromArchidekt(await data((/^p-/.test(id) ? 'precons/' : 'decks/') + id + '.json')), onProgress); }
+export async function loadArchidekt(id, onProgress) { return build(fromArchidekt(await (/^p-/.test(id) ? data('precons/' + id + '.json') : source.deck(id))), onProgress); }
 
 /** A deck an opponent uses without it being added to this browser's decks. Kept, so the next game starts quickly. */
 export async function borrow(d, onProgress) {

@@ -31,8 +31,9 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
 - `js/library.js` every deck by Archidekt folder, and which are hidden; `js/icons.js` the badges for how opponents play
 - `js/settings.js` game options, features, sharing and about; `js/art.js` the opening screen's cartoon; `js/config.js` the version, link and credit
+- `js/account.js` signing in, and what's kept online; `firestore.rules` who can read it
 - `js/decks.js` Archidekt and pasted lists, saved in the browser (IndexedDB); `js/cards.js` Scryfall
-- `scripts/fetch-decks.mjs` copies decks from Archidekt, and `scripts/fetch-precons.mjs` official Commander precons from MTGJSON, both run by GitHub
+- `scripts/sync-decks.mjs` copies people's Archidekt decks into their accounts, and `scripts/fetch-precons.mjs` official Commander precons from MTGJSON, both run by GitHub
 
 ## Live games
 There is no server. The host's browser runs the game and the others connect to it directly (WebRTC). [PeerJS](https://peerjs.com) (MIT License, kept in `js/vendor/`) and its free public service introduce the browsers to each other, and can pass messages along when two of them can't connect directly.
@@ -42,11 +43,18 @@ There is no server. The host's browser runs the game and the others connect to i
 - Voice chat connects each pair of players directly, with the table introducing them, so only people with a seat can join. Nothing is recorded, and the microphone is on only between joining and leaving. The sound is encrypted between the two browsers, also when it's passed along.
 - To use your own PeerJS server, set `gf_broker` in localStorage to its options, such as `{"host":"example.com","port":443,"path":"/","secure":true}`.
 
-## Decks from Archidekt
-Archidekt doesn't let other websites read decks directly, so GitHub does it: `.github/workflows/publish.yml` copies the public decks of everyone in `archidekt.json` and publishes them with the app. It runs every six hours, on every push, and on demand (Actions > Publish > Run workflow).
+## Accounts
+People sign in with Google (Firebase Authentication), and their decks and settings are kept in Firestore under their own account. `firestore.rules` lets each person read and write only their own; whoever owns the Firebase project can see everything in its console. Games in progress stay in the browser. The values in `js/config.js` identify the project and aren't secret.
 
-- `players`: Archidekt usernames. Example: `["someone", "someone-else"]`
-- `decks`: links to single decks, for unlisted ones. This repo and the site are public, so anything listed here is too.
+Firestore: `users/{uid}` (Archidekt username, settings, which decks were added), `own/` (decks they added) and `archidekt/` (copies of their Archidekt decks, plus `index`).
+
+- Publish the rules after changing them: `firebase deploy --only firestore:rules --project goldfish-b49fc`
+- Test locally: `firebase emulators:start --project demo-goldfish`, and set `gf_emulator` to `1` in the browser's localStorage. For a local run of the page, `localhost` has to be an authorized domain in Firebase.
+
+## Decks from Archidekt
+Archidekt doesn't let other websites read decks directly, so GitHub does it: `.github/workflows/decks.yml` runs `scripts/sync-decks.mjs` every 15 minutes. New usernames are handled right away, everyone else every six hours, and only decks that changed are fetched. Only public decks can be copied, and nothing is published with the site.
+
+It needs a repository secret, `FIREBASE_KEY`: the whole contents of a private key file from the Firebase console (Project settings > Service accounts). Never commit that file.
 
 GitHub pauses scheduled runs after 60 days without a commit; the Actions page has a button to turn them back on.
 

@@ -1,0 +1,24 @@
+rules_version = '2';
+// Everyone who signs in has their own corner, and nobody else can read or write it.
+// users/{uid}: their Archidekt username, settings, and which decks they added. own/: those decks. archidekt/: copies of their Archidekt decks, written only by GitHub (scripts/sync-decks.mjs).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      function mine() { return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com'; }
+      function fine(d) {
+        return d.keys().hasOnly(['archidekt', 'asked', 'prefs', 'own'])
+          && (!('archidekt' in d) || (d.archidekt is string && d.archidekt.size() <= 60))
+          && (!('asked' in d) || d.asked == request.time || (resource != null && d.asked == resource.data.get('asked', null)))
+          && (!('prefs' in d) || (d.prefs is string && d.prefs.size() < 100000))
+          && (!('own' in d) || (d.own is map && d.own.size() <= 300));
+      }
+      allow get, delete: if mine();
+      allow create, update: if mine() && fine(request.resource.data);
+      match /own/{deck} {
+        allow get, delete: if mine();
+        allow create, update: if mine() && request.resource.data.keys().hasOnly(['savedAt', 'json']) && request.resource.data.savedAt is number && request.resource.data.json is string && request.resource.data.json.size() < 900000;
+      }
+      match /archidekt/{deck} { allow read, delete: if mine(); }
+    }
+  }
+}

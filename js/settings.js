@@ -5,7 +5,8 @@ import { TUNES, setMusic, sample } from './music.js';
 import { APP_VERSION, APP_URL, MAKER } from './config.js';
 
 /** Game options. The table reads these as it plays. */
-export const opt = Object.assign({ stopAtUpkeep: false, stackAll: false, manualDraw: false, mine: false, auto: true, show: 2, zoom: 1, pace: 1, tune: 'mix', trig: 2, ends: false, hush: false, mixer: true, fxOn: true, bgOn: true, bgLive: false }, JSON.parse(localStorage.getItem('gf_opts') || '{}'));
+const START = { stopAtUpkeep: false, stackAll: false, manualDraw: false, mine: false, auto: true, show: 2, zoom: 1, pace: 1, tune: 'mix', trig: 2, ends: false, hush: false, mixer: true, fxOn: true, bgOn: true, bgLive: false };
+export const opt = Object.assign({}, START, JSON.parse(localStorage.getItem('gf_opts') || '{}'));
 /** Volumes from 0 to 100. Before 0.10 there were four steps, 0 to 3. */
 opt.vol = Object.assign({ main: 100, fx: 70, bg: 70, talk: 100 }, opt.vol || Object.fromEntries([['fx', opt.snd], ['bg', opt.mus]].filter(x => x[1] != null).map(([k, v]) => [k, [0, 45, 70, 100][v]]))); delete opt.snd; delete opt.mus;
 /** Effects and music can each be off. Music has a setting of its own for games with friends, where it starts off so you can talk. */
@@ -19,6 +20,8 @@ export const talk = { on: false, gain: () => gain('talk'), changed: () => {} };
 export const keepOpts = () => { localStorage.setItem('gf_opts', JSON.stringify(opt)); loud(); };
 /** Nothing can be heard: muted, or turned all the way down. */
 export const silent = () => opt.hush || !opt.vol.main || !((isOn('fx') && opt.vol.fx) || (isOn('bg') && opt.vol.bg) || (talk.on && opt.vol.talk));
+/** Your settings have arrived from another computer, or someone else has signed in. */
+export function reloadOpts() { const o = JSON.parse(localStorage.getItem('gf_opts') || '{}'); Object.assign(opt, START, o, { vol: Object.assign({ main: 100, fx: 70, bg: 70, talk: 100 }, o.vol) }); loud(); }
 loud();
 
 /* ---------- the volume sliders: in settings and beside the game, always showing the same ---------- */
@@ -40,7 +43,8 @@ const TICKS = [['ends', 'Ask me before each turn ends', 'With friends: when you 
 const FEATURES = [
   ['Live games with friends', 'Send a link, choose decks and play, two to four at a table. Hands stay hidden, spells wait for everyone, and if someone drops out their seat is kept.'],
   ['Voice chat', 'Talk to everyone at a live table with your microphone. A light by each name shows who\u2019s speaking, and I mutes you.'],
-  ['Your Archidekt decks', 'Public decks appear on their own, in your folders, and update every six hours. Hide the folders you don\u2019t want to see. You can also paste a decklist.'],
+  ['Your Archidekt decks', 'Type your Archidekt username once. Your public decks appear in their folders and stay up to date. Hide the folders you don\u2019t want to see. You can also paste a decklist.'],
+  ['Your own account', 'Sign in with Google, and your decks and settings are there on any computer. Other players can\u2019t see your decks unless you play them.'],
   ['Opponents that play back', 'Up to three, each piloting a real deck with its commander. They attack, block, counter your spells and remove your cards. A shield, scales or a flame by their name shows how boldly they play.'],
   ['Time to respond', 'The game waits for you on their spells and attacks. Counter it, block it, or let it happen. With nothing to respond with, it carries on for you.'],
   ['Aim your spells', 'Choose what a spell or ability targets, see the arrow, and set X. Common effects then happen for you, and the game tells you what\u2019s left to do.'],
@@ -53,14 +57,14 @@ const FEATURES = [
   ['Commander precons', 'Play against any official precon, or let an opponent pick one at random. You can play them yourself too.'],
   ['The full table', 'Mulligans, the stack, tokens, counters, attachments, dice, and commander tax and damage.'],
   ['Dice and counters', 'Counters are little dice you can click. Roll a die or flip a coin, and it\u2019s thrown across the table.'],
-  ['Undo', 'Take back any move, as far back as you like. Your game is saved, so you can close the page and resume later.'],
+  ['Undo', 'Take back any move, as far back as you like. Your game is saved in this browser, so you can close the page and resume later.'],
   ['Shortcuts', 'Nearly everything has a key. Press ? during a game to see them.'],
 ];
 const PAGES = {
   Options: () => '<label>Triggers on your cards<select id="trig">' + ['Off', 'Ask me about each one', 'Do the simple ones for me'].map((n, k) => '<option value="' + k + '"' + (k === opt.trig ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label><label>Opponent speed<select id="pace">' + ['Slow', 'Normal', 'Fast'].map((n, k) => '<option value="' + k + '"' + (k === opt.pace ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label><label>Show played cards big<select id="show">' + ['Off', 'Spells only', 'Spells and lands'].map((n, k) => '<option value="' + k + '"' + (k === opt.show ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label><label>Enlarge the card I point at<select id="zoom">' + ['Off', 'While I hold Z', 'Always'].map((n, k) => '<option value="' + k + '"' + (k === opt.zoom ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' + TICKS.map(([k, n, why]) => '<label class="tick opt"><input type="checkbox" data-opt="' + k + '"' + (opt[k] ? ' checked' : '') + '><span>' + n + '<small>' + why + '</small></span></label>').join(''),
   Sound: () => mixer() + '<p class="soft">Main turns everything up or down. FX is cards, combat and dice. Background is the music. Voices is your friends, in voice chat. Use the switches to turn FX or music off.</p><label class="tick opt"><input type="checkbox" data-opt="bgLive"' + (opt.bgLive ? ' checked' : '') + '><span>Music when playing with friends<small>Off to start with, so you can hear each other.</small></span></label><label>Music at the table<select id="tune"><option value="mix">A mix of all three</option>' + Object.entries(TUNES).filter(x => x[1].scene === 'table').map(([k, t]) => '<option value="' + k + '"' + (k === opt.tune ? ' selected' : '') + '>' + t.name + ' (' + t.era + ')</option>').join('') + '</select></label>',
   Features: () => '<dl>' + FEATURES.map(([n, t]) => '<dt>' + n + '</dt><dd>' + t + '</dd>').join('') + '</dl>',
-  Share: () => '<p>Send this link to anyone who plays. It opens in a web browser on a computer, with nothing to install and no account.</p><div class="link"><input id="url" readonly aria-label="Link to Goldfish" value="' + esc(APP_URL) + '"><button class="go" data-do="copy">Copy link</button></div>' + (navigator.share ? '<div><button data-do="send">Share another way\u2026</button></div>' : '') + '<p class="soft">To play against someone, host a table on the Friends tab and send them that link instead.</p><p class="soft">Friends see the same Archidekt decks you do. Games, options and pasted decks stay in each person\u2019s own browser.</p>',
+  Share: () => '<p>Send this link to anyone who plays. It opens in a web browser on a computer, with nothing to install. They sign in with Google and add their own decks.</p><div class="link"><input id="url" readonly aria-label="Link to Goldfish" value="' + esc(APP_URL) + '"><button class="go" data-do="copy">Copy link</button></div>' + (navigator.share ? '<div><button data-do="send">Share another way\u2026</button></div>' : '') + '<p class="soft">To play against someone, host a table on the Friends tab and send them that link instead.</p><p class="soft">Friends don\u2019t see your decks, and you don\u2019t see theirs.</p>',
   About: () => '<p class="name">gold<i>fish</i></p><p>Goldfishing is playing a deck against nobody to see how it runs. This goldfish plays back.</p><p>Created by <b>' + esc(MAKER) + '</b><br><span class="soft">Version ' + APP_VERSION + '</span></p><p class="soft">Card data and images come from Scryfall, decks from Archidekt, precon decklists from MTGJSON. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</p>',
 };
 /** One page of settings, for the home screen. */

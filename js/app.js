@@ -1,6 +1,7 @@
 // Home: tabs for playing, adding decks and settings, and setting up a game.
 import { $, esc, toast, modal, closeModal } from './ui.js';
 import * as D from './decks.js';
+import * as A from './account.js';
 import { FORMATS, newGame } from './engine.js';
 import { botSeat } from './bot.js';
 import { openTable } from './table.js';
@@ -15,6 +16,13 @@ import { APP_VERSION, MAKER } from './config.js';
 const app = $('#app');
 let decks = [], index = { players: [] }, precons = [], busy = '', saved = null, find = '', tab = 'play', chip = '', all = []; // all: every folder of decks, hidden ones too
 
+/** For anyone who isn't signed in yet. */
+function door(note) {
+  setScene('home'); app.onsubmit = app.onchange = app.oninput = null; app.innerHTML = '<div class="splash"><div class="say"><h1>gold<i>fish</i></h1><p>' + (invited() ? 'A friend has invited you to their table. Sign in to join.' : 'Playtest your Magic decks against opponents that play back.') + '</p><div class="row"><button class="go" data-do="signin">Sign in with Google</button></div><p class="fine" role="status">' + esc(note || 'Your decks and settings are kept with your account. Other players can\u2019t see them.') + '</p><p class="by">Created by <b>' + esc(MAKER) + '</b></p></div>' + SCENE + '</div>'; $('.go', app).focus({ focusVisible: false });
+  app.onclick = async e => { const b = e.target.closest('[data-do=signin]'); if (!b) return; b.disabled = true; try { await A.begin(); if (await A.signIn()) { b.textContent = 'Getting your decks\u2026'; return await inside(); } b.disabled = false; } catch (x) { door(/^(Your browser|Couldn|Google)/.test(x.message) ? x.message : 'Couldn\u2019t reach the sign-in service. Check your connection and try again.'); } };
+}
+/** Signed in: open your own storage, then the opening screen or a friend's table. */
+async function inside() { await A.enter(); if (invited()) await arrive(); else await opening(); }
 /** The opening screen. Decks load behind it. */
 async function opening() {
   const ready = load(); ready.catch(() => {}); const g = await D.getKv('game');
@@ -26,7 +34,7 @@ async function opening() {
     app.querySelectorAll('.splash button').forEach(x => { x.disabled = true; }); try { await ready; if (b.dataset.do === 'friends' && seated()) return back(); go(/^(settings|friends)$/.test(b.dataset.do) ? b.dataset.do : 'play'); } catch (x) { broken(x); }
   };
 }
-async function load() { [decks, saved, index, precons] = await Promise.all([D.allDecks(), D.getKv('game'), D.archidektIndex(), D.preconIndex()]); all = shelves(decks, index.players); }
+async function load() { [decks, saved, index, precons] = await Promise.all([D.allDecks(), D.getKv('game'), A.archidekt(), D.preconIndex()]); all = shelves(decks, index.players); }
 /** Back from a game: to the decks, or to the opening screen. */
 async function home(to) {
   if (to === 'main') { document.title = 'Goldfish'; scrollTo(0, 0); return opening().catch(broken); }
@@ -37,7 +45,7 @@ const TABS = [['play', 'Play'], ['friends', 'Friends'], ['add', 'Add decks'], ['
 const FOOT = '<footer>Goldfish ' + APP_VERSION + ', created by ' + esc(MAKER) + '. Card data and images come from Scryfall, decks from Archidekt, precon decklists from MTGJSON. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</footer>';
 const every = () => all.flatMap(s => s.decks), cmdOf = d => d.cmd.map(n => n.split(' // ')[0]).join(' + '), count = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 const pic = (url, name) => (url ? '<img src="' + esc(url) + '" alt="" loading="lazy" decoding="async">' : '<i class="blank" aria-hidden="true">' + esc(name[0] || '?') + '</i>');
-function go(t) { setScene('home'); tab = t; find = ''; draw(); scrollTo(0, 0); }
+function go(t) { setScene('home'); tab = t; find = ''; draw(); scrollTo(0, 0); watch(); }
 const VIEWS = { play: playTab, friends: friendsTab, add: addTab, settings: settingsTab };
 function draw() {
   const title = TABS.find(x => x[0] === tab)[1];
@@ -54,7 +62,7 @@ function playTab() {
   return (saved ? '<div class="resume"><div><b>Game in progress</b><div class="soft">Turn ' + saved.state.turn.n + ' \u00b7 ' + esc(saved.state.seats.map(s => s.name).join(' vs. ')) + '</div></div><button class="go" data-do="resume">Resume</button></div>' : '') +
     (n ? '<div class="tools"><h2>Pick your deck</h2><input id="dq" type="search" autocomplete="off" placeholder="Find a deck or commander" aria-label="Find a deck or commander" value="' + esc(find) + '"></div>' + (l.length > 1 ? '<div class="chipbar" role="group" aria-label="Folder">' + [['', 'All', n]].concat(l.map(s => [s.key, s.name + (s.who ? ' (' + s.who + ')' : ''), s.decks.length])).map(([k, t, c]) => '<button data-do="chip" data-k="' + esc(k) + '" aria-pressed="' + (k === chip) + '">' + esc(t) + ' <i>' + c + '</i></button>').join('') + '</div>' : '') +
       l.map(s => '<section class="shelf" data-key="' + esc(s.key) + '"><h3>' + esc(s.name) + (s.who ? ' <span class="soft">' + esc(s.who) + '</span>' : '') + '</h3><div class="decks">' + s.decks.map(tile).join('') + '</div></section>').join('') + '<p class="soft none" hidden>No decks match that.</p>'
-      : '<div class="box first"><h2>' + (gone ? 'Every deck is hidden' : 'No decks yet') + '</h2><p class="soft">' + (gone ? 'Choose which folders to show in Settings.' : 'Add a precon or paste a decklist to start.') + '</p><button class="go" data-do="tab" data-tab="' + (gone ? 'settings' : 'add') + '">' + (gone ? 'Open settings' : 'Add decks') + '</button></div>') +
+      : '<div class="box first"><h2>' + (gone ? 'Every deck is hidden' : 'No decks yet') + '</h2><p class="soft">' + (gone ? 'Choose which folders to show in Settings.' : A.copying().waiting ? 'Your Archidekt decks are on their way. It usually takes less than half an hour. You can play a precon meanwhile.' : 'Bring your decks from Archidekt, add a precon, or paste a decklist.') + '</p><button class="go" data-do="tab" data-tab="' + (gone ? 'settings' : 'add') + '">' + (gone ? 'Open settings' : 'Add decks') + '</button></div>') +
     (n && gone ? '<p class="soft">' + count(gone, 'deck') + ' hidden. <button class="link" data-do="tab" data-tab="settings">Choose folders</button></p>' : '');
 }
 /** Shows only what matches the search and the chosen folder. */
@@ -65,15 +73,29 @@ function sift() {
 
 /* ---------- add decks ---------- */
 function addTab() {
-  return '<div class="cols"><section><div class="tools"><h2>Commander precons</h2><input id="dq" type="search" autocomplete="off" placeholder="Find a precon or commander" aria-label="Find a precon or commander" value="' + esc(find) + '"></div><div class="found">' + (precons.map(x => '<button data-do="add" data-id="' + esc(x.id) + '"><span class="thumb">' + pic(artOf(x.art), x.name) + '</span><span class="what"><b>' + esc(x.name) + '</b><small>' + esc(x.cmd.join(' + ')) + '</small><small>' + esc(x.set + ', ' + x.released.slice(0, 4)) + '</small></span><span class="soft">' + (decks.some(d => d.id === 'a' + x.id) ? 'Added' : 'Add') + '</span></button>').join('') || '<p class="soft">The precon list couldn\u2019t be loaded. Check your connection and reload the page.</p>') + '</div></section><aside>' +
+  return '<div class="cols"><section><div class="tools"><h2>Commander precons</h2><input id="dq" type="search" autocomplete="off" placeholder="Find a precon or commander" aria-label="Find a precon or commander" value="' + esc(find) + '"></div><div class="found">' + (precons.map(x => '<button data-do="add" data-id="' + esc(x.id) + '"><span class="thumb">' + pic(artOf(x.art), x.name) + '</span><span class="what"><b>' + esc(x.name) + '</b><small>' + esc(x.cmd.join(' + ')) + '</small><small>' + esc(x.set + ', ' + x.released.slice(0, 4)) + '</small></span><span class="soft">' + (decks.some(d => d.id === 'a' + x.id) ? 'Added' : 'Add') + '</span></button>').join('') || '<p class="soft">The precon list couldn\u2019t be loaded. Check your connection and reload the page.</p>') + '</div></section><aside><section class="box">' + archidektBox() + '</section>' +
     '<section class="box"><h2>Paste a decklist</h2><form data-f="text"><label>Deck name<input name="name" autocomplete="off" required></label><label>Cards<textarea name="text" rows="9" required placeholder="1x Sol Ring (cmm) 396 [Ramp]&#10;1x Krenko, Mob Boss [Commander]"></textarea></label><button class="go">Add deck</button></form></section>' +
-    '<section class="box"><h2>From Archidekt</h2><p class="soft">' + (index.players.length ? 'Public decks from ' + esc(index.players.map(p => p.name).join(', ')) + ' are already on the Play tab. Changes on Archidekt show up within about six hours. Last checked ' + esc(new Date(index.fetchedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })) + '.' : 'No players are set up yet. Add Archidekt usernames to archidekt.json on GitHub, and their public decks appear on the Play tab.') + '</p></section></aside></div>';
+    '</aside></div>';
 }
+
+/* ---------- your account ---------- */
+const when = t => new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+/** Which Archidekt account your decks come from, and how that's going. */
+function archidektBox() {
+  const c = A.copying(), n = (index.players[0] || { decks: [] }).decks.length;
+  return '<h2>Your Archidekt decks</h2><form data-f="archidekt"><label>Archidekt username<input name="who" autocomplete="off" spellcheck="false" value="' + esc(c.name) + '" placeholder="Your username, or a link to your page"></label><div class="row"><button class="' + (c.name ? '' : 'go') + '">' + (c.name ? 'Save' : 'Get my decks') + '</button>' + (c.name && !c.waiting ? '<button type="button" data-do="again">Check for changes now</button>' : '') + '</div></form><p class="soft">' +
+    (!c.name ? 'Your public decks are copied to your account and kept up to date. Private and unlisted decks can\u2019t be copied, but you can paste them.' : c.waiting ? 'Your decks are on their way. It usually takes less than half an hour, and you can close this page meanwhile.' : c.problem === 'none' ? 'Archidekt has no public decks under that name. Check the spelling, and that your decks are public.' : (c.problem ? 'Archidekt couldn\u2019t be reached last time, so this may be out of date. ' : '') + count(n, 'deck') + ' copied. Last checked ' + esc(when(c.at)) + '. Changes show up within a few hours.') + '</p>';
+}
+function accountBox() { return '<h2>Account</h2><p>Signed in as <b>' + esc(A.me.email || A.me.name) + '</b></p><div class="row"><button data-do="signout">Sign out</button><button class="plain" data-do="erase">Delete my account</button></div><p class="soft">Your account keeps your decks, settings and Archidekt username. Other players can\u2019t see them, but whoever runs Goldfish could look them up. A game in progress stays in this browser.</p>'; }
+async function follow(v) { const n = v.trim() && A.userIn(v); if (v.trim() && !n) return toast('That doesn\u2019t look like an Archidekt username.'); try { await A.follow(n); await load(); draw(); toast(n ? 'Your decks are on their way' : 'Your Archidekt decks are no longer copied'); watch(); } catch (e) { toast('Couldn\u2019t save that. Check your connection and try again.'); } }
+let eye = 0;
+/** While decks are on their way, looks once a minute whether they've arrived. */
+function watch() { clearTimeout(eye); if (!A.copying().waiting) return; eye = setTimeout(async () => { if (!$('.home nav', app) || atTable()) return watch(); await load().catch(() => {}); if (!A.copying().waiting && $('.home nav', app)) { if (!app.contains(document.activeElement) || !document.activeElement.matches('input, textarea')) draw(); toast(A.copying().problem ? 'No decks came from Archidekt. See Settings.' : 'Your Archidekt decks are here'); } watch(); }, 60000); }
 
 /* ---------- settings: which folders to show, then game options ---------- */
 function settingsTab() {
   const h = hiding();
-  return '<div class="sets"><section><h2>Decks to show</h2><p class="soft">Untick a folder to hide its decks and commanders everywhere, from you and from opponents. New decks you put in a hidden folder stay hidden too.</p><div class="row"><button data-do="showall">Show all</button><button data-do="hideall">Hide all</button><span class="soft" id="hn"></span></div><div class="folders">' +
+  return '<div class="sets"><section><div class="acct">' + accountBox() + '</div><h2>Decks to show</h2><p class="soft">Untick a folder to hide its decks and commanders everywhere, from you and from opponents. New decks you put in a hidden folder stay hidden too.</p><div class="row"><button data-do="showall">Show all</button><button data-do="hideall">Hide all</button><span class="soft" id="hn"></span></div><div class="folders">' +
     all.map(s => '<details data-key="' + esc(s.key) + '"><summary><input type="checkbox" data-folder="' + esc(s.key) + '" aria-label="Show ' + esc(s.name) + '"' + (h.folders.includes(s.key) ? '' : ' checked') + '><span class="fan">' + s.decks.filter(d => d.art).slice(0, 3).map(d => pic(d.art, d.name)).join('') + '</span><span class="what"><b>' + esc(s.name) + '</b><small>' + (s.who ? esc(s.who) + ' \u00b7 ' : '') + '<span class="tally"></span></small></span></summary><div class="in">' + s.decks.map(d => '<label class="tick"><input type="checkbox" data-hide="' + esc(d.id) + '"' + (h.decks.includes(d.id) ? '' : ' checked') + '><span>' + esc(d.name) + (d.cmd.length ? '<small>' + esc(cmdOf(d)) + '</small>' : '') + '</span></label>').join('') + '</div></details>').join('') + '</div></section><section class="page"><h2>Sound</h2>' + settingsPage('Sound') + '<h2>Game options</h2>' + settingsPage('Options') + '</section></div>';
 }
 /** Counts, half-ticked folders, and decks greyed out under a hidden folder. */
@@ -100,15 +122,17 @@ async function adding(fn) {
 }
 function submit(e) {
   e.preventDefault(); const f = e.target, v = Object.fromEntries(new FormData(f));
-  if (f.dataset.f === 'join') return friendsSubmit(); if (f.dataset.f === 'text') return adding(p => D.build(D.fromText(v.text, v.name.trim()), p));
+  if (f.dataset.f === 'join') return friendsSubmit(); if (f.dataset.f === 'archidekt') return follow(v.who); if (f.dataset.f === 'text') return adding(p => D.build(D.fromText(v.text, v.name.trim()), p));
 }
 function click(e) {
   const b = e.target.closest('[data-do]'); if (!b) return;
   const id = b.dataset.id, d = every().find(x => x.id === id), hide = v => { keepHiding({ folders: v ? all.map(s => s.key) : [], decks: [] }); parts(); };
   (Object.assign(pageDo(app), friendsDo, {
     tab: () => go(b.dataset.tab), chip: () => { chip = b.dataset.k; app.querySelectorAll('[data-do=chip]').forEach(x => x.setAttribute('aria-pressed', x === b)); sift(); }, showall: () => hide(false), hideall: () => hide(true),
+    again: () => follow(A.copying().name), signout: () => A.signOut().catch(() => toast('Couldn\u2019t sign out. Try again.')),
+    erase: () => modal('<h2>Delete your account?</h2><p class="soft">This deletes your decks, settings and saved game from Goldfish. Your decks on Archidekt aren\u2019t touched. It can\u2019t be undone.</p><div class="row"><button class="go" data-do="yes">Delete it</button><button data-do="close">Cancel</button></div>', { yes: async () => { closeModal(); try { await A.erase(); } catch (e) { toast('Couldn\u2019t delete everything. Check your connection and try again.'); } } }),
     resume: () => openTable(saved, home), play: () => setup(d), add: () => adding(p => D.loadArchidekt(id, p)),
-    remove: () => modal('<h2>Remove ' + esc(d.name) + '?</h2><p class="soft">It\u2019s only removed from Goldfish in this browser.</p><div class="row"><button class="go" data-do="yes">Remove</button><button data-do="close">Cancel</button></div>', { yes: async () => { closeModal(); await D.deleteDeck(id); home(); } }),
+    remove: () => modal('<h2>Remove ' + esc(d.name) + '?</h2><p class="soft">It\u2019s removed from your Goldfish account.</p><div class="row"><button class="go" data-do="yes">Remove</button><button data-do="close">Cancel</button></div>', { yes: async () => { closeModal(); await D.deleteDeck(id); home(); } }),
   })[b.dataset.do] || (() => {}))();
 }
 /** Setting up a game. d: the deck you're playing, from the library. */
@@ -163,5 +187,5 @@ function setup(d) {
 const broken = e => { app.innerHTML = '<div class="home"><h1>Goldfish can\u2019t open its storage</h1><p class="soft">' + esc(e.message || e) + '. Private browsing windows can block it.</p></div>'; };
 setUp(async to => { document.title = 'Goldfish'; await load(); go(to || 'play'); }, () => shown(all, hiding()).concat({ name: 'Commander precons', decks: precons.map(x => ({ id: 'a' + x.id, name: x.name, cmd: x.cmd, n: x.n, src: x })) }));
 // an invite link goes straight to the table's code
-const arrive = () => load().then(() => { if (!atTable()) go('friends'); }).catch(broken); addEventListener('hashchange', () => { if (invited() && !atTable() && !$('.table')) arrive(); });
-if (invited()) arrive(); else opening().catch(broken);
+const arrive = () => load().then(() => { if (!atTable()) go('friends'); }).catch(broken); addEventListener('hashchange', () => { if (A.me && invited() && !atTable() && !$('.table')) arrive(); });
+A.begin().then(yes => (yes ? inside().catch(broken) : door()), () => door('Couldn\u2019t reach the sign-in service. Check your connection and try again.'));

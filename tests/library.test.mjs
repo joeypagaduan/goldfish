@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { shelves, shown, artOf } from '../js/library.js';
-import { foldersOf, outline } from '../scripts/fetch-decks.mjs';
+import { foldersOf, outline } from '../scripts/sync-decks.mjs';
 
 const id = 'ee64d0dd-e3d8-4abc-b9d6-b19c505fbfa1', own = (i, name) => ({ id: i, name, updatedAt: '1', commanders: ['c'], main: ['l', 'l'], cards: { c: { name: 'Boss', type: 'Creature', img: 'https://x/normal/c.jpg' }, l: { name: 'Island', type: 'Basic Land' } } });
 const me = { name: 'me', folders: [{ id: '1', name: 'Home' }, { id: '2', name: 'Archived' }], decks: [{ id: 10, name: 'Zed', cmd: ['A // B'], n: 100, folder: '1', art: id, updatedAt: '2' }, { id: 11, name: 'Abe', cmd: [], n: 60, folder: '1' }, { id: 12, name: 'Old', cmd: ['X'], n: 100, folder: '2' }] };

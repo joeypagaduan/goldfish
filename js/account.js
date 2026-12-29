@@ -1,0 +1,88 @@
+// Signing in with Google, and what follows you from computer to computer: decks, settings, and your Archidekt username (Firebase).
+// Everything is also kept in this browser, so a game never waits for the network.
+import * as D from './decks.js';
+import { reloadOpts } from './settings.js';
+import { FIREBASE } from './config.js';
+
+const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck'], PER_PERSON = KEYS.concat('gf_live');
+let A = null, S = null, auth = null, db = null, prof = null, kept = '', index = null; // prof: what's stored online about you; null until it has been read
+/** Who's signed in: { uid, name, email }, or null. */
+export let me = null;
+
+/* ---------- signing in ---------- */
+let loading = null;
+/** Gets ready, and says who's signed in: they stay signed in until they sign out. Another tab signing out or in reloads this one. */
+export const begin = () => loading || (loading = (async () => {
+  let app; [app, A, S] = await Promise.all(['app', 'auth', 'firestore-lite'].map(x => import(SDK + x + '.js')));
+  const a = app.initializeApp(FIREBASE); auth = A.getAuth(a); db = S.getFirestore(a);
+  if (localStorage.getItem('gf_emulator')) { A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); S.connectFirestoreEmulator(db, '127.0.0.1', 8181); } // for tests
+  await auth.authStateReady(); A.onAuthStateChanged(auth, u => { if (me && (!u || u.uid !== me.uid)) location.reload(); }); return !!auth.currentUser;
+})().catch(e => { loading = null; throw e; }));
+/** Opens Google's window. False when it was closed again. */
+export async function signIn() {
+  const g = new A.GoogleAuthProvider(); g.setCustomParameters({ prompt: 'select_account' });
+  try { await A.signInWithPopup(auth, g); return true; } catch (e) { if (/popup-closed|cancelled-popup|user-cancelled/.test(e.code)) return false; throw new Error(/popup-blocked/.test(e.code) ? 'Your browser blocked Google\u2019s window. Allow pop-ups for this page and try again.' : /network/.test(e.code) ? 'Couldn\u2019t reach Google. Check your connection and try again.' : 'Google sign-in didn\u2019t work. Try again.'); }
+}
+export async function signOut() { await keepPrefs().catch(() => {}); await A.signOut(auth); }
+
+/* ---------- arriving ---------- */
+const at = (...p) => S.doc(db, 'users', me.uid, ...p), soon = (p, ms) => Promise.race([p, new Promise((ok, no) => setTimeout(() => no(new Error('slow')), ms))]);
+/** Opens your own storage in this browser and brings it up to date. */
+export async function enter() {
+  const u = auth.currentUser, was = localStorage.getItem('gf_uid'); me = { uid: u.uid, name: u.displayName || '', email: u.email || '' };
+  if (was && was !== u.uid) PER_PERSON.forEach(k => localStorage.removeItem(k)); D.useStore('goldfish-' + u.uid);
+  if (!localStorage.getItem('gf_moved')) { const x = await D.fromBefore().catch(() => null); if (x) await D.adopt(x); localStorage.setItem('gf_moved', '1'); } // whatever this browser had before there were accounts goes to the first one
+  localStorage.setItem('gf_uid', u.uid); index = (await D.getKv('index')) || null; try { await soon(refresh(), 9000); } catch (e) { /* offline: this browser's copy will do */ }
+  if (!localStorage.getItem('gf_name') && me.name) localStorage.setItem('gf_name', me.name.split(' ')[0].slice(0, 24)); reloadOpts(); keepPrefs().catch(() => {});
+}
+/** Reads what's online, then swaps whatever is newer in either direction. */
+async function refresh() {
+  const x = await S.getDoc(at()), p = x.exists() ? x.data() : {}; prof = { archidekt: p.archidekt || '', asked: p.asked ? p.asked.toMillis() : 0, own: p.own || {} };
+  if (p.prefs && !kept) { try { Object.entries(JSON.parse(p.prefs)).forEach(([k, v]) => { if (KEYS.includes(k)) { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } }); } catch (e) { /* not readable: this browser's settings stay */ } kept = prefs(); reloadOpts(); }
+  await swap();
+}
+const prefs = () => JSON.stringify(Object.fromEntries(KEYS.map(k => [k, localStorage.getItem(k)])));
+/** Settings are saved online a little after they change. */
+async function keepPrefs() { if (!me || !prof) return; const now = prefs(); if (now === kept) return; await S.setDoc(at(), { prefs: now }, { merge: true }); kept = now; }
+if (typeof document !== 'undefined') { setInterval(() => keepPrefs().catch(() => {}), 15000); document.addEventListener('visibilitychange', () => { if (document.hidden) keepPrefs().catch(() => {}); }); }
+
+/* ---------- decks you add yourself ---------- */
+/** Sends waiting changes, then fetches decks added on another computer and drops those removed there. */
+async function swap() {
+  const todo = (await D.getKv('todo')) || {}, here = new Map((await D.allDecks()).map(d => [d.id, d]));
+  for (const [id, what] of Object.entries(todo)) {
+    const d = here.get(id);
+    if (what === 'put' && d) { const json = JSON.stringify(d); if (json.length > 850000) continue; await S.setDoc(at('own', id), { savedAt: d.savedAt || 1, json: json }); await S.setDoc(at(), { own: { [id]: d.savedAt || 1 } }, { merge: true }); prof.own[id] = d.savedAt || 1; }
+    else if (what === 'del') { await S.setDoc(at(), { own: { [id]: S.deleteField() } }, { merge: true }); await S.deleteDoc(at('own', id)); delete prof.own[id]; }
+    const left = (await D.getKv('todo')) || {}; if (left[id] === what) { delete left[id]; await D.setKv('todo', left); }
+  }
+  const later = (await D.getKv('todo')) || {};
+  await Promise.all(Object.entries(prof.own).map(async ([id, v]) => { const d = here.get(id); if (later[id] || (d && (d.savedAt || 1) === v)) return; const x = await S.getDoc(at('own', id)); if (x.exists()) await D.putDeck(JSON.parse(x.data().json)); }));
+  for (const id of here.keys()) if (!(id in prof.own) && !later[id] && !(id in todo)) await D.dropDeck(id);
+}
+let line = Promise.resolve();
+D.source.changed = () => { line = line.then(() => prof && swap()).catch(() => {}); }; // tried again next time you open Goldfish
+
+/* ---------- your Archidekt decks: GitHub copies them here (scripts/sync-decks.mjs) ---------- */
+D.source.deck = async id => { const x = await S.getDoc(at('archidekt', String(id))); if (!x.exists()) throw new Error('Couldn\u2019t load that deck. Try again in a minute.'); return JSON.parse(x.data().json); };
+/** { players: [{ name, folders, decks }] }, like the table of contents of your Archidekt account. */
+export async function archidekt() {
+  try { if (!prof) await soon(refresh(), 6000); const x = await soon(S.getDoc(at('archidekt', 'index')), 6000); index = x.exists() ? x.data() : null; await D.setKv('index', index); } catch (e) { /* the last one we saw */ }
+  const p = index && index.json && (!prof || same(index.name, prof.archidekt)) ? JSON.parse(index.json) : null; return { players: p && p.decks.length ? [p] : [] };
+}
+const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+/** How the copying is going: { name, waiting, at, problem }. */
+export const copying = () => { const n = prof ? prof.archidekt : (index && index.name) || '', i = index && same(index.name, n) ? index : null; return { name: n, online: !!prof, waiting: !!n && !!prof && (!i || prof.asked > i.fetchedAt), at: i ? i.fetchedAt : 0, problem: (i && i.problem) || '' }; };
+/** A username, from what someone types or a link to their page. */
+export const userIn = t => { const s = String(t || '').trim(), m = s.match(/archidekt\.com\/(?:u|user)\/([^/?#]+)/i), n = m ? decodeURIComponent(m[1]) : s; return /^[\w .\-]{2,40}$/.test(n) ? n : ''; };
+/** Sets the Archidekt account to copy, or asks for a fresh copy. An empty name stops it. */
+export async function follow(name) {
+  if (!prof) await soon(refresh(), 6000); await S.setDoc(at(), { archidekt: name, asked: S.serverTimestamp() }, { merge: true }); prof.archidekt = name; prof.asked = (await S.getDoc(at())).data().asked.toMillis();
+  if (!name) { const l = await S.getDocs(S.collection(db, 'users', me.uid, 'archidekt')); await Promise.all(l.docs.map(d => S.deleteDoc(d.ref))); }
+}
+/** Deletes everything stored online and in this browser, and the sign-in itself. */
+export async function erase() {
+  const uid = me.uid, l = await S.getDocs(S.collection(db, 'users', uid, 'archidekt')), own = Object.keys((prof || {}).own || {}); prof = null; // nothing is saved from here on
+  await S.setDoc(at(), {}); await Promise.all(l.docs.map(d => S.deleteDoc(d.ref)).concat(own.map(id => S.deleteDoc(at('own', id))))); await S.deleteDoc(at());
+  PER_PERSON.concat('gf_uid').forEach(k => localStorage.removeItem(k)); await D.eraseStore(); try { await A.deleteUser(auth.currentUser); } catch (e) { await A.signOut(auth); }
+}

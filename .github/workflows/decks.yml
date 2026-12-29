@@ -1,0 +1,17 @@
+name: Decks
+# Copies people's Archidekt decks into their private storage. See scripts/sync-decks.mjs.
+on:
+  schedule: [{ cron: '4,19,34,49 * * * *' }]
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: decks, cancel-in-progress: false }
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node scripts/sync-decks.mjs
+        env: { FIREBASE_KEY: '${{ secrets.FIREBASE_KEY }}' }
