@@ -48,7 +48,7 @@ export function announce(get) { about = get || null; clearInterval(beat); clearT
 export function changed() { clearTimeout(soon); soon = setTimeout(put, 900); }
 const put = again => line = line.then(async () => {
   const c = cloud(), x = about && about(); if (!c || !c.prof) return; const text = x ? JSON.stringify(x) : ''; if (text === last && !(again === true && x)) return; const at = c.S.doc(c.db, 'tables', c.uid);
-  if (x) await c.S.setDoc(at, { code: x.code, host: myName(), photo: myPhoto(), v: APP_VERSION, at: c.S.serverTimestamp(), json: text }); else await c.S.deleteDoc(at); last = text;
+  if (x) await c.S.setDoc(at, { code: x.code, host: c.prof.name, photo: myPhoto(), v: APP_VERSION, at: c.S.serverTimestamp(), json: text }); else await c.S.deleteDoc(at); last = text;
 }).catch(() => { last = '?'; }); // the next beat tries again
 /** How far this computer's clock is off, so a table isn't taken for an old one. */
 async function clock() { if (skew != null) return skew; try { const r = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }), d = Date.parse(r.headers.get('date')); skew = d ? d + 1000 * (+r.headers.get('age') || 0) - Date.now() : 0; } catch (e) { return 0; } return Math.abs(skew) < 20000 ? (skew = 0) : skew; }

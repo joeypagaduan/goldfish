@@ -37,6 +37,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
 - `js/library.js` every deck by Archidekt folder, which are hidden, favorites, and folders people make themselves; `js/icons.js` the badges for how opponents play
 - `js/settings.js` game options, features, sharing and about; `js/art.js` the opening screen's cartoon; `js/config.js` the version, link and credit
+- `js/guard.js` what a message from another player has to look like before it's used
 - `js/account.js` signing in, and what's kept online; `firestore.rules` who can read it
 - `js/decks.js` Archidekt and pasted lists, saved in the browser (IndexedDB); `js/cards.js` Scryfall
 - `scripts/sync-decks.mjs` copies people's Archidekt decks into their accounts, and `scripts/fetch-precons.mjs` official Commander precons from MTGJSON, both run by GitHub
@@ -50,6 +51,14 @@ There is no server. The host's browser runs the game and the others connect to i
 - The chosen microphone and speakers are kept in the browser, not in the account, because each computer has its own.
 - Voice chat connects each pair of players directly, with the table introducing them, so only people with a seat can join. Nothing is recorded, and the microphone is on only between joining and leaving. The sound is encrypted between the two browsers, also when it's passed along.
 - To use your own PeerJS server, set `gf_broker` in localStorage to its options, such as `{"host":"example.com","port":443,"path":"/","secure":true}`.
+
+## Safety
+Someone else's browser is never trusted. Three things stand between it and the page:
+- `js/guard.js` refuses whatever a host sends that doesn't have the right shape, and the host refuses moves and cards that would break the game. A new field that's shown on the page belongs there too.
+- Everything shown goes through `esc()`.
+- The Content-Security-Policy in `index.html` only lets the page run its own code and reach the services it uses. A new service has to be added there, or the browser blocks it.
+
+GitHub's actions are pinned to exact versions in `.github/workflows`. A host still runs the game, so a host who changes their copy could see hidden cards.
 
 ## Accounts
 People sign in with Google (Firebase Authentication), and their decks and settings are kept in Firestore under their own account. `firestore.rules` lets each person read and write only their own; whoever owns the Firebase project can see everything in its console. Games in progress stay in the browser. The values in `js/config.js` identify the project and aren't secret.

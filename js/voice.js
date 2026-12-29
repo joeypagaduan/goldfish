@@ -4,7 +4,7 @@ import { esc, toast } from './ui.js';
 import { audio } from './sound.js';
 import { talk, withFriends } from './settings.js';
 import { ice } from './net.js';
-import { micId, picked, route, devicesDialog } from './devices.js';
+import { micId, picked, route as speakers, devicesDialog } from './devices.js';
 
 let link = null, on = false, joining = false, me = '', mic = null, muted = false, list = [], conf = null, beat = 0; // list: who's in, as the host says: { p: seat, id, mute, name }
 const peers = new Map(), ears = new Map(); // connections, and how loud everyone is, by voice id
@@ -53,7 +53,7 @@ function build(p, n) {
   clearTimeout(p.timer); if (p.pc) p.pc.close(); const pc = p.pc = new RTCPeerConnection(conf), now = () => p.pc === pc; p.n = n; p.tx = null;
   let held = []; const route = d => now() && tell(p, d); // routes wait until the offer or answer they belong to has gone
   pc.described = type => { route({ n: n, sdp: { type: type, sdp: pc.localDescription.sdp } }); const l = held; held = null; l.forEach(route); }; pc.onicecandidate = e => { if (!e.candidate) return; const d = { n: n, ice: e.candidate.toJSON() }; if (held) held.push(d); else route(d); };
-  pc.ontrack = e => { if (!now()) return; const s = new MediaStream([e.track]); p.el = p.el || new Audio(); p.el.srcObject = s; p.el.volume = talk.gain(); route(p.el); p.el.play().catch(() => {}); hear(p.id, s); };
+  pc.ontrack = e => { if (!now()) return; const s = new MediaStream([e.track]); p.el = p.el || new Audio(); p.el.srcObject = s; p.el.volume = talk.gain(); speakers(p.el); p.el.play().catch(() => {}); hear(p.id, s); };
   pc.onconnectionstatechange = () => { if (!now()) return; if (pc.connectionState === 'connected') { p.tries = 0; clearTimeout(p.timer); } if (pc.connectionState === 'failed') { p.tries++; if (leads(p)) offer(p); else tell(p, { n: n, again: true }); } draw(); };
   return pc;
 }
@@ -95,5 +95,5 @@ function inside() {
 export const voiceBox = () => '<div class="talk">' + inside() + '</div>';
 function draw() { document.querySelectorAll('.talk').forEach(x => { x.innerHTML = inside(); }); document.querySelectorAll('[data-mic]').forEach(x => { x.outerHTML = micOf(+x.dataset.mic); }); }
 document.addEventListener('click', e => { const b = e.target.closest('button[data-talk]'); if (!b) return; b.blur(); ({ in: enter, out: leave, mute: toggle, devices: devicesDialog })[b.dataset.talk](); }); // blur, so Space stays the game's
-picked.mic = async () => { if (!on || !mic) return; await openMic(() => on); if (on) { say(); draw(); } }; picked.out = () => peers.forEach(p => route(p.el));
+picked.mic = async () => { if (!on || !mic) return; await openMic(() => on); if (on) { say(); draw(); } }; picked.out = () => peers.forEach(p => speakers(p.el));
 document.addEventListener('keydown', e => { if (on && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'i' && !e.target.matches('input, textarea, select')) toggle(); });

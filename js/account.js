@@ -87,6 +87,6 @@ export async function follow(name) {
 /** Deletes everything stored online and in this browser, and the sign-in itself. */
 export async function erase() {
   const uid = me.uid, [l, games] = await Promise.all(['archidekt', 'games'].map(x => S.getDocs(S.collection(db, 'users', uid, x)))), own = Object.keys((prof || {}).own || {}), name = (prof || {}).name; prof = null; // nothing is saved from here on
-  await S.setDoc(at(), {}); await Promise.all(l.docs.concat(games.docs).map(d => S.deleteDoc(d.ref)).concat(S.deleteDoc(S.doc(db, 'tables', uid)), name ? S.deleteDoc(S.doc(db, 'names', name.toLowerCase().replace(/[ ._'\-]/g, ''))).catch(() => {}) : [], own.map(id => S.deleteDoc(at('own', id))))); await S.deleteDoc(at());
+  const b = S.writeBatch(db); b.set(at(), {}); if (name) b.delete(S.doc(db, 'names', name.toLowerCase().replace(/[ ._'\-]/g, ''))); await b.commit(); await Promise.all(l.docs.concat(games.docs).map(d => S.deleteDoc(d.ref)).concat(S.deleteDoc(S.doc(db, 'tables', uid)), own.map(id => S.deleteDoc(at('own', id))))); await S.deleteDoc(at());
   PER_PERSON.concat('gf_uid').forEach(k => localStorage.removeItem(k)); await D.eraseStore(); try { await A.deleteUser(auth.currentUser); } catch (e) { await A.signOut(auth); }
 }

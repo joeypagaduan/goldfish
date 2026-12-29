@@ -5,6 +5,13 @@ service cloud.firestore {
     function person() { return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com'; }
     function me(uid) { return person() && request.auth.uid == uid; }
     function photo(v) { return v is string && v.size() <= 20000 && (v == '' || v.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')); }
+    // A username belongs to one person, and a person has one: the profile and names/ have to agree after every change. Names with letters beyond the plain ones aren't compared, since not every system makes them lowercase the same way.
+    function plain(n) { return n.matches('^[ -~]+$'); }
+    function keyOf(n) { return n.lower().replace("[ ._'-]", ''); }
+    function nameDoc(n) { return /databases/$(database)/documents/names/$(keyOf(n)); }
+    function holds(uid, n) { return !plain(n) || getAfter(nameDoc(n)).data.uid == uid; }
+    function letGo(uid, n) { return !plain(n) || !existsAfter(nameDoc(n)) || getAfter(nameDoc(n)).data.uid != uid; }
+    function named(uid, old, now) { return old == now || ((now == '' || holds(uid, now)) && (old == '' || (now != '' && keyOf(old) == keyOf(now)) || letGo(uid, old))); }
     // users/{uid}: their username and photo, Archidekt username, settings, and which decks they added. own/: those decks. games/: how their games with friends ended. archidekt/: copies of their Archidekt decks, written only by GitHub (scripts/sync-decks.mjs).
     match /users/{uid} {
       function fine(d) {
@@ -16,8 +23,10 @@ service cloud.firestore {
           && (!('name' in d) || (d.name is string && d.name.size() <= 20))
           && (!('photo' in d) || photo(d.photo));
       }
-      allow get, delete: if me(uid);
-      allow create, update: if me(uid) && fine(request.resource.data);
+      allow get: if me(uid);
+      allow delete: if me(uid) && named(uid, resource.data.get('name', ''), '');
+      allow create: if me(uid) && fine(request.resource.data) && named(uid, '', request.resource.data.get('name', ''));
+      allow update: if me(uid) && fine(request.resource.data) && named(uid, resource.data.get('name', ''), request.resource.data.get('name', ''));
       match /own/{deck} {
         allow get, delete: if me(uid);
         allow create, update: if me(uid) && request.resource.data.keys().hasOnly(['savedAt', 'json']) && request.resource.data.savedAt is number && request.resource.data.json is string && request.resource.data.json.size() < 900000;
@@ -30,18 +39,19 @@ service cloud.firestore {
     }
     // names/{the username without capitals, spaces or marks}: who has it, so no two people share one. They can't be listed.
     match /names/{key} {
-      function mine(d) { return d.keys().hasOnly(['uid', 'name']) && d.uid == request.auth.uid && d.name is string && d.name.size() <= 20 && key.size() <= 40; }
+      function mine(d) { return d.keys().hasOnly(['uid', 'name']) && d.uid == request.auth.uid && d.name is string && d.name.size() <= 20 && key.size() <= 40 && (!plain(d.name) || key == keyOf(d.name)) && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.name == d.name; }
       allow get: if person();
       allow create: if person() && mine(request.resource.data);
       allow update: if person() && resource.data.uid == request.auth.uid && mine(request.resource.data);
-      allow delete: if person() && resource.data.uid == request.auth.uid;
+      function inUse() { return existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('name', '') == resource.data.name; }
+      allow delete: if person() && resource.data.uid == request.auth.uid && !inUse();
     }
     // tables/{the host's uid}: a table others may join or watch. The host's browser writes it again every so often, so an old one is a table that's gone.
     match /tables/{uid} {
       function shape(d) { return d.keys().hasOnly(['code', 'host', 'photo', 'v', 'at', 'json']) && d.at == request.time && d.code is string && d.code.size() <= 12 && d.host is string && d.host.size() <= 24 && d.v is string && d.v.size() <= 12 && photo(d.photo) && d.json is string && d.json.size() < 4000; }
       allow get: if person();
       allow list: if person() && request.query.limit <= 40;
-      allow create, update: if me(uid) && shape(request.resource.data);
+      allow create, update: if me(uid) && shape(request.resource.data) && request.resource.data.host == get(/databases/$(database)/documents/users/$(uid)).data.name;
       allow delete: if me(uid);
     }
   }

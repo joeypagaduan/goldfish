@@ -16,6 +16,7 @@ import { voiceAt, voiceOff, voiceBack, voiceHeard, voiceBox, micOf } from './voi
 import { setScene } from './music.js';
 import { play as sound } from './sound.js';
 import { APP_VERSION, APP_URL } from './config.js';
+import { messageOk } from './guard.js';
 
 const app = $('#app'), SIGNS = 'abcdefghjkmnpqrstuvwxyz23456789';
 const pick = n => { const top = 4294967296 - (4294967296 % n), a = new Uint32Array(1); do crypto.getRandomValues(a); while (a[0] >= top); return a[0] % n; }, word = n => Array.from({ length: n }, () => SIGNS[pick(SIGNS.length)]).join('');
@@ -97,8 +98,9 @@ function join(code, token, watch) {
   const net = dial(code, { up: w => { status('up'); w.send(Object.assign({ k: 'hi', token: token, name: myName(), v: APP_VERSION, watch: !!me.watch }, who())); voiceBack(); }, down: why => status(why), heard: heard });
   const me = L = { code: code, token: token, watch: !!watch, defs: {}, state: 'opening', send: m => net.send(m) || (toast('Not connected right now. Trying again\u2026'), false), end: async () => { if (L === me) L = null; net.stop(); } }; voiceAt(m => net.send(m)); chatAt(m => me.send(m)); waitScreen('Looking for the table\u2026');
 }
+let odd = 0;
 function heard(m) {
-  if (!L) return; if (m.k === 'voice' || m.k === 'rtc') return voiceHeard(m);
+  if (!L) return; if (!messageOk(m)) { if (Date.now() - odd > 60000) { odd = Date.now(); toast('The host sent something that doesn\u2019t make sense, so it was ignored.'); } return; } if (m.k === 'voice' || m.k === 'rtc') return voiceHeard(m);
   if (m.k === 'chat' || m.k === 'react') return chatHeard(m);
   if (m.k === 'decklist') return listHeard(m);
   if (m.k === 'over') { const rec = m.rec && clean(m.rec); if (m.rec && !rec) return; if (rec) P.saveGame(rec).then(x => { if (x) toast('Saved to your stats.'); }).catch(() => {}); else if (/^[\w-]{1,40}$/.test(m.id)) P.dropGame(m.id).catch(() => {}); return; }
