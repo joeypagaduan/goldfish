@@ -488,7 +488,7 @@ function step(state, a, defs) {
       const go = (ids, to, pos) => (ids || []).map(i => s.cards[i]).filter(c => c && c.o === p && c.z === 'library').forEach(c => put(s, c, to, { pos: pos }));
       go((a.top || []).slice().reverse(), 'library', 0); go(a.bottom, 'library', 'bottom');
       ['hand', 'graveyard', 'exile', 'battlefield'].forEach(z => go(a[z], z));
-      log(s, p, 'Looked at the top ' + a.n + ': ' + ['top', 'bottom', 'hand', 'graveyard', 'exile', 'battlefield'].filter(z => (a[z] || []).length).map(z => a[z].length + ' ' + z).join(', ')); break;
+      log(s, p, (a.as === 'scry' ? 'Scried ' : a.as === 'surveil' ? 'Surveilled ' : 'Looked at the top ') + a.n + ': ' + ['top', 'bottom', 'hand', 'graveyard', 'exile', 'battlefield'].filter(z => (a[z] || []).length).map(z => a[z].length + ' ' + z).join(', ')); break;
     }
     /* combat: attackers are declared, then blockers, then damage happens all at once */
     case 'attack': {

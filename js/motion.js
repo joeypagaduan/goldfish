@@ -37,6 +37,8 @@ export function fly(i, el, from, to, o) {
   const a = box.animate([{ translate: dx + 'px ' + dy + 'px', rotate: (from.rot || 0) + 'deg', scale: String(k), opacity: o.appear ? 0 : 1 }, { opacity: 1, scale: String((k + end) / 2 * 1.07), offset: .45 }, { translate: '0px 0px', rotate: (to.rot || 0) + 'deg', scale: String(end), opacity: o.vanish ? 0 : 1 }], t);
   const done = () => { if (real && flying.get(i) && flying.get(i).box === box) land(i); else box.remove(); }; a.onfinish = done; a.oncancel = done;
 }
+/** A card back sliding into someone's hand, one after another. */
+export function deal(el, k) { if (!calm.matches) el.animate([{ translate: '-90px -46px', scale: '1.5', opacity: 0 }, { translate: '-20px -16px', opacity: 1, offset: .55 }, { translate: '0px 0px', scale: '1', opacity: 1 }], { duration: 460, delay: k * 90, easing: GLIDE, fill: 'backwards' }); }
 export function pop(el, delay) { if (!calm.matches) el.animate([{ scale: '.4', opacity: 0 }, { scale: '1.08', opacity: 1, offset: .65 }, { scale: '1', opacity: 1 }], { duration: 300, delay: delay || 0, easing: 'ease-out', fill: 'backwards' }); }
 /** A riffle for the library when it's shuffled. */
 export function riffle(el) { if (el && !calm.matches) el.querySelectorAll('.back').forEach((b, k) => b.animate([{ translate: '0px 0px' }, { translate: (k % 2 ? 1 : -1) * 13 + 'px -3px', rotate: (k % 2 ? 7 : -7) + 'deg' }, { translate: '0px 0px' }], { duration: 170, iterations: 2, delay: k * 25, easing: 'ease-in-out' })); }

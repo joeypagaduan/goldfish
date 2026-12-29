@@ -1,4 +1,5 @@
 // What comes from another player's browser is only used when it has the right shape. A host runs the game for everyone, so guests check everything the host sends, and the host checks what a move left behind.
+import { PLACES, WHATS } from './tale.js';
 const PILES = ['library', 'hand', 'battlefield', 'graveyard', 'exile', 'command'], ZONES = PILES.concat('stack');
 const obj = x => !!x && typeof x === 'object' && !Array.isArray(x), num = v => typeof v === 'number' && Number.isFinite(v), str = v => typeof v === 'string', list = (l, f, most) => Array.isArray(l) && l.length <= (most || 5000) && l.every(f), maybe = (v, f) => v == null || f(v), own = (o, f) => obj(o) && Object.keys(o).every(k => f(o[k], k));
 const amounts = o => own(o, num), cardId = i => str(i) && /^[a-z]\d{1,9}$/.test(i);
@@ -15,10 +16,11 @@ export function gameOk(s) {
 export const cardOk = (d, face) => obj(d) && str(d.name) && own(d, (v, k) => (k === 'faces' ? face !== true && maybe(v, l => list(l, f => cardOk(f, true), 6)) : k === 'cmc' ? maybe(v, num) : /^(name|type|text|cost|img)$/.test(k) ? maybe(v, str) : v == null || str(v) || num(v) || typeof v === 'boolean' || list(v, str, 400)));
 const ints = l => maybe(l, x => list(x, Number.isInteger, 20));
 const KINDS = {
-  state: m => gameOk(m.state) && Number.isInteger(m.game) && own(m.defs, d => cardOk(d)) && maybe(m.mats, l => list(l, x => maybe(x, str), 8)) && list(m.acts, a => obj(a) && str(a.t)) && maybe(m.toks, l => list(l, str))
+  state: m => gameOk(m.state) && Number.isInteger(m.game) && own(m.defs, d => cardOk(d)) && maybe(m.mats, l => list(l, x => maybe(x, str), 8)) && list(m.acts, a => obj(a) && str(a.t)) && maybe(m.tales, l => list(l, t => obj(t) && Number.isInteger(t.p) && !!m.state.seats[t.p] && WHATS.includes(t.what) && num(t.n) && maybe(t.by, str) && list(t.parts, q => obj(q) && PLACES.includes(q.to) && Number.isInteger(q.n) && q.n > 0 && q.n <= 1000 && maybe(q.d, d => list(d, str, 9)), 8), 12)) && maybe(m.toks, l => list(l, str))
     && obj(m.live) && Number.isInteger(m.live.me) && m.live.me >= -1 && m.live.me < m.state.seats.length && maybe(m.live.by, Number.isInteger) && maybe(m.live.hold, Number.isInteger) && ['need', 'slow', 'open'].every(k => ints(m.live[k])) && list(m.live.on, x => typeof x === 'boolean', 8) && str(m.live.code),
   room: m => list(m.seats, x => obj(x) && str(x.name) && maybe(x.photo, str) && maybe(x.bot, b => obj(b)) && maybe(x.deck, d => obj(d) && str(d.name) && num(d.n) && list(d.cmd, str, 8) && maybe(d.img, str)), 8) && m.seats.length > 0 && Number.isInteger(m.me) && m.me >= -1 && m.me < m.seats.length && maybe(m.ask, p => Number.isInteger(p) && p >= 0 && p < m.seats.length) && num(m.max) && num(m.life) && list(m.fans, x => obj(x) && str(x.name), 100),
   chat: m => list(m.list, x => obj(x) && str(x.text) && maybe(x.who, str) && maybe(x.p, Number.isInteger), 200),
+  doing: m => list(m.list, d => obj(d) && Number.isInteger(d.p) && d.p >= 0 && d.p < 8 && /^(search|look|scry|surveil)$/.test(d.what) && num(d.n) && maybe(d.by, str), 8),
   react: m => Number.isInteger(m.e) && Number.isInteger(m.p) && str(m.who),
   voice: m => list(m.list, x => obj(x) && str(x.id) && str(x.name) && Number.isInteger(x.p), 100),
   decklist: m => Number.isInteger(m.seat) && Number.isInteger(m.game) && str(m.name) && list(m.rows, r => obj(r) && str(r.name) && str(r.type) && num(r.n) && num(r.cmc), 500),

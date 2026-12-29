@@ -42,6 +42,7 @@ if (typeof document !== 'undefined') {
 
 const TICKS = [['peek', 'Let people watching see my hand', 'For live games. Off, your hand is hidden from spectators. There\u2019s also a button beside your hand.'], ['ends', 'Ask me before each turn ends', 'With friends: when you could still do something, their turn waits for you.'], ['every', 'Ask me about every trigger', 'With friends: off, a trigger only waits for you when it affects someone else. Small ones, such as losing 1 life, happen right away.'], ['auto', 'Skip when I can\u2019t respond', 'With no answer in your hand or on your board, their spells and attacks are shown and then carry on. If in doubt, the game stops.'], ['mine', 'Only stop me for things that affect me', 'Off, you can also respond when they target each other.'], ['stackAll', 'Use the stack for every spell', 'Off, your permanents resolve right away.'], ['stopAtUpkeep', 'Stop at upkeep each turn', 'For upkeep triggers.'], ['manualDraw', 'Draw by hand every turn', 'Off, cards are drawn for you after turn one.']];
 const FEATURES = [
+  ['See what everyone is doing', 'When another player searches, scries, surveils, mills, draws extra cards or shuffles, their deck takes the middle of the table and you see where the cards go. Hidden cards stay face down. Each opponent\u2019s hand is fanned out on their side.'],
   ['Live games with friends', 'Two to five at a table. Start one and others can see it and take a seat, or send them a link. Hands stay hidden, spells wait for everyone, and if someone drops out their seat is kept.'],
   ['Fill seats with the computer', 'Two of you and nobody else around? The host can add computer opponents to a table with friends, each with its own deck and style.'],
   ['Watch a game', 'See the games other people are playing, and look on from any side of the table. You can talk and chat with them. Players choose whether spectators may come in, and whether they see a hand.'],
@@ -80,6 +81,7 @@ const FEATURES = [
   ['Shortcuts', 'Nearly everything has a key. Press ? during a game to see them.'],
 ];
 const FAQ = [
+  ['Can other players see the cards I look at?', 'No. They see that you\u2019re searching or looking, and then how many cards went where, such as one on top and three on the bottom. A card is only shown if it ends up somewhere everyone can see, or the card says to reveal it.'],
   ['How do I learn to use Goldfish?', 'Take the tutorial. It\u2019s in Settings, under Help, and only takes a few minutes. It doesn\u2019t touch your decks or a saved game.'],
   ['How do I look at a deck without playing it?', 'Point at the deck and click the chart button in its corner. You\u2019ll see its curve, colors and types, and you can practice opening hands.'],
   ['Can I play with friends and the computer?', 'Yes. The host opens a table on the Tables tab and clicks Add a computer opponent for each empty seat. Games with at least one other person count in your stats.'],

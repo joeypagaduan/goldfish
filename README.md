@@ -18,6 +18,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 
 ## Files
 - `js/engine.js` the game: `reduce(state, action, cardDefs)` gives the next state. No screen code and no outside randomness, so opponents and live games can use it as is
+- `js/tale.js` what everyone may know about cards moving in and out of a library or hand, and `js/stage.js` the animation that shows it to the other players
 - `js/read.js` turns a card's text into things an opponent can do; `js/bot.js` decides: `think(state, cardDefs)` gives an opponent's next action
 - `js/answers.js` whether a player could respond right now, so the game only stops when they can
 - `js/spells.js` reads the player's own spells and abilities: targets, modes, X, and which effects are certain; `js/aim.js` choosing targets, and the arrows
