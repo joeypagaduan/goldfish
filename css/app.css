@@ -9,7 +9,7 @@ button:hover:not(:disabled) { background: #ffffff26; } button:active:not(:disabl
 button:disabled { opacity: .35; cursor: default; }
 button.go { background: var(--koi); color: var(--koi-ink); font-weight: 700; } button.go:hover:not(:disabled) { background: #ffab68; }
 button.plain { background: none; color: var(--soft); } button.plain:hover:not(:disabled) { color: var(--ink); background: #ffffff12; }
-:focus-visible { outline: 2px solid var(--koi); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--koi); outline-offset: 2px; } .dlg h2:focus { outline: 0; }
 input, select, textarea { background: #0000004d; border: 1px solid var(--edge); border-radius: 9px; padding: 9px 11px; width: 100%; } select option { background: var(--pond); }
 label { display: block; color: var(--soft); font-size: 13.5px; } label input, label select, label textarea { margin-top: 5px; color: var(--ink); font-size: 15px; }
 label.tick { display: flex; gap: 8px; align-items: center; color: var(--ink); } label.tick input { width: auto; margin: 0; accent-color: var(--koi); }

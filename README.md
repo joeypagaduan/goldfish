@@ -46,6 +46,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 There is no server. The host's browser runs the game and the others connect to it directly (WebRTC). [PeerJS](https://peerjs.com) (MIT License, kept in `js/vendor/`) and its free public service introduce the browsers to each other, and can pass messages along when two of them can't connect directly.
 
 - The host's tab has to stay open. If it closes, the game is saved in that browser and carries on when the host opens the table again.
+- Opening a table doesn't start a game. Anyone with a seat can click Start game (`start`), and the host's browser then asks the host, whose yes (`begin`) starts it. A table with only the host can start too.
 - Guests' browsers never receive other players' hands, other players' libraries, or what a face-down card is. The host's browser holds the whole game, and each player's own library arrives in order, so someone who goes looking with developer tools could peek at those. It's made for friends.
 - Once a live game has started, its players and spectators can ask the host for any player's deck list. It comes sorted by name, so it says nothing about the order of a library. Before the game starts, only the deck's name and commander are shown.
 - The chosen microphone and speakers are kept in the browser, not in the account, because each computer has its own.

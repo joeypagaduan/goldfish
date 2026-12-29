@@ -17,7 +17,7 @@ const ints = l => maybe(l, x => list(x, Number.isInteger, 20));
 const KINDS = {
   state: m => gameOk(m.state) && Number.isInteger(m.game) && own(m.defs, d => cardOk(d)) && maybe(m.mats, l => list(l, x => maybe(x, str), 8)) && list(m.acts, a => obj(a) && str(a.t)) && maybe(m.toks, l => list(l, str))
     && obj(m.live) && Number.isInteger(m.live.me) && m.live.me >= -1 && m.live.me < m.state.seats.length && maybe(m.live.by, Number.isInteger) && maybe(m.live.hold, Number.isInteger) && ['need', 'slow', 'open'].every(k => ints(m.live[k])) && list(m.live.on, x => typeof x === 'boolean', 8) && str(m.live.code),
-  room: m => list(m.seats, x => obj(x) && str(x.name) && maybe(x.photo, str) && maybe(x.bot, b => obj(b)) && maybe(x.deck, d => obj(d) && str(d.name) && num(d.n) && list(d.cmd, str, 8) && maybe(d.img, str)), 8) && m.seats.length > 0 && Number.isInteger(m.me) && m.me >= -1 && m.me < m.seats.length && num(m.max) && num(m.life) && list(m.fans, x => obj(x) && str(x.name), 100),
+  room: m => list(m.seats, x => obj(x) && str(x.name) && maybe(x.photo, str) && maybe(x.bot, b => obj(b)) && maybe(x.deck, d => obj(d) && str(d.name) && num(d.n) && list(d.cmd, str, 8) && maybe(d.img, str)), 8) && m.seats.length > 0 && Number.isInteger(m.me) && m.me >= -1 && m.me < m.seats.length && maybe(m.ask, p => Number.isInteger(p) && p >= 0 && p < m.seats.length) && num(m.max) && num(m.life) && list(m.fans, x => obj(x) && str(x.name), 100),
   chat: m => list(m.list, x => obj(x) && str(x.text) && maybe(x.who, str) && maybe(x.p, Number.isInteger), 200),
   react: m => Number.isInteger(m.e) && Number.isInteger(m.p) && str(m.who),
   voice: m => list(m.list, x => obj(x) && str(x.id) && str(x.name) && Number.isInteger(x.p), 100),
