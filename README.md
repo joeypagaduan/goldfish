@@ -18,6 +18,10 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/read.js` turns a card's text into things an opponent can do; `js/bot.js` decides: `think(state, cardDefs)` gives an opponent's next action
 - `js/answers.js` whether a player could respond right now, so the game only stops when they can
 - `js/spells.js` reads the player's own spells and abilities: targets, modes, X, and which effects are certain; `js/aim.js` choosing targets, and the arrows
+- `js/triggers.js` triggers on every player's cards, sagas included: which ones a move sets off, and what each does
+- `js/keywords.js` keywords that are really triggers, such as myriad and mobilize
+- `js/rules.js` cards that double or stop triggers, give abilities, or multiply tokens and counters
+- `js/tokens.js` finds the token a card describes, or makes one
 - `js/dice.js` counters drawn as dice, and thrown dice and coins
 - `js/sound.js` sound effects, made in code (no audio files): which sounds a move makes, and how each is made
 - `js/music.js` background music: original tunes written as notes, the instruments that play them, and which one plays when

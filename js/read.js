@@ -16,6 +16,7 @@ export function reading(phrase) {
   eat(/ non-?(\w+),? /g, m => { on.not.push(m[1]); }); eat(/ non-?(\w+),? /g, m => { on.not.push(m[1]); });
   eat(/ (attacking or blocking|attacking|blocking|tapped) /, m => { on.is = m[1]; });
   eat(/ (white|blue|black|red|green) /, m => { on.color = COLOR[m[1]]; });
+  eat(/ (artifact|enchantment|land) (creatures?) /, m => { on.also = m[1]; on.any.push('creature'); }); // both at once
   t.split(/[ ,]+|\bor\b|\band\/or\b|\band\b/).filter(Boolean).forEach(w => { const s = w.replace(/s$/, ''); if (TYPES.includes(s)) on.any.push(s); else if (s === 'permanent' || s === 'spell') on.all = true; else if (/^(another|other|token)$/.test(s)) on[s === 'token' ? 'token' : 'other'] = true; else on.bad = true; });
   return on.bad || !(on.any.length || on.all) ? null : on;
 }
@@ -23,6 +24,7 @@ export function reading(phrase) {
 export function fits(on, x) {
   const ty = x.type.toLowerCase();
   if (on.any.length && !on.any.some(t => ty.includes(t))) return false;
+  if (on.also && !ty.includes(on.also)) return false;
   if (on.not.some(t => (COLOR[t] ? x.cost.includes(COLOR[t]) : t === 'token' ? x.token : ty.includes(t)))) return false;
   if (on.color && !x.cost.includes(on.color)) return false;
   if (on.fly != null && on.fly !== x.fly) return false;
@@ -55,7 +57,7 @@ export function effects(text) {
     if ((m = t.match(new RegExp('(?:^|,? and |then |, )(?:you )?gain ' + N + ' life')))) add('gain', { n: num(m[1]) });
     if ((m = t.match(new RegExp('(?:^|and |then |, )you lose ' + N + ' life')))) add('gain', { n: m[1] === 'x' ? 'x' : -num(m[1]), minus: m[1] === 'x' });
     if ((m = t.match(new RegExp('(?:^|,? and |then |, )(?:you |target player |each player )?(?:may )?draws? ' + N + ' (?:additional )?cards?')))) add('draw', { n: num(m[1]) });
-    if ((m = t.match(new RegExp('(?:^|,? and |then |, )(?:you )?creates? ' + N + ' (?:tapped )?(.*?) tokens?(?: |,|$)')))) { if (!/cop(y|ies)/.test(t)) add('token', { n: num(m[1]), what: m[2], tapped: / tapped /.test(m[0]) || /tapped and attacking/.test(t) }); }
+    if ((m = t.match(new RegExp('(?:^|,? and |then |, )(?:you )?creates? ' + N + ' (?:tapped and attacking |tapped )?(.*?) tokens?(?: |,|$)')))) { if (!/cop(y|ies)/.test(t)) add('token', { n: num(m[1]), what: m[2], tapped: / tapped /.test(m[0]) || /tapped and attacking/.test(t) }); }
     if ((m = t.match(/^search your library for (.*?)(?:,| and) .*?(?:onto the battlefield|into your hand)/))) {
       const land = /\bland|forest|plains|island|swamp|mountain/.test(m[1]), n = (m[1].match(new RegExp('up to ' + N)) || [])[1]; if (!land) { const ty = TYPES.filter(x => m[1].includes(x)); return add('tutor', { any: ty }); }
       if (/onto the battlefield/.test(t)) add('ramp', { n: /and the other into your hand|one onto the battlefield/.test(t) ? 1 : num(n || 'a'), tapped: /onto the battlefield tapped/.test(t), basic: /basic/.test(m[1]) }); if (/into your hand/.test(t)) add('ramp', { n: 1, hand: true, basic: /basic/.test(m[1]) }); return;
@@ -76,7 +78,7 @@ export function read(def, back) {
   const fr = def.faces ? def.faces[back ? 1 : 0] : def, type = String(fr.type || '').split(' // ')[0], full = String(fr.name || '').split(' // ')[0].toLowerCase(), short = full.split(',')[0];
   let text = String(fr.text || ''); if (!def.faces && / \/\/ /.test(def.name || '')) text = text.split('\n\n')[0].split('\n').slice(1).join('\n'); // adventures and split cards: the first half
   text = text.toLowerCase().replace(/\u2019/g, "'"); const mtext = text; text = text.replace(/\([^)]*\)/g, '');
-  [full, short].forEach(n => { if (n.length > 3) text = text.split(n).join('~'); }); text = text.replace(/\bthis (creature|artifact|enchantment|land|permanent|equipment|vehicle|token|spell|aura|planeswalker)\b/g, '~');
+  [full, short].forEach(n => { if (n.length > 3) text = text.split(n).join('~'); }); text = text.replace(/\bthis (creature|artifact|enchantment|land|permanent|equipment|vehicle|token|spell|aura|planeswalker|saga|class|spacecraft|room|case|battle)\b/g, '~');
   const lines = text.split('\n').map(x => x.trim().replace(/^[a-z' ]{3,30} \u2014 (?=when|at |target|destroy|draw|create)/, '')).filter(Boolean), r = { front: fr, type: type, land: /Land/.test(type), cost: String(fr.cost || '').split(' // ')[0], on: [] };
   r.cmc = def.faces && back ? 0 : def.cmc || 0; r.x = /\{X\}/.test(r.cost); r.creature = /Creature/.test(type); r.spellType = /Instant|Sorcery/.test(type);
   // mana
@@ -97,7 +99,9 @@ export function read(def, back) {
   // triggers
   lines.forEach(l => {
     let m; const go = (w, t, o) => { if (/^(if|you may pay|unless)/.test(t) || /, if |you may pay/.test(l.slice(0, l.length - t.length) + t.slice(0, 40))) return; const e = effects(t).filter(f => f.n !== 'x'); if (e.length) r.on.push(Object.assign({ w: w, fx: e }, o)); };
-    if ((m = l.match(/^when(?:ever)? ~ enters(?: the battlefield)?( or attacks| or dies)?, (.*)/))) { go('etb', m[2]); if (m[1] === ' or attacks') go('attack', m[2]); }
+    if ((m = l.match(/^when(?:ever)? ~ enters(?: the battlefield)?( or attacks| or dies)?, (.*)/))) { go('etb', m[2]); if (m[1] === ' or attacks') go('attack', m[2]); if (m[1] === ' or dies') go('die', m[2], { self: true }); }
+    else if ((m = l.match(/^when(?:ever)? (~ or |)(?:(~)|(another|an?) (nontoken )?creature( you control| an opponent controls|)) dies, (.*)/))) go('die', m[6], { self: !!(m[1] || m[2]), other: !m[2], another: m[3] === 'another', nontoken: !!m[4], side: (m[5] || '').trim() });
+    else if ((m = l.match(/^whenever ~ (attacks or )?blocks(?: a creature)?, (.*)/))) { go('block', m[2]); if (m[1]) go('attack', m[2]); }
     else if ((m = l.match(/^whenever ~ (?:and at least \w+ other creatures? )?attacks?, (.*)/))) go('attack', m[1]);
     else if ((m = l.match(/^at the beginning of (?:your|each) (upkeep|end step|draw step|first main phase|precombat main phase)(?: phase)?, (.*)/))) go(m[1] === 'end step' ? 'end' : 'upkeep', m[2]);
     else if ((m = l.match(/^at the beginning of combat on your turn, (.*)/))) go('combat', m[1]);

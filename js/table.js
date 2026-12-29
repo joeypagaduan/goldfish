@@ -7,8 +7,10 @@ import { setKv } from './decks.js';
 import { opt, keepOpts, openSettings, optionChanged, mixer, speaker, mute } from './settings.js';
 import { temper, driven, goaded } from './icons.js';
 import { answer, noBlocks, mostX } from './answers.js';
-import { ways, xOf, parse, aimed, auraOf, startsWith, abilities } from './spells.js';
+import { ways, xOf, parse, aimed, auraOf, startsWith, abilities, legal } from './spells.js';
 import { connect, aiming, source, endOf, pickTargets, choose, next as nextTarget, skipTargets, cancelAim, show as lightUp, askWay, askModes, askX, askShares } from './aim.js';
+import { triggers, outcome } from './triggers.js';
+import { tokenOf } from './tokens.js';
 import { counterDie, throwDie } from './dice.js';
 import { cues, play as sound } from './sound.js';
 import { setScene, duck } from './music.js';
@@ -24,7 +26,7 @@ const svg = d => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const COUNTERS = ['+1/+1', '-1/-1', 'loyalty', 'charge', 'lore', 'time', 'shield', 'stun'];
 // opponents that play themselves: the pause before their next move, whether they're held, and whether you're ending your turn
 let botT = null, held = false, ending = false, skip = false, calm = 0, asked = '', coming = null, atk = null, pick = null;
-let due = []; // your creatures that just hit a player and have something to aim, with the player they hit
+let pumpT = 0, chain = 0, tried = new Set(), shownAt = 0; // your triggers: the next one, how many have gone off by themselves in a row, and those you've been asked to aim
 let flash = null, marked = []; // an ability's arrows, for a moment, and targets you still have to deal with yourself
 let star = null, why = ''; // the card just played, and what you could respond with
 let shown = null, dropped = null; // what the last redraw showed, and where a dragged card was let go
@@ -36,36 +38,35 @@ const whose = c => (c.z === 'battlefield' || c.z === 'stack' ? c.c : c.o);
 export function openTable(game, onLeave) {
   G = game; past = []; future = []; sel.clear(); els = {}; leave = onLeave; aim = null; hover = null; viewer = null; shown = null; held = ending = skip = false; atk = pick = coming = null; clearTimeout(botT);
   me = Math.max(0, st().seats.findIndex(s => s.kind === 'deck' && !s.kept)); if (st().started) me = isHuman(st().seats[st().turn.seat]) ? st().turn.seat : st().seats.findIndex(isHuman);
-  if (!G.toks) G.toks = []; flash = null; marked = []; due = [];
+  if (!G.toks) G.toks = []; flash = null; marked = []; tried.clear(); chain = 0; clearTimeout(pumpT);
   connect({ state: st, defs: () => G.defs, el: i => { const e = els[i]; return e && e.isConnected ? e : null; }, color: p => mat(p)[2], name: w => (/^p\d/.test(w) ? st().seats[+w.slice(1)].name : f(card(w)).name), copy: i => { const e = cardEl(i, true); e.onmouseenter = () => preview(i); return e; } }, arrows);
   app.onsubmit = null; app.onclick = click; app.onchange = e => { optionChanged(e.target); };
   app.innerHTML = '<div class="table"><div class="top" id="tp"></div><aside class="side"><div class="preview" id="pv"><p>Point at a card to see it here.<br><br>Right-click for everything you can do.</p></div><div class="cardtext" id="pt"></div><div class="log" id="lg" aria-label="Game log"></div><details class="snd"' + (opt.mixer ? ' open' : '') + '><summary>Sound</summary>' + mixer() + '</details></aside><section class="mid" id="md"><div class="others" id="ot"></div><div id="ft" hidden></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside></div>';
   $('.snd').ontoggle = e => { if (e.target.open !== opt.mixer) { opt.mixer = e.target.open; keepOpts(); } };
   save();
-  tense = false; mood_music(); render(); if (!st().started) { sound('shuffle'); opening(); } else plan();
+  tense = false; mood_music(); render(); if (!st().started) { sound('shuffle'); opening(); } else { plan(); pump(); }
 }
 /* ---------- doing things ---------- */
 /** auto: an opponent's move. Undo goes back to your own last decision, not through each of theirs. */
 function act(a, auto) {
-  const before = st(), hit = [].concat(a).find(x => (x.t === 'cast' && !x.down) || (x.t === 'move' && x.to === 'battlefield' && !x.down && (x.ids || []).length === 1 && /^(hand|command)$/.test((before.cards[x.ids[0]] || {}).z))), next = [].concat(a).reduce((x, y) => reduce(x, y, G.defs), before);
+  const before = st(), hit = [].concat(a).find(x => (x.t === 'cast' && !x.down) || (x.t === 'move' && x.to === 'battlefield' && !x.down && (x.ids || []).length === 1 && /^(hand|command)$/.test((before.cards[x.ids[0]] || {}).z))), next = (!!before.quiet === !opt.trig ? [] : [{ t: 'quiet', val: !opt.trig, seat: 0 }]).concat(a).reduce((x, y) => reduce(x, y, G.defs), before);
   if (next === before) return false;
-  if (!auto) { past.push(before); if (past.length > 150) past.shift(); future = []; }
+  if (!auto) { chain = 0; past.push(before); if (past.length > 150) past.shift(); future = []; }
   const last = [].concat(a).slice(-1)[0], rs = last.t === 'resolve' && before.cards[last.id || before.stack[before.stack.length - 1]]; if (/^(cast|nextTurn)$/.test(last.t)) marked = []; if (rs && rs.aims && isHuman(before.seats[rs.c]) && (rs.left || []).length) marked = rs.aims.filter(x => x.i).map(x => x.i);
-  const blow = [].concat(a).find(x => x.t === 'damage'), struck = blow ? combatResult(before, G.defs).hits.filter(h => !(blow.over && blow.over[h.to] === 0)) : [];
-  star = hit ? hit.id || hit.ids[0] : null; G.state = next; after(); star = null; if (a.t === 'shuffle' && a.seat === me) riffle($('[data-pile="library"]')); hear(before, next, [].concat(a)); news(before, next); if (!auto) arrived(before, next); if (struck.length) landed(struck); return true;
+  star = hit ? hit.id || hit.ids[0] : null; G.state = next; after(); star = null; if (a.t === 'shuffle' && a.seat === me) riffle($('[data-pile="library"]')); hear(before, next, [].concat(a)); news(before, next); return true;
 }
 /** The sounds of a move. A card that takes the middle of the screen lands later, so its thump waits for that. */
 function hear(a, b, acts) { const late = showing(); cues(a, b, acts, isHuman, c => rowOf(f(c)) === 2).forEach(([n, d, g]) => sound(late && /^(land|place)$/.test(n) ? 'slide' : n, d, g)); }
 function after() {
   sel = new Set([...sel].filter(i => card(i))); if (hover && !card(hover)) hover = null;
   if (pick && !(card(pick) && card(pick).z === 'battlefield')) pick = null;
-  if (aiming() && !card(source())) cancelAim();
-  render(); mood_music(); plan(); clearTimeout(saveT); saveT = setTimeout(save, 400);
+  if (aiming() && source() && !card(source())) cancelAim();
+  render(); mood_music(); plan(); pump(); clearTimeout(saveT); saveT = setTimeout(save, 400);
 }
 /** Things worth saying out loud after a change: your commander fell, or someone is out. */
 function news(a, b) {
   const fell = Object.values(b.cards).filter(c => c.cmd && isHuman(b.seats[c.o]) && (c.z === 'graveyard' || c.z === 'exile') && a.cards[c.i] && a.cards[c.i].z !== c.z).map(c => c.i);
-  b.log.filter(l => l.seq && !a.log.some(x => x.seq === l.seq) && isHuman(b.seats[l.p])).forEach(l => toast('Left for you: ' + l.text.toLowerCase(), 'OK', () => {}));
+  b.log.filter(l => l.seq && !a.log.some(x => x.seq === l.seq) && isHuman(b.seats[l.p])).forEach(l => { const from = MAKES.test(l.text.toLowerCase()) && Object.values(b.cards).find(c => l.text.endsWith('(' + faceOf(G.defs[c.d], c).name + ')')); toast('Left for you: ' + l.text.toLowerCase(), from ? 'Make tokens' : 'OK', () => { if (from) makeFor(from.d); }); });
   if (fell.length) toast('Your commander can go to the command zone instead.', 'Move it', () => act({ t: 'move', ids: fell, to: 'command', seat: card(fell[0]).o }));
   const foesIn = s => s.seats.filter((x, p) => p !== me && !x.lost).length, S = b.seats[me];
   if (foesIn(a) && !foesIn(b)) return over('You win on turn ' + b.turn.n, 'Every opponent is out, and you finished at ' + S.life + ' life.');
@@ -83,7 +84,7 @@ function plan() {
   if (!coming || held || (coming.ask && !coming.auto)) return;
   botT = setTimeout(function go() {
     if (!$('.table') || !coming || held) return;
-    if (modalOpen() || aiming() || !$('#menu').hidden || drag || showing() || (coming.auto && document.activeElement && document.activeElement.matches('[data-dmg]'))) { botT = setTimeout(go, 300); return; } // you're in the middle of something
+    if (pending().length || modalOpen() || aiming() || !$('#menu').hidden || drag || showing() || (coming.auto && document.activeElement && document.activeElement.matches('[data-dmg]'))) { botT = setTimeout(go, 300); return; } // you're in the middle of something
     const turn = st().turn.seat, mine = () => { const p = st().turn.seat; if (p !== turn && isHuman(st().seats[p])) focus(p); }; // you may be playing more than one deck
     if (coming.next) { ending = false; act({ t: 'nextTurn', stopAtUpkeep: opt.stopAtUpkeep, manualDraw: opt.manualDraw }, true); return mine(); }
     const o = { stopAtUpkeep: opt.stopAtUpkeep, manualDraw: opt.manualDraw }; act([].concat(coming.act).map(x => (x.t === 'nextTurn' ? Object.assign({}, x, o) : x)), true); mine();
@@ -107,9 +108,9 @@ function note() {
 function waiting() { const s = st(), top = s.stack[s.stack.length - 1]; return coming && coming.ask ? coming.act.key : top && s.seats[card(top).c].bot ? top : s.combat && s.combat.step === 'damage' && s.seats[s.combat.seat].bot ? 'fight' + s.clock : ''; }
 /** An opponent's trigger that affects you, shown before it happens. */
 function asking() {
-  const old = $('.stack.ask'); if (old) old.remove(); if (!coming || !coming.ask) return; const c = card(coming.act.id), d = document.createElement('div');
+  const old = $('.stack.ask'); if (old) old.remove(); if (!coming || !coming.ask) return; const c = card(coming.act.id) || { d: coming.act.d2, face: coming.act.face }, d = document.createElement('div');
   d.className = 'stack ask'; d.style.cssText = tint(coming.who); d.innerHTML = '<b>' + esc(st().seats[coming.who].name) + '</b><p>' + esc(f(c).name) + ': ' + esc(coming.ask) + '</p><div class="cards"></div><div class="row"><button class="go" data-do="allow" title="Space">Let it happen</button><button data-do="stop">I stop it</button></div>';
-  $('.cards', d).append(cardEl(c.i, true)); $('#md').append(d); $('#md').classList.add('stacking'); fit();
+  if (c.i) $('.cards', d).append(cardEl(c.i, true)); $('#md').append(d); $('#md').classList.add('stacking'); fit();
 }
 const allow = no => { const a = coming && coming.ask && coming.act; if (a) { held = false; act(no ? Object.assign({}, a, { fx: [] }) : a); } };
 const hold = v => { held = v; plan(); };
@@ -123,7 +124,7 @@ function mood() {
   if (theirs() && !skip && !held && waiting()) { b.dataset.do = 'skip'; b.textContent = 'Skip to my turn'; b.className = ''; b.title = 'Only stop for things that affect you'; return; }
   b.dataset.do = t ? 'hold' : 'next'; b.textContent = t ? (held ? 'Continue' : 'Hold on') : 'Next turn'; b.className = t && !held ? '' : 'go'; b.title = t ? 'Pause the opponents so you can respond' : 'N'; }
 const save = () => setKv('game', { state: G.state, defs: G.defs, toks: G.toks, mats: G.mats, start: G.start }).catch(() => {});
-function undo() { cancelAim(); marked = []; due = []; if (!past.length) return; future.push(st()); ending = held = skip = false; atk = pick = null; G.state = past.pop(); sound('undo'); after(); if (!st().started) opening(); }
+function undo() { cancelAim(); marked = []; if (!past.length) return; future.push(st()); ending = held = skip = false; atk = pick = null; G.state = past.pop(); sound('undo'); after(); if (!st().started) opening(); }
 function redo() { cancelAim(); if (!future.length) return; past.push(st()); G.state = future.pop(); sound('undo'); after(); }
 const targets = i => (sel.has(i) ? [...sel] : [i]);
 function move(ids, to, extra) {
@@ -144,36 +145,61 @@ function play(i, face, hint) {
       pickTargets({ src: i, seat: seat, name: name, slots: [au.slot], hint: hint, done: p => { const h = p && p[0][0]; go(h && card(h) ? Object.assign(base, { enter: Object.assign({ host: h, p: au.p, q: au.q }, count ? { count: count } : {}), aims: aimList(p) }) : base); } });
     });
     askModes(name, w.text, text => X(text)((v, q) => {
-      const r = parse(text, v, { token: tokenFor }), base = Object.assign({ fx: [], left: r.left }, v != null ? { x: v } : {}, q && q.life ? { life: v } : {});
+      const r = parse(text, v, { token: tokenBy(d) }), base = Object.assign({ fx: [], left: r.left }, v != null ? { x: v } : {}, q && q.life ? { life: v } : {});
       settleTargets(i, seat, name, r, hint, (fx, aims) => go(!fx || (!r.fx.length && !aims.length) ? (v != null ? { x: v } : {}) : Object.assign(base, { fx: fx, aims: aims })));
     }));
   });
 }
 const aimList = picks => picks.flat().map(w => (/^p\d/.test(w) ? { p: +w.slice(1) } : { i: w, z: card(w).z }));
 /** Asks for targets and how damage is divided, then hands over the finished effects, or nothing if there are no targets. */
-function settleTargets(i, seat, name, r, hint, done) {
+function settleTargets(i, seat, name, r, hint, done, free) {
   if (!r.slots.length) return done(aimed(st(), seat, r, []), []);
-  pickTargets({ src: i, seat: seat, name: name, slots: r.slots, hint: hint, done: picks => {
+  pickTargets({ src: i, seat: seat, name: name, slots: r.slots, hint: hint, free: free, done: picks => {
     if (!picks) return done(null, []); const cut = r.fx.find(f => f.split != null), fin = sh => done(aimed(st(), seat, r, picks, sh), aimList(picks)); if (cut && picks[cut.at].length) askShares(name, cut.split, picks[cut.at], fin); else fin();
   } });
 }
-/** The token a card's words describe, from the ones this deck makes and any already in the game. */
-function tokenFor(words) {
-  const t = ' ' + words.toLowerCase().replace(/,/g, '') + ' ', pt = (t.match(/ (\d+)\/(\d+) /) || []).slice(1).join('/'); let best = null;
-  G.toks.concat(Object.values(G.defs)).forEach(d => { if (!/\bToken\b/.test(d.type || '') || (pt ? d.p + '/' + d.q !== pt : d.p != null && d.p !== '')) return; if (t.includes(' ' + d.name.toLowerCase() + ' ') && (!best || d.name.length > best.name.length)) best = d; });
-  if (!best) return ''; G.defs[best.id] = best; return best.id;
+/** The token a card's words describe, for the card that makes it. One the app had to make up gets its picture from Scryfall when there is one. */
+const drawn = new Set(), tokenBy = d => words => {
+  const id = tokenOf(words, G.defs, (d && d.tokens || []).concat((G.toks[me] || []))), t = G.defs[id]; if (t && t.forged && !t.img && !drawn.has(id)) { drawn.add(id); const game = G; searchCards('!"' + t.name + '"' + (t.p != null ? ' pow=' + t.p + ' tou=' + t.q : ''), true).then(l => { const bare = x => x.type.replace(/\bToken /, ''), sort = x => [...(x.colors || '')].sort().join(''), fit = l.filter(x => x.name === t.name && bare(x) === bare(t)), c = fit.find(x => sort(x) === sort(t) && !!x.text === !!t.text) || fit.find(x => sort(x) === sort(t)); if (c && c.img && G === game) { t.img = c.img; if (!t.text) t.text = c.text; Object.keys(els).forEach(i => { if (card(i) && card(i).d === id) delete els[i]; }); render(); save(); } }).catch(() => {}); } return id;
+};
+/* ---------- your triggers: s.trig is the list waiting for you ---------- */
+const pending = () => (st().trig || []).filter(x => isHuman(st().seats[x.seat])), nameOf = x => faceOf(G.defs[x.d], { face: x.face }).name || 'A card', what = x => outcome(x, G.defs, tokenBy(G.defs[x.d]));
+const anyTarget = (x, slot) => st().seats.some((q, p) => legal(st(), G.defs, x.seat, x.i, slot, 'p' + p) !== 'no' || q.battlefield.concat(q.graveyard).some(i => legal(st(), G.defs, x.seat, x.i, slot, i) !== 'no')) || st().stack.some(i => legal(st(), G.defs, x.seat, x.i, slot, i) !== 'no');
+/** Does the simple triggers one after another, and opens the choice of target for those that must have one. */
+function pump() {
+  clearTimeout(pumpT); if (!pending().length || opt.trig !== 2) return;
+  pumpT = setTimeout(() => {
+    if (!$('.table') || !pending().length) return; if (aiming() || modalOpen() || showing() || drag || !$('#menu').hidden) return pump();
+    const l = pending().map(x => [x, what(x)]), easy_ = chain < 40 && l.find(([x, o]) => o && o.simple); if (easy_) { chain++; return fire(easy_[0], easy_[1].r.fx.length ? aimed(st(), easy_[0].seat, easy_[1].r, []) : [], [], easy_[1], true); }
+    const must = l.find(([x, o]) => o && !o.t.may && !o.t.cost && !o.t.modes && o.r.slots.length && !tried.has(x.k)); if (must) { tried.add(must[0].k); doTrigger(must[0]); }
+  }, 330);
 }
-/** A permanent of yours that just arrived with something to aim. */
-function arrived(a, b) {
-  const c = Object.values(b.cards).find(x => x.z === 'battlefield' && isHuman(b.seats[x.c]) && !x.down && a.cards[x.i] && a.cards[x.i].z !== 'battlefield' && !x.token), w = c && abilities(ways(def(c), c.face)[0]).find(x => x.enters); if (w) toast(f(c).name + ' has something to aim.', 'Choose target', () => useAbility(c.i, w));
+function fire(x, fx, aims, o, auto) {
+  flash = { src: x.i, aims: aims, seat: x.seat, until: Date.now() + 1900 }; const left = (o.t.cost ? [o.t.cost] : []).concat(o.r.left); if (left.length) marked = aims.filter(z => z.i).map(z => z.i);
+  act({ t: 'fire', k: x.k, seat: x.seat, fx: fx, aims: aims, left: left, once: o.t.once }, auto); const e = els[x.i]; if (e && e.isConnected) { e.classList.remove('fired'); void e.offsetWidth; e.classList.add('fired'); setTimeout(() => e.classList.remove('fired'), 900); }
 }
-/** "Whenever this deals combat damage to a player" on your creatures: asks for the target, one at a time. */
-function landed(hits) {
-  hits.forEach(h => { const c = card(h.from); if (!c || c.z !== 'battlefield' || c.down || !isHuman(st().seats[c.c])) return; const w = abilities(ways(def(c), c.face)[0]).find(x => x.hits); if (w) due.push({ i: c.i, w: w, to: h.to }); }); nextDue();
+const pass = ks => act({ t: 'pass', ks: ks, seat: me });
+/** You said yes to a trigger: choose its mode and targets, then it happens. */
+function doTrigger(x) {
+  if (!x || aiming()) return; const o = what(x); if (!o) return pass([x.k]); const name = nameOf(x);
+  const go = q => {
+    if (!q.r.slots.length) return q.r.fx.length ? fire(x, aimed(st(), x.seat, q.r, []), [], q) : pass([x.k]); // a reminder: you did it yourself
+    if (q.r.slots.every(z => z.min) && !anyTarget(x, q.r.slots[0])) { pass([x.k]); return toast(name + ': there\u2019s nothing to target.'); }
+    settleTargets(x.i, x.seat, name, q.r, null, (fx, aims) => (fx ? fire(x, fx, aims, q) : pass([x.k])), true);
+  };
+  if (o.t.modes) askModes(name, o.text, text => go(outcome(x, G.defs, tokenBy(G.defs[x.d]), text))); else go(o);
 }
-function nextDue() {
-  if (!due.length || !$('.table')) return; if (aiming() || modalOpen()) return setTimeout(nextDue, 250);
-  const d = due.shift(), c = card(d.i); if (c && c.z === 'battlefield') useAbility(d.i, d.w, d.to); if (due.length) setTimeout(nextDue, 250);
+const MAKES = /\b(creates?|investigates?|incubates?|amass|populate)\b/;
+/** The panel that lists what's waiting. The same trigger several times over is one line. */
+function trigPanel() {
+  const old = $('#trg'); if (old) old.remove(); else shownAt = Date.now(); const l = pending(); if (!l.length) return; const rows = new Map(); l.forEach(x => { const k = x.i + ':' + x.n + ':' + x.to + ':' + (x.by || ''); if (rows.has(k)) rows.get(k).n++; else rows.set(k, { x: x, n: 1 }); });
+  if (opt.trig === 2 && l.every(x => { const o = what(x); return o && o.simple; }) && chain < 40) return; // these are about to happen by themselves
+  const d = document.createElement('div'); d.id = 'trg'; d.style.cssText = tint(l[0].seat); d.innerHTML = '<div class="top_"><b>Triggers</b><button class="plain" data-do="trall">Skip all</button></div><div class="rows">' + [...rows.values()].map(({ x, n }) => { const o = what(x), y = faceOf(G.defs[x.d], { face: x.face }), just = !o || (!o.r.fx.length && !o.r.slots.length && !o.t.modes); return '<div class="one" data-def="' + esc(x.d) + '">' + (y.img ? '<img src="' + esc(y.img.replace('/normal/', '/art_crop/')) + '" alt="">' : '') + '<div><b>' + esc(nameOf(x)) + (n > 1 ? ' \u00d7' + n : '') + '</b><p>' + esc(cap((o ? o.t.label : '').replace(/~/g, 'this').replace(/^([ivx]+(?:, [ivx]+)*) \u2014/i, z => z.toUpperCase()))) + (x.by ? ' <em>Again, from ' + esc(x.by) + '.</em>' : '') + '</p><div class="row"><button class="go" data-do="trgo" data-k="' + x.k + '">' + (just ? 'Done' : o.t.cost ? 'I pay, do it' : o.r.slots.length ? 'Choose target' : 'Do it') + '</button>' + (just ? '' : '<button data-do="trno" data-k="' + x.k + '">Skip</button>') + (o && (just || o.r.left.length) && MAKES.test(o.text) ? '<button data-do="trtok" data-k="' + x.k + '">Make tokens\u2026</button>' : '') + '</div></div></div>'; }).join('') + '</div>'; $('#md').append(d);
+}
+/** Sets off a trigger by hand, for a moment the game can't see. */
+function byHand(i) {
+  const c = card(i), l = triggers(def(c), c.face), go = t => act({ t: 'await', list: [{ i: i, d: c.d, face: c.face || 0, seat: c.c, n: t.n }], seat: c.c }); if (l.length === 1) return go(l[0]);
+  modal('<h2>' + esc(f(c).name) + '</h2><div class="modes">' + l.map((t, k) => '<button data-do="t" data-k="' + k + '"><span>' + esc(cap(t.label.replace(/~/g, 'this'))) + '</span></button>').join('') + '</div><button class="plain" data-do="close">Cancel</button>', { t: b => { closeModal(); go(l[+b.dataset.k]); } });
 }
 /** The targeted abilities of a permanent, or a plain pointer when the app can't read any. */
 function abilityMenu(i) {
@@ -184,7 +210,7 @@ function abilityMenu(i) {
 function useAbility(i, a, that) {
   const c = card(i); if (!c || c.z !== 'battlefield' || aiming()) return; const seat = c.c, name = f(c).name, cost = a && a.cost || '', x = a && /\{x\}|^.?x$/.test(cost) ? { per: (cost.match(/\{x\}/g) || []).length } : null;
   askX(name, x, x ? (x.per ? mostX(st(), G.defs, seat, cost, 0, x.per) : c.counters.loyalty || 0) : 0, v => {
-    const r = a ? parse(that == null ? a.text.replace(/\battacks that player\b/, 'attacks target player') : a.text, v, { ability: true, token: tokenFor, that: that }) : { slots: [{ kinds: ['perm', 'player', 'spell'], on: { any: [], not: [], all: true }, label: 'anything', min: 1, max: 1 }], fx: [], left: [] };
+    const r = a ? parse(that == null ? a.text.replace(/\battacks that player\b/, 'attacks target player') : a.text, v, { ability: true, token: tokenBy(def(c)), that: that }) : { slots: [{ kinds: ['perm', 'player', 'spell'], on: { any: [], not: [], all: true }, label: 'anything', min: 1, max: 1 }], fx: [], left: [] };
     settleTargets(i, seat, name, r, null, (fx, aims) => { if (!fx) return; flash = { src: i, aims: aims, seat: seat, until: Date.now() + 1900 }; const left = r.left; if (left.length) marked = aims.filter(z => z.i).map(z => z.i); act({ t: 'use', id: i, seat: seat, fx: fx, aims: aims, left: left, x: v, d: a && a.d ? +a.d.replace(/x/, v) : 0, tap: /\{t\}/.test(cost), sac: /sacrifice ~/.test(cost) }); });
   });
 }
@@ -202,7 +228,7 @@ function cast(i, x, cast) {
 }
 function nextTurn() {
   if (aiming()) return;
-  if (!st().started || theirs()) return; if (remind(nextTurn)) return;
+  if (!st().started || theirs()) return; if (pending().length) return toast('Deal with your triggers first, or skip them.'); if (remind(nextTurn)) return;
   if (st().combat || st().stack.length) return toast(st().combat ? 'Finish combat first.' : 'Resolve the stack first.');
   if (st().seats.some(x => x.bot && !x.lost)) { ending = true; atk = null; return act({ t: 'phase', to: 'end', seat: me }); } // they may respond at the end of your turn
   act({ t: 'nextTurn', stopAtUpkeep: opt.stopAtUpkeep, manualDraw: opt.manualDraw }); if (st().seats[st().turn.seat].kind === 'deck') focus(st().turn.seat);
@@ -279,7 +305,7 @@ function fight() {
     '<button class="plain" data-do="nofight" title="For a fog, or if the attack is called off">No damage</button><button class="go" data-do="damage" title="Space">' + (block ? (cb.atk.some(a => a.by.length) ? 'Block and take it' : 'No blocks') : 'Deal damage') + '</button>';
   box.append(lanes, bar);
 }
-const strike = () => { const o = {}; document.querySelectorAll('[data-dmg]').forEach(x => { if (x.value !== '' && x.value !== x.dataset.was) o[x.dataset.dmg] = Math.max(0, Math.floor(+x.value)); }); pick = null; held = false; act({ t: 'damage', seat: st().combat.seat, over: o }); };
+const strike = () => { const o = {}; document.querySelectorAll('[data-dmg]').forEach(x => { if (x.value !== '' && x.value !== x.dataset.was) o[x.dataset.dmg] = Math.max(0, Math.floor(+x.value)); }); pick = null; held = false; if (opt.trig && !st().combat.told && st().combat.atk.some(a => a.by.some(i => isHuman(st().seats[card(i).c])))) { act({ t: 'told', seat: me }); if (pending().length) return toast('Blocks are set. Deal the damage when your triggers are done.'); } if (pending().length) return toast('Deal with your triggers first, or skip them.'); act({ t: 'damage', seat: st().combat.seat, over: o }); };
 /** Puts one of your creatures in front of an attacker, checking what the app can check. */
 function blockWith(i, on) {
   const b = card(i), a = card(on); pick = null; if (!a || !b) return render();
@@ -378,7 +404,7 @@ function render() {
   Object.keys(els).forEach(i => { if (!s.cards[i]) { if (!from || !from.has(i)) delete els[i]; } });
   fit(); if (from) travel(from, shown.s); else if (shown && shown.G === G) $('#mn').animate([{ opacity: .35 }, { opacity: 1 }], { duration: 240 });
   shown = { me: me, s: s, G: G }; Object.keys(els).forEach(i => { if (!s.cards[i]) delete els[i]; });
-  if (viewer) viewer(); lightUp();
+  trigPanel(); if (viewer) viewer(); lightUp();
 }
 const f_ = c => faceOf(def(c), c) || {};
 /** The moment a card is played: it takes the middle of the screen, then goes where it belongs. */
@@ -425,7 +451,7 @@ function leaving() {
 function foeMenu(p, x, y) {
   const w = weakest(st(), G.defs, p);
   menu(x, y, [['Discard a card', '', () => act({ t: 'discard', seat: p })], ['Discard several\u2026', '', () => ask('Discard how many?', 2, n => act({ t: 'discard', n: n, seat: p }))], ['Mill\u2026', '', () => ask('Mill how many?', 1, n => act({ t: 'mill', n: n, seat: p }))], ['Draw\u2026', '', () => ask('Draw how many?', 1, n => act({ t: 'draw', n: n, seat: p }))],
-    w && ['Sacrifice a creature', '', () => act({ t: 'move', ids: [w.i], to: 'graveyard', seat: p })], null, creaturesOf(p).length > 0 && ['Goad all their creatures', '', () => goad(creaturesOf(p))], ['View exile', '', () => view(p, 'exile')]]);
+    w && ['Sacrifice a creature', '', () => act({ t: 'sac', ids: [w.i], seat: p })], null, creaturesOf(p).length > 0 && ['Goad all their creatures', '', () => goad(creaturesOf(p))], ['View exile', '', () => view(p, 'exile')]]);
 }
 
 /* ---------- clicks ---------- */
@@ -441,7 +467,7 @@ function click(e) {
     attack: function go() { if (!atk || remind(go)) return; const l = [...atk.m].map(([id, to]) => ({ id, to })); atk = null; const a = { t: 'attack', seat: me, list: l }; act(st().seats.some(x => x.bot && !x.lost) ? a : [a, { t: 'blocked', seat: me }]); }, damage: strike, nofight: () => act({ t: 'endCombat', seat: st().combat.seat }), undo, redo, dice: () => { const r = b.getBoundingClientRect(); diceMenu(r.left, r.bottom + 4); }, next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
     phase: () => !theirs() && !st().combat && act({ t: 'phase', to: v, seat: st().turn.seat, manualDraw: opt.manualDraw }), color: () => colors(p), life: () => act({ t: 'life', seat: p, d: +v }), poison: () => act({ t: 'seatCounter', name: 'Poison', seat: p, d: +v }), pcount: () => act({ t: 'seatCounter', name: b.dataset.n, seat: me, d: +v }),
     cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1 }), draw: () => { if (st().started) act({ t: 'draw', seat: me }); }, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }),
-    mute, wait: () => hold(true), resolve: () => { held = false; act({ t: 'resolve', seat: me }); }, counterspell: () => { held = false; const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
+    trgo: () => doTrigger(pending().find(x => x.k === +b.dataset.k)), trno: () => pass([+b.dataset.k]), trtok: () => makeFor((pending().find(x => x.k === +b.dataset.k) || {}).d), trall: () => pass(pending().map(x => x.k)), mute, wait: () => hold(true), resolve: () => { held = false; act({ t: 'resolve', seat: me }); }, counterspell: () => { held = false; const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
   })[b.dataset.do]();
 }
 function clickCard(i, e) {
@@ -547,6 +573,8 @@ function cardMenu(i, x, y) {
   if (!st().started || aiming()) return; const cr = ids.filter(q => card(q).z === 'battlefield' && isCreature(card(q), def(card(q))));
   menu(x, y, [
     bf && isHuman(st().seats[c.c]) && ['Target\u2026', 'Q', () => abilityMenu(i)],
+    bf && ['Sacrifice', '', () => act({ t: 'sac', ids: ids, seat: c.c })],
+    bf && isHuman(st().seats[c.c]) && !c.down && triggers(d, c.face).length > 0 && ['Trigger' + (triggers(d, c.face).length > 1 ? '\u2026' : ''), '', () => byHand(i)],
     bf && [c.tapped ? 'Untap' + n : 'Tap' + n, 'T', () => act({ t: 'tap', ids: ids, val: !c.tapped, seat: s })],
     !bf && c.z !== 'stack' && [rowOf(f(c)) === 2 ? 'Play' : 'Cast', '', () => play(i)],
     !bf && c.z !== 'stack' && d.faces && ['Play ' + d.faces[1].name, '', () => play(i, 1)],
@@ -651,8 +679,10 @@ function look() {
     draw();
   });
 }
-function tokens(any) {
-  any = any === true; const own = (G.toks[me] || []).map(i => G.defs[i]).filter(Boolean); let list = own;
+/** Opens the token maker on the tokens one card makes. */
+const makeFor = d => tokens(false, (G.defs[d] || {}).tokens);
+function tokens(any, only) {
+  any = any === true; const own = ((only || []).filter(i => G.defs[i]).length ? only : G.toks[me] || []).map(i => G.defs[i]).filter(Boolean); let list = own;
   const m = modal('<h2>' + (any ? 'Find any card' : 'Make tokens') + '</h2><form class="row"><input id="tq" placeholder="' + (any ? 'Search all of Magic' : 'Search every token, such as soldier or treasure') + '" autofocus autocomplete="off" style="flex:1;width:auto"><button>Search</button><label class="row" style="width:130px;flex-wrap:nowrap">How many<input id="tn" type="number" min="1" max="100" value="1" style="margin:0"></label></form><div class="grid" data-nomenu></div><p class="soft" id="ts"></p><div class="row"><label class="tick"><input type="checkbox" id="tt"> Tapped</label><button data-do="close">Close</button></div>', {
     mk: b => { const d = list[+b.dataset.k]; G.defs[d.id] = d; act({ t: 'token', def: d.id, n: Math.floor(+$('#tn', m).value) || 1, tapped: $('#tt', m).checked, seat: me }); closeModal(); } });
   m.style.width = '900px';
@@ -701,6 +731,7 @@ document.addEventListener('keydown', e => {
     f: () => bf && act({ t: 'flip', ids: ids, seat: s }), v: () => (bf ? act({ t: 'down', ids: ids, seat: s }) : move(ids, 'battlefield', { down: true })), x: () => (bf || on.z === 'stack') && act({ t: 'copy', ids: ids, seat: s }), j: () => { const l = ids.filter(q => card(q).z === 'battlefield' && isCreature(card(q), def(card(q)))); if (l.length) goad(l); }, q: () => bf && isHuman(st().seats[on.c]) && abilityMenu(ids[0]) };
   if (cardKeys && cardKeys[key] && (!modalOpen() || (viewer && /^[hbgelk]$/.test(key)))) { e.preventDefault(); return cardKeys[key](); }
   if (modalOpen()) return;
-  const keys = { d: () => act({ t: 'draw', seat: me }), n: nextTurn, p: nextPhase, u: () => act({ t: 'untapAll', seat: me }), s: () => act({ t: 'shuffle', seat: me }), y: look, '/': () => view(me, 'library'), m: mill, w: () => tokens(), r: () => roll(20), '?': help, ' ': () => { if (e.repeat || Date.now() < calm) return; held = false; if (coming && coming.ask) allow(); else if (st().stack.length) act({ t: 'resolve', seat: me }); else if (st().combat && st().combat.step === 'damage') strike(); } };
+  const keys = { d: () => act({ t: 'draw', seat: me }), n: nextTurn, p: nextPhase, u: () => act({ t: 'untapAll', seat: me }), s: () => act({ t: 'shuffle', seat: me }), y: look, '/': () => view(me, 'library'), m: mill, w: () => tokens(), r: () => roll(20), '?': help, ' ': () => { if (e.repeat || Date.now() < calm) return; held = false; if (pending().length) { if ($('#trg') && Date.now() - shownAt > 700) doTrigger(pending()[0]); } // not the Space meant for the spell before it
+    else if (coming && coming.ask) allow(); else if (st().stack.length) act({ t: 'resolve', seat: me }); else if (st().combat && st().combat.step === 'damage') strike(); } };
   if (keys[key] && !(key === ' ' && e.target.matches('button'))) { e.preventDefault(); keys[key](); }
 });

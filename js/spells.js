@@ -3,6 +3,7 @@
 import { reading, fits } from './read.js';
 import { facts, has } from './engine.js';
 import { halves } from './answers.js';
+import { keyed } from './keywords.js';
 
 const NUMS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'], LATER = 990001; // LATER stands for a number that is counted when the spell resolves
 const digits = t => t.replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten)\b/g, w => NUMS.indexOf(w)).replace(/\u2212/g, '-');
@@ -66,15 +67,17 @@ export function legal(s, defs, p, src, slot, what, picked) {
 /** "the number of creatures you control" as something the engine can count, or null. it: the target "its power" is about. */
 function tally(t, it) {
   let m; t = t.trim();
+  if (t === "~'s power") return { own: true }; if (t === 'the number of opponents you attacked') return { fought: true }; if (t === 'the number of opponents you have') return { rivals: true }; if (t === 'the number of +1/+1 counters on ~') return { ctr: true };
   if (/^the number of cards in your hand$/.test(t)) return { hand: true }; if (/^(its|that creature's|@\d+'s) power$/.test(t) && it >= 0) return { power: it }; if (/^the greatest power among creatures you control$/.test(t)) return { best: true };
   if ((m = t.match(/^the number of ([a-z\-, ]*?) ?cards in your graveyard$/))) { const on = m[1] ? reading(m[1]) : { any: [], not: [], all: true }; return on && { grave: true, on: on }; }
   if ((m = t.match(/^the number of (.*?)( on the battlefield)?$/))) { const on = reading(m[1]); return on && (on.mine || on.foe || m[2]) ? { field: true, on: on } : null; } return null;
 }
 /** Who a sentence is about, and the rest of it. */
-function who(t) {
+function who(t, that) {
   let m; if ((m = t.match(/^@(\d+)'s controller (.*)$/))) return [{ ctl: +m[1] }, m[2]]; if ((m = t.match(/^@(\d+) (draws?|gains? \d|loses? \d|mills?|discards?|sacrifices?|creates?)\b/))) return [{ slot: +m[1] }, t.slice(t.indexOf(' ') + 1)];
-  if ((m = t.match(/^(each opponent|each player|you) (.*)$/))) return [m[1] === 'you' ? {} : m[1] === 'each player' ? { all: true } : { foes: true }, m[2]]; return [{}, t];
+  if ((m = t.match(/^that player (.*)$/)) && that != null) return [{ seat: that }, m[1]]; if ((m = t.replace(/^each other player /, 'each opponent ').match(/^(each opponent|each player|you) (.*)$/))) return [m[1] === 'you' ? {} : m[1] === 'each player' ? { all: true } : { foes: true }, m[2]]; return [{}, t];
 }
+const LEND = /^(flying|trample|deathtouch|lifelink|haste|vigilance|first strike|double strike|indestructible|hexproof|reach|menace|shroud)$/;
 /** One clause as a list of effects, or null when any of it isn't understood. */
 function does(t, o) {
   let m; const A = '@(\\d+)', is = r => (m = t.match(new RegExp('^' + r + '$'))), DMG = '(?:~ deals |it deals )?(\\d+) damage ', card = k => o.slots[k].kinds[0] === 'card', EOT = '(?: until end of turn)?';
@@ -82,6 +85,17 @@ function does(t, o) {
   if (is('return ' + A + " to (?:its|their) owners?'?s? hands?")) return [{ k: card(+m[1]) ? 'raise' : 'bounce', hand: true, at: +m[1] }]; if (is('return ' + A + ' to your hand') && card(+m[1])) return [{ k: 'raise', hand: true, at: +m[1] }];
   if (is('(?:return|put) ' + A + ' (?:to|onto) the battlefield( tapped)?(?: under your control)?( tapped)?') && card(+m[1])) return [{ k: 'raise', at: +m[1], tapped: !!(m[2] || m[3]) }]; if (is('return ' + A + " to the battlefield( tapped)? under (?:its|their) owners?'?s? control") && !card(+m[1])) return [{ k: 'back', at: +m[1], tapped: !!m[2] }];
   if (is(DMG + 'to ' + A)) return [{ k: 'dmg', n: +m[1], at: +m[2] }]; if (is(DMG + 'divided as you choose among ' + A)) return [{ k: 'dmg', split: +m[1], at: +m[2] }]; if (is(DMG + "to @(\\d+)'s controller")) return [{ k: 'drain', n: +m[1], dmg: true, who: { ctl: +m[2] } }];
+  // the card itself, for triggers
+  const that = z => (z === '~' ? o.self : o.it), S = '(~|%)', FATE = '(?: that(?:\'s|\'re| is| are) tapped and attacking(?: that player)?)?';
+  if (o.self && !(/%/.test(t) && !o.it)) {
+    if (is('put ' + Q + ' ([a-z]+|[+-]1/[+-]1) counters? on ' + S)) return [{ k: 'count', name: m[2], n: n(m[1]), tgt: that(m[3]) }]; if (o.eot && is(S + ' gets? ([+-]\\d+)/([+-]\\d+)' + EOT)) return [{ k: 'pump', tgt: that(m[1]), p: +m[2], q: +m[3] }]; if (is('(tap|untap) ' + S)) return [{ k: 'turn', val: m[1] === 'tap', tgt: that(m[2]) }]; if (is('(exile|destroy) %')) return [{ k: m[1] === 'exile' ? 'exile' : 'kill', tgt: o.it, pile: true }];
+    if (is('myriad')) return [{ k: 'myriad' }]; if (is('vanish')) return [{ k: 'vanish' }]; if (is('sacrifice ~')) return [{ k: 'give', tgt: o.self }]; if (is('exile ~, then return it to the battlefield transformed(?: under (?:your|its owner\'s) control)?')) return [{ k: 'turnover' }]; if (is('return ~ to the battlefield with a ([+-]1/[+-]1) counter on it')) return [{ k: 'raise', tgt: o.self, plus: m[1] }]; if (o.eot && is('each other attacking creature gets \\+(\\d+)/\\+(\\d+)' + EOT)) return [{ k: 'rally', p: +m[1], q: +m[2], atk: true }];
+    if (is('create (?:a|1) (.+?) token, then attach ~ to it')) { const def = o.token && o.token(m[1]); return def ? [{ k: 'token', n: 1, def, wear: true }] : null; }
+    if (is("return ~ to (?:its owner's|your) hand")) return [{ k: 'raise', hand: true, tgt: o.self }]; if (is("return ~ to the battlefield( tapped)?(?: under (?:its owner's|your) control)?")) return [{ k: 'raise', tgt: o.self, tapped: !!m[1] }];
+  }
+  // copies
+  if ((o.self || !/[~%]/.test(t)) && is('creates? ' + Q + ' (tapped )?(?:and attacking )?tokens? that(?:\'s|\'re| is| are) (?:a )?cop(?:y|ies) of (~|%|@\\d+)(?:, except (?:it isn\'t|they aren\'t|the token isn\'t|the tokens aren\'t|it\'s not|the token is not) legendary)?' + FATE) && !(m[3][0] === '%' && !o.it)) return [Object.assign({ k: 'clone', n: n(m[1]), tapped: !!m[2] || /attacking/.test(t), atk: /attacking/.test(t) }, m[3][0] === '@' ? { at: +m[3].slice(1) } : { tgt: that(m[3]) })];
+  const lent = z => { const l = z.split(/, and |, | and /); return l.every(w => LEND.test(w) || keyed(w).length) && l; }; let kw; if (o.eot && is(A + ' gains? (.+?)' + EOT) && (kw = lent(m[2]))) return [{ k: 'lend', at: +m[1], words: kw }]; if (o.eot && is('creatures you control gain (.+?)' + EOT) && (kw = lent(m[1]))) return [{ k: 'lend', all: true, words: kw }]; if (is('investigates?')) { const def = o.token && o.token('clue'); return def ? [{ k: 'token', n: 1, def, who: {} }] : null; }
   if (is('goad ' + A)) return [{ k: 'goad', at: +m[1] }]; if (is('goad (?:all|each) (.+)')) { const on = reading(m[1]); return on && !on.mine ? [{ k: 'goad', on: on }] : null; }
   if (o.eot && is(A + ' gets? ([+-]\\d+)/([+-]\\d+)' + EOT)) return [{ k: 'pump', at: +m[1], p: +m[2], q: +m[3] }];
   if (is('put ' + Q + ' ([a-z]+|[+-]1/[+-]1) counters? on ' + A)) return [{ k: 'count', name: m[2], n: n(m[1]), at: +m[3] }]; if (is('gain control of ' + A) && !o.eot && o.slots[+m[1]].kinds[0] === 'perm') return [{ k: 'steal', at: +m[1] }]; if (!o.ability && is('exile ~')) return [{ k: 'self' }];
@@ -90,12 +104,14 @@ function does(t, o) {
   if (is('(destroy|exile) (?:all|each) (.+)') && (on = board(m[2]))) return [{ k: 'wipe', by: m[1] === 'exile' ? 'exile' : 'kill', on: on }]; if (is("return (?:all|each) (.+?) to (?:its|their) owners?'?s? hands?") && (on = board(m[1]))) return [{ k: 'wipe', by: 'bounce', on: on }];
   if (is(DMG + 'to each (.+?) and each (player|opponent)') && (on = board(m[2]))) return [{ k: 'wipe', by: 'dmg', n: +m[1], on: on }, { k: 'drain', n: +m[1], dmg: true, who: m[3] === 'player' ? { all: true } : { foes: true } }];
   if (is(DMG + 'to (each opponent|each player|you)')) return [{ k: 'drain', n: +m[1], dmg: true, who: m[2] === 'you' ? {} : m[2] === 'each player' ? { all: true } : { foes: true } }]; if (is(DMG + 'to each (.+)') && (on = board(m[2]))) return [{ k: 'wipe', by: 'dmg', n: +m[1], on: on }];
-  if (o.eot && is('(?:all |each )?(.+?) gets? -(\\d+)/-(\\d+)' + EOT) && m[2] === m[3] && !/@/.test(m[1]) && (on = board(m[1]))) return [{ k: 'wipe', by: 'shrink', n: +m[3], on: on }]; if (o.eot && is('creatures you control get \\+(\\d+)/\\+(\\d+)' + EOT)) return [{ k: 'rally', p: +m[1], q: +m[2] }]; if (is('put ' + Q + ' \\+1/\\+1 counters? on each creature you control')) return [{ k: 'grow', who: 'all', n: n(m[1]) }];
+  if (o.eot && is('(?:all |each )?(.+?) gets? -(\\d+)/-(\\d+)' + EOT) && m[2] === m[3] && !/@/.test(m[1]) && (on = board(m[1]))) return [{ k: 'wipe', by: 'shrink', n: +m[3], on: on }]; if (o.eot && is('creatures you control get \\+(\\d+)/\\+(\\d+)' + EOT)) return [{ k: 'rally', p: +m[1], q: +m[2] }]; if (is('put ' + Q + ' \\+1/\\+1 counters? on each (other )?creature you control')) return [Object.assign({ k: 'grow', who: 'all', n: n(m[1]) }, m[2] ? { other: true } : {})];
+  if (is('return all ([a-z]+) cards from your graveyard to the battlefield( tapped)?') && (on = reading(m[1]))) return [{ k: 'raiseAll', on: on, tapped: !!m[2] }]; if (is("exile (?:all opponents'|each opponent's) graveyards?")) return [{ k: 'purge' }];
   // what players do
-  const [w, v] = who(t), me = !Object.keys(w).length; t = v;
+  const [w, v] = who(t, o.that), me = !Object.keys(w).length; t = v;
   if (is('draws? ' + Q + ' (?:additional )?cards?')) return [{ k: 'draw', n: n(m[1]), who: w }]; if (is('gains? (\\d+) life')) return [{ k: 'gain', n: +m[1], who: w }]; if (is('loses? (\\d+) life')) return [{ k: 'drain', n: +m[1], who: w }]; if (is('mills? ' + Q + ' cards?')) return [{ k: 'mill', n: n(m[1]), who: w }];
-  if (!me && !w.all && is('discards? ' + Q + ' cards?')) return [{ k: 'discard', n: n(m[1]), who: w }]; if (!me && !w.all && is('sacrifices? (?:a|1) creature(?: of their choice)?')) return [{ k: 'edict', who: w }];
-  if (!w.all && !w.foes && !/\bcop(y|ies)\b/.test(t) && is('creates? ' + Q + ' (tapped )?([^@]+?) tokens?(?: with [^@]*)?')) { const def = o.token && o.token(m[3]); return def ? [{ k: 'token', n: n(m[1]), tapped: !!m[2], def: def, who: w }] : null; }
+  if (!me && !w.all && is('discards? ' + Q + ' cards?')) return [{ k: 'discard', n: n(m[1]), who: w }]; if (!me && !w.all && is('sacrifices? (?:a|1) creature(?: or planeswalker)?(?: of their choice)?')) return [{ k: 'edict', who: w }]; if (!me && !w.all && is('sacrifices? ' + Q + ' permanents?(?: of their choice)?')) return [{ k: 'edict', any: true, n: n(m[1]), who: w }];
+  if (!w.all && !w.foes && !/\bcop(y|ies)\b/.test(t) && is('creates? ' + Q + ' (tapped )?((?:and )?attacking )?([^@]+?) tokens?( with [^@]*?)?' + FATE) && !/ tokens? /.test(m[4] + ' ')) { const def = o.token && o.token(m[4] + (m[5] || '')), atk = /attacking/.test(t); return def ? [Object.assign({ k: 'token', n: n(m[1]), tapped: !!m[2] || atk, def: def, who: w }, atk ? { atk: true } : {})] : null; }
+  if (is('create ([a-z\' ,-]+), a legendary (.+?) token( with [^@]*)?')) { const def = o.token && o.token('legendary ' + m[2] + (m[3] || ''), m[1]); return def ? [{ k: 'token', n: 1, def, who: {} }] : null; }
   return null;
 }
 /** "Target creature attacks that player each combat if able", for as long as it says. that: who "that player" is, when it's known. */
@@ -106,7 +122,7 @@ function marches(c, that) {
 }
 const VERB = /^(draws?|gains? \d|loses? \d|mills?|discards?|sacrifices?|creates?|gets? [+-])/;
 /**
- * Reads what a spell or ability does. x: the value of X, when one was chosen. o: { ability, that: the seat "that player" means, token(words): a token's id or '' }
+ * Reads what a spell or ability does. x: the value of X, when one was chosen. o: { ability, self: the card's id, it: the card "%" stands for, that: the seat "that player" means, token(words): a token's id or '' }
  * Gives { slots: what to target, fx: effects that are certain, left: [what the player does by hand] }.
  */
 export function parse(text, x, o) {
@@ -116,16 +132,18 @@ export function parse(text, x, o) {
     let c = digits(raw.trim().replace(/^(then|and),? /, '')); if (!c || (SILENT.test(c) && !/^choose .*target/.test(c)) || /^(then )?shuffle$/.test(c)) return; const whole = raw.trim().replace(/^then,? /, ''), before = slots.length; c = mark(c, slots); const it = slots.length > before ? before : last;
     const named = z => (it < 0 ? z : z.replace(/^(tap|untap|exile|destroy|return|goad) (it|them|that (?:creature|permanent|card|artifact)|those (?:creatures|permanents|cards))\b/, '$1 @' + it).replace(/^(it|they|that (?:creature|player)|those creatures) (?=gets? |draws? |loses? |gains? \d|discards? |mills? )/, '@' + it + ' ').replace(/\b(its|their|that (?:creature|spell|permanent|player|artifact|land)'s) controllers?\b/, '@' + it + "'s controller")); c = named(c);
     if (slots.length > before) last = slots.length - 1; if (cut) return left.push(whole);
+    const end = c.match(/^(sacrifice|exile) (?:it|them|that token|those tokens|the tokens?|the copies) at (the beginning of the next end step|end of combat)$/), made = end && fx.length && !left.length ? fx.filter(f => /^(token|clone)$/.test(f.k)).pop() : null; if (made) { made.fate = { do: end[1] === 'exile' ? 'exile' : 'sac', at: /combat/.test(end[2]) ? 'combat' : 'end' }; return; }
+    if (/^(it|they|that token|those tokens|the tokens?) gains? haste(?: until end of turn)?$/.test(c) && fx.length && /^(token|clone)$/.test(fx[fx.length - 1].k)) { fx[fx.length - 1].haste = true; return; }
     const go = marches(c, o && o.that); if (go) return fx.push(go);
     if (/^(if|otherwise|when|whenever|unless|at|until|for each|you may|as long as|the next time)\b/.test(c)) return left.push(whole);
     // numbers worked out from the board
     let count = null; c = c.replace(/\b(draws?) cards equal to (.+)$/, '$1 x cards, where x is $2').replace(/\b(gains?|loses?) life equal to (.+)$/, '$1 x life, where x is $2').replace(/\bdeals damage equal to (.+?) to (@\d+|each .+)$/, 'deals x damage to $2, where x is $1');
     const w = x == null || / where x is /.test(c) ? c.match(/^(.*?),? where (?:x|\d+) is (.+)$/) : null; if (w) { count = tally(w[2], it); if (!count) return left.push(whole); c = w[1].replace(/\bx\b/g, LATER); }
-    const ctx = { slots: slots, eot: / until end of turn/.test(c), ability: o && o.ability, token: o && o.token }, add = l => l.forEach(f => { ['n', 'p', 'q'].forEach(k => { if (Math.abs(f[k]) === LATER) { f.count = Object.assign({ f: (f.count ? f.count.f : '') + k, neg: f[k] < 0 }, count); f[k] = 0; } }); fx.push(f); });
+    const ctx = { slots: slots, eot: / until end of turn/.test(c), ability: o && o.ability, self: o && o.self, that: o && o.that, it: o && o.it, token: o && o.token }, add = l => l.forEach(f => { ['n', 'p', 'q'].forEach(k => { if (Math.abs(f[k]) === LATER) { f.count = Object.assign({ f: (f.count ? f.count.f : '') + k, neg: f[k] < 0 }, count); f[k] = 0; } }); fx.push(f); });
     const seen = left.some(l => /scry|surveil|library|look at|reveal|explore/.test(l)), sure = z => { const g = does(z, ctx); return g && seen && g.some(f => /^(draw|mill)$/.test(f.k)) ? null : g; }; // cards drawn before you've scried would be the wrong ones
     const got = sure(c); if (got) return add(got);
     const bits = c.split(/, then | and then |, and | and /); if (bits.length < 2 || /\bfor each\b|\bif\b|\bunless\b|\btwice\b|\bthat many\b|\bthat much\b/.test(c) || bits.some(b => /^@\d+$/.test(b))) return left.push(whole);
-    const subj = (c.match(/^(@\d+(?:'s controller)?|each opponent|each player) /) || [])[1], rest = []; let some = 0; bits.forEach((b0, k) => { const b = named(b0), full = k && subj && VERB.test(b) ? subj + ' ' + b : b, late = rest.some(l => /scry|surveil|library|look at|reveal|explore/.test(l)), g = sure(full); if (g && !(late && g.some(f => /^(draw|mill)$/.test(f.k)))) { add(g); some++; } else rest.push(say(b)); });
+    const subj = (c.match(/^(@\d+(?:'s controller)?|each opponent|each player|that player) /) || [])[1], rest = []; let some = 0; bits.forEach((b0, k) => { const b = named(b0), full = k && subj && VERB.test(b) ? subj + ' ' + b : k && /^create /.test(bits[0]) && /^(a|an|\d+) .*\btokens?\b/.test(b) ? 'create ' + b : b, late = rest.some(l => /scry|surveil|library|look at|reveal|explore/.test(l)), g = sure(full); if (g && !(late && g.some(f => /^(draw|mill)$/.test(f.k)))) { add(g); some++; } else rest.push(say(b)); });
     if (some) left.push(...rest); else left.push(whole);
   }));
   return { slots: slots, fx: fx, left: left };
@@ -137,7 +155,7 @@ export function aimed(s, p, r, picks, shares) {
     const f = Object.assign({}, f0), at = f.at, w = f.who; delete f.at; delete f.who; const cp = f.count && f.count.power != null ? (picks[f.count.power] || [])[0] : null; if (f.count && f.count.power != null) { if (!cp) return; f.count = Object.assign({}, f.count, { of: cp }); }
     if (f.pl != null) { const q = (picks[f.pl] || [])[0]; delete f.pl; if (!q || !/^p\d/.test(q)) return; f.to = +q.slice(1); }
     if (at != null) return (picks[at] || []).forEach((q, j) => { const g = Object.assign({}, f), pl = /^p\d/.test(q); if (g.split) { g.n = shares ? shares[j] : 0; delete g.split; } if (pl) { if (g.k !== 'dmg') return; g.k = 'drain'; g.dmg = true; g.to = +q.slice(1); } else g.tgt = q; out.push(g); });
-    if (!w || w.foes) return out.push(f); if (w.all) return s.seats.forEach((x, k) => { if (!x.lost) out.push(Object.assign({}, f, { to: k })); });
+    if (!w || w.foes) return out.push(f); if (w.seat != null) return out.push(Object.assign(f, { to: w.seat })); if (w.all) return s.seats.forEach((x, k) => { if (!x.lost) out.push(Object.assign({}, f, { to: k })); });
     if (w.slot != null || w.ctl != null) return (picks[w.slot != null ? w.slot : w.ctl] || []).forEach(q => { const k = seatOf(q); if (k != null) out.push(Object.assign({}, f, { to: k })); }); out.push(Object.assign(f, { to: p }));
   });
   return out;

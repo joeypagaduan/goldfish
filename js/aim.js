@@ -8,7 +8,7 @@ let now = null, T = null, lines = () => [], raf = 0, mouse = { x: 0, y: 0 };
 export function connect(table, arrows) { T = table; lines = arrows; now = null; }
 export const aiming = () => !!now;
 /** The card being cast, while its targets are being chosen. */
-export const source = () => (now ? now.src : null);
+export const source = () => (now && !now.free ? now.src : null); // a trigger's card may be gone already
 const seatEl = p => $('.life[data-seat="' + p + '"]') || $('[data-opp="' + p + '"] .head');
 export const endOf = w => (/^p\d/.test(w) ? seatEl(+w.slice(1)) : T.el(w));
 

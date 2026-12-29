@@ -5,7 +5,7 @@ import { read } from './read.js';
 import { kindFits } from './bot.js';
 
 const NONE = {}, ALL = 'WUBRGC';
-const low = (text, name) => { let t = String(text || '').toLowerCase().replace(/\u2019/g, "'").replace(/\([^)]*\)/g, ''); const full = String(name || '').toLowerCase().split(' // ')[0]; [full, full.split(',')[0]].forEach(n => { if (n.length > 3) t = t.split(n).join('~'); }); return t.replace(/\bthis (card|creature|artifact|enchantment|land|permanent|equipment|vehicle|token|spell|aura)\b/g, '~'); };
+const low = (text, name) => { let t = String(text || '').toLowerCase().replace(/\u2019/g, "'").replace(/\([^)]*\)/g, ''); const full = String(name || '').toLowerCase().split(' // ')[0]; [full, full.split(',')[0]].forEach(n => { if (n.length > 3) t = t.split(n).join('~'); }); return t.replace(/\bthis (card|creature|artifact|enchantment|land|permanent|equipment|vehicle|token|spell|aura|saga|class|spacecraft|room|case|battle)\b/g, '~'); };
 /** The separate things a card can be cast as: its two sides, both halves of a split card, or a creature and its adventure. */
 export function halves(d) {
   if (d.faces) return d.faces.map(x => ({ type: x.type, cost: x.cost, text: low(x.text, x.name) }));
