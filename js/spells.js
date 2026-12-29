@@ -96,7 +96,7 @@ function tally(t, it) {
 }
 /** Who a sentence is about, and the rest of it. */
 function who(t, that) {
-  let m; if ((m = t.match(/^@(\d+)'s controller (.*)$/))) return [{ ctl: +m[1] }, m[2]]; if ((m = t.match(/^@(\d+) (draws?|gains? \d|loses? \d|mills?|discards?|sacrifices?|creates?)\b/))) return [{ slot: +m[1] }, t.slice(t.indexOf(' ') + 1)];
+  let m; if ((m = t.match(/^@(\d+)'s controller (.*)$/))) return [{ ctl: +m[1] }, m[2]]; if ((m = t.match(/^@(\d+) (draws?|gains? \d|loses? \d|mills?|discards?|sacrifices?|creates?|becomes? the monarch|takes? the initiative|gets? (?:an?|\d+) (?:poison|rad|experience|energy) counters?)\b/))) return [{ slot: +m[1] }, t.slice(t.indexOf(' ') + 1)];
   if ((m = t.match(/^that player (.*)$/)) && that != null) return [{ seat: that }, m[1]]; if ((m = t.replace(/^each other player /, 'each opponent ').match(/^(each opponent|each player|you) (.*)$/))) return [m[1] === 'you' ? {} : m[1] === 'each player' ? { all: true } : { foes: true }, m[2]]; return [{}, t];
 }
 const LEND = /^(unblockable|flying|trample|deathtouch|lifelink|haste|vigilance|first strike|double strike|indestructible|hexproof|reach|menace|shroud)$/;
@@ -139,6 +139,8 @@ function does(t, o) {
   if (is('add ((?:\\{[wubrgc]\\}[, and]*)+)')) return [{ k: 'mana', list: m[1].replace(/[^wubrgc]|and/g, '').toUpperCase() }]; if (is('search your library for .+')) { const f = hunt(t); return f && [f]; } if (is("exile (?:all opponents'|each opponent's) graveyards?")) return [{ k: 'purge' }];
   // what players do
   const [w, v] = who(t, o.that), me = !Object.keys(w).length; t = v;
+  if (t === 'the ring tempts you') return [{ k: 'tempt' }]; if (!w.all && !w.foes && (is('becomes? the monarch') || is('takes? the initiative'))) return [{ k: 'title', what: /monarch/.test(t) ? 'crown' : 'lead', who: w }];
+  if (is('gets? ((?:\\{e\\})+)')) return [{ k: 'mark', name: 'Energy', n: m[1].length / 3, who: w }]; if (is('gets? ' + Q + ' (poison|rad|experience|energy) counters?')) return [{ k: 'mark', name: m[2][0].toUpperCase() + m[2].slice(1), n: n(m[1]), who: w }];
   if (is('discards? (?:your|their) hands?')) return [{ k: 'dump', who: w }];
   if (is('draws? ' + Q + ' (?:additional )?cards?')) return [{ k: 'draw', n: n(m[1]), who: w }]; if (is('gains? (\\d+) life')) return [{ k: 'gain', n: +m[1], who: w }]; if (is('loses? (\\d+) life')) return [{ k: 'drain', n: +m[1], who: w }]; if (is('mills? ' + Q + ' cards?')) return [{ k: 'mill', n: n(m[1]), who: w }];
   if (!me && !w.all && is('discards? ' + Q + ' cards?')) return [{ k: 'discard', n: n(m[1]), who: w }]; if (!me && !w.all && is('sacrifices? (?:a|1) creature(?: or planeswalker)?(?: of their choice)?')) return [{ k: 'edict', who: w }]; if (!me && !w.all && is('sacrifices? ' + Q + ' permanents?(?: of their choice)?')) return [{ k: 'edict', any: true, n: n(m[1]), who: w }];

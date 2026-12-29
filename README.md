@@ -28,6 +28,8 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/lesson.js` the tutorial: a practice game with a fixed order of cards, never saved
 - `js/keywords.js` keywords that are really triggers, such as myriad, mobilize, squad and echo
 - `js/rules.js` cards that double or stop triggers, give abilities, or multiply tokens and counters
+- `js/lands.js` whether something enters tapped: its own text, the board, and other cards that change it
+- `js/marks.js` counters and titles players have (poison, rad, the Ring, monarch and so on): icons and words. What they do is in `js/engine.js`
 - `js/tokens.js` finds the token a card describes, or makes one
 - `js/dice.js` counters drawn as dice, and thrown dice and coins
 - `js/sound.js` sound effects, made in code (no audio files): which sounds a move makes, and how each is made

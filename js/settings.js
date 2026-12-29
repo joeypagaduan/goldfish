@@ -59,6 +59,8 @@ const FEATURES = [
   ['Deck overview', 'See any deck\u2019s mana curve, colors, types, and how much ramp, card draw and removal it has. Click a bar to see the cards behind it.'],
   ['Practice opening hands', 'Draw hand after hand, and keep or mulligan. Goldfish counts your lands and how often you keep, next to the real odds.'],
   ['A tutorial', 'A short practice game that points out how everything works. Take it again any time, in Settings.'],
+  ['Counters and titles', 'Poison, energy, experience and rad counters, the Ring, the monarch and the initiative are icons beside each player\u2019s life: click to add, or use the minus. The monarch draws at the end of their turn and loses the crown to combat damage by itself, rad counters mill, and the Ring does what it does. Make tokens can hand tokens and counters to any player, or to every opponent at once.'],
+  ['Lands that enter tapped', 'Lands come in tapped or untapped by what\u2019s on the table, and other cards that change it count too. Paying life or showing a card for one is your choice.'],
   ['One deck for everyone', 'Play Dand\u00e2n and other shared decks: everyone draws from the same library and uses the same graveyard, against friends or the computer. Every card of the Dand\u00e2n and Sneaky Snacker decks works by itself, for you and for the computer.'],
   ['Favorites and folders', 'Heart the decks you love, and sort decks into folders of your own, one at a time or many at once.'],
   ['One roll to go first', 'A die with everyone\u2019s name on it is thrown at the start of each game.'],
