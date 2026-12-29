@@ -9,6 +9,7 @@ import { hiding, keepHiding, artOf, shelves, shown, isShown, open } from './libr
 import { temperPick } from './icons.js';
 import { setScene } from './music.js';
 import { SCENE } from './art.js';
+import { setUp, friendsTab, friendsDo, friendsSubmit, invited, seated, back, atTable } from './live.js';
 import { APP_VERSION, MAKER } from './config.js';
 
 const app = $('#app');
@@ -17,12 +18,12 @@ let decks = [], index = { players: [] }, precons = [], busy = '', saved = null, 
 /** The opening screen. Decks load behind it. */
 async function opening() {
   const ready = load(); ready.catch(() => {}); const g = await D.getKv('game');
-  setScene('home'); app.innerHTML = '<div class="splash"><div class="say"><h1>gold<i>fish</i></h1><p>Playtest your Magic decks against opponents that play back.</p><div class="row"><button class="go" data-do="' + (g ? 'resume' : 'in') + '">' + (g ? 'Resume game' : 'Play') + '</button>' + (g ? '<button data-do="in">Your decks</button>' : '') + '<button data-do="settings">Settings</button></div><p class="by">Created by <b>' + esc(MAKER) + '</b></p></div>' + SCENE + '</div>';
+  setScene('home'); app.innerHTML = '<div class="splash"><div class="say"><h1>gold<i>fish</i></h1><p>Playtest your Magic decks against opponents that play back.</p><div class="row"><button class="go" data-do="' + (g ? 'resume' : 'in') + '">' + (g ? 'Resume game' : 'Play') + '</button>' + (g ? '<button data-do="in">Your decks</button>' : '') + '<button data-do="friends">' + (seated() ? 'Back to your table' : 'Play with friends') + '</button><button data-do="settings">Settings</button></div><p class="by">Created by <b>' + esc(MAKER) + '</b></p></div>' + SCENE + '</div>';
   $('.go', app).focus({ focusVisible: false });
   app.onclick = async e => {
     const b = e.target.closest('[data-do]'); if (!b) return; 
     if (b.dataset.do === 'resume') return openTable(g, home);
-    app.querySelectorAll('.splash button').forEach(x => { x.disabled = true; }); try { await ready; go(b.dataset.do === 'settings' ? 'settings' : 'play'); } catch (x) { broken(x); }
+    app.querySelectorAll('.splash button').forEach(x => { x.disabled = true; }); try { await ready; if (b.dataset.do === 'friends' && seated()) return back(); go(/^(settings|friends)$/.test(b.dataset.do) ? b.dataset.do : 'play'); } catch (x) { broken(x); }
   };
 }
 async function load() { [decks, saved, index, precons] = await Promise.all([D.allDecks(), D.getKv('game'), D.archidektIndex(), D.preconIndex()]); all = shelves(decks, index.players); }
@@ -32,12 +33,12 @@ async function home(to) {
   document.title = 'Goldfish';
   await load(); go('play');
 }
-const TABS = [['play', 'Play'], ['add', 'Add decks'], ['settings', 'Settings'], ['features', 'Features'], ['share', 'Share'], ['about', 'About']];
+const TABS = [['play', 'Play'], ['friends', 'Friends'], ['add', 'Add decks'], ['settings', 'Settings'], ['features', 'Features'], ['share', 'Share'], ['about', 'About']];
 const FOOT = '<footer>Goldfish ' + APP_VERSION + ', created by ' + esc(MAKER) + '. Card data and images come from Scryfall, decks from Archidekt, precon decklists from MTGJSON. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</footer>';
 const every = () => all.flatMap(s => s.decks), cmdOf = d => d.cmd.map(n => n.split(' // ')[0]).join(' + '), count = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 const pic = (url, name) => (url ? '<img src="' + esc(url) + '" alt="" loading="lazy" decoding="async">' : '<i class="blank" aria-hidden="true">' + esc(name[0] || '?') + '</i>');
 function go(t) { setScene('home'); tab = t; find = ''; draw(); scrollTo(0, 0); }
-const VIEWS = { play: playTab, add: addTab, settings: settingsTab };
+const VIEWS = { play: playTab, friends: friendsTab, add: addTab, settings: settingsTab };
 function draw() {
   const title = TABS.find(x => x[0] === tab)[1];
   app.onclick = click; app.onsubmit = submit; app.onchange = change; app.oninput = e => { if (e.target.id === 'dq') { find = e.target.value; sift(); } };
@@ -99,12 +100,12 @@ async function adding(fn) {
 }
 function submit(e) {
   e.preventDefault(); const f = e.target, v = Object.fromEntries(new FormData(f));
-  if (f.dataset.f === 'text') return adding(p => D.build(D.fromText(v.text, v.name.trim()), p));
+  if (f.dataset.f === 'join') return friendsSubmit(); if (f.dataset.f === 'text') return adding(p => D.build(D.fromText(v.text, v.name.trim()), p));
 }
 function click(e) {
   const b = e.target.closest('[data-do]'); if (!b) return;
   const id = b.dataset.id, d = every().find(x => x.id === id), hide = v => { keepHiding({ folders: v ? all.map(s => s.key) : [], decks: [] }); parts(); };
-  (Object.assign(pageDo(app), {
+  (Object.assign(pageDo(app), friendsDo, {
     tab: () => go(b.dataset.tab), chip: () => { chip = b.dataset.k; app.querySelectorAll('[data-do=chip]').forEach(x => x.setAttribute('aria-pressed', x === b)); sift(); }, showall: () => hide(false), hideall: () => hide(true),
     resume: () => openTable(saved, home), play: () => setup(d), add: () => adding(p => D.loadArchidekt(id, p)),
     remove: () => modal('<h2>Remove ' + esc(d.name) + '?</h2><p class="soft">It\u2019s only removed from Goldfish in this browser.</p><div class="row"><button class="go" data-do="yes">Remove</button><button data-do="close">Cancel</button></div>', { yes: async () => { closeModal(); await D.deleteDeck(id); home(); } }),
@@ -160,4 +161,7 @@ function setup(d) {
   fill(); $('#fmt', m).onchange = e => { $('#life', m).value = FORMATS[e.target.value].life; fill(); }; m.querySelectorAll('.os').forEach(x => { x.onchange = show; });
 }
 const broken = e => { app.innerHTML = '<div class="home"><h1>Goldfish can\u2019t open its storage</h1><p class="soft">' + esc(e.message || e) + '. Private browsing windows can block it.</p></div>'; };
-opening().catch(broken);
+setUp(async to => { document.title = 'Goldfish'; await load(); go(to || 'play'); }, () => shown(all, hiding()).concat({ name: 'Commander precons', decks: precons.map(x => ({ id: 'a' + x.id, name: x.name, cmd: x.cmd, n: x.n, src: x })) }));
+// an invite link goes straight to the table's code
+const arrive = () => load().then(() => { if (!atTable()) go('friends'); }).catch(broken); addEventListener('hashchange', () => { if (invited() && !atTable() && !$('.table')) arrive(); });
+if (invited()) arrive(); else opening().catch(broken);

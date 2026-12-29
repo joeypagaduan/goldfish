@@ -1,0 +1,83 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { newRoom, openRoom, deckOf, DOWN } from '../js/room.js';
+import { triggers, outcome } from '../js/triggers.js';
+import { aimed } from '../js/spells.js';
+const T = { land: ['Island', 'Basic Land \u2014 Island', '({T}: Add {U}.)'], bear: ['Bear', 'Creature \u2014 Bear', '', 2, 2], zap: ['Zap', 'Instant', 'Draw a card.'], helper: ['Helper', 'Creature', 'When this creature enters, draw a card.', 1, 1], guard: ['Guard', 'Creature', 'Whenever this creature blocks, you gain 3 life.', 1, 4], boss: ['Boss', 'Legendary Creature', 'Haste', 3, 3], end: ['Clock', 'Enchantment', 'At the beginning of your end step, you gain 1 life.'] };
+/** Everyone's cards have their own ids, so a card that reaches the wrong player shows. */
+const deck = k => { const cards = {}; Object.entries(T).forEach(([i, [name, type, text, p, q]]) => { cards[k + i] = { id: k + i, name: k + ' ' + name, type, text, cost: '{1}', cmc: 1, p: p == null ? null : String(p), q: q == null ? null : String(q) }; }); return { id: k, name: k + ' deck', commanders: [k + 'boss'], main: [].concat(Array(35).fill(k + 'land'), Array(30).fill(k + 'bear'), Array(12).fill(k + 'zap'), Array(12).fill(k + 'helper'), Array(5).fill(k + 'guard'), Array(5).fill(k + 'end')), tokens: [], cards }; };
+let seed = 1; const roll = n => { seed = (seed * 48271) % 2147483647; return seed % n; };
+function table(names, go = true) {
+  const box = {}, out = [], defs = {}, R = newRoom('test', names[0]), all = names.map((n, k) => (k ? 't' + k : 'host'));
+  const room = openRoom(R, (t, m) => { const x = JSON.parse(JSON.stringify(m)); (box[t] = box[t] || {})[x.k] = x; out.push([t, x]); if (x.defs) Object.assign(defs[t] = defs[t] || {}, x.defs); }, () => {}, roll);
+  all.forEach((t, k) => { room.join(t, names[k]); room.handle(t, { k: 'deck', deck: deck('abcd'[k]) }); }); const o = { R, room, box, out, defs, all, say: (k, m) => room.handle(all[k], m), act: (k, ...a) => room.handle(all[k], { k: 'act', acts: a }), see: k => box[all[k]].state };
+  if (go) { room.handle('host', { k: 'start' }); all.forEach((t, k) => o.act(k, { t: 'keep', seat: k, ids: [] })); R.g.turn.seat = 0; R.g.first = 0; o.act(0, { t: 'draw', seat: 0 }); } return o;
+}
+const give = (o, p, d, z = 'hand') => { const g = o.R.g = structuredClone(o.R.g), i = 'x' + g.nextId++; g.cards[i] = { i, d, o: p, c: p, z, tapped: false, face: 0, down: false, counters: {}, mod: [0, 0], att: null, row: null, token: false, cmd: false, since: -1 }; g.seats[p][z].push(i); return i; };
+const cast = (o, p, d) => { const i = give(o, p, d); o.act(p, { t: 'cast', id: i, seat: p }); return i; }, ok = (o, k) => o.say(k, { k: 'ok', key: o.see(k).live.key }), hand = (o, p) => o.R.g.seats[p].hand.length;
+
+test('the lobby: names, decks, a full table, and starting', () => {
+  const o = table(['Ana', 'Bob', 'Bob'], false), l = () => o.box.host.room; assert.deepEqual(l().seats.map(x => x.name), ['Ana', 'Bob', 'Bob 2']); assert.equal(l().seats[1].deck.name, 'b deck');
+  o.room.join('t3', '<b>Cy</b>'); o.say(1, { k: 'start' }); assert.equal(o.R.g, null); o.say(0, { k: 'start' }); assert.match(o.box.host.no.text, /hasn’t chosen a deck/); assert.equal(o.room.join('t9', 'Dee'), 'That table is full.');
+  o.say(1, { k: 'kick', seat: 2 }); assert.equal(o.R.seats.length, 4); o.say(0, { k: 'kick', seat: 3 }); assert.equal(o.R.seats.length, 3); assert.ok(o.box.t3.bye); o.say(0, { k: 'start' }); assert.ok(o.see(1).state); assert.match(o.room.join('t9', 'Dee'), /already started/); assert.equal(deckOf({ cards: {}, main: ['x'] }), null);
+});
+test('no one gets another player’s hand, library or face-down cards', () => {
+  const o = table(['Ana', 'Bob']), s = o.see(1).state; assert.equal(s.seats[0].hand.length, hand(o, 0)); assert.ok(s.seats[0].hand.concat(s.seats[0].library).every(x => x === null)); assert.equal(s.rng, 0);
+  assert.ok(Object.values(s.cards).every(c => c.o === 1 || c.z === 'command')); assert.deepEqual(Object.keys(o.defs.t1).filter(i => i[0] === 'a'), ['aboss']); assert.ok(o.defs.host.aland);
+  const i = give(o, 0, 'abear'); o.act(0, { t: 'move', ids: [i], to: 'battlefield', down: true, seat: 0 }); const c = o.see(1).state.cards[i]; assert.equal(c.d, DOWN.id); assert.ok(!o.defs.t1.abear); assert.ok(!/Bear/.test(JSON.stringify(o.see(1)))); assert.equal(o.see(0).state.cards[i].d, 'abear'); assert.deepEqual(o.see(1).from[i], ['hand', 0]);
+  o.act(0, { t: 'down', ids: [i], seat: 0 }); assert.equal(o.see(1).state.cards[i].d, 'abear'); assert.ok(o.defs.t1.abear);
+  o.act(0, { t: 'move', ids: [i], to: 'hand', seat: 0 }); assert.ok(!o.see(1).state.cards[i]); assert.deepEqual(o.see(1).gone[i], ['hand', 0]);
+  o.say(0, { k: 'show', on: true }); assert.equal(o.see(1).state.seats[0].hand.length, hand(o, 0)); assert.ok(o.see(1).state.cards[o.see(1).state.seats[0].hand[0]]); o.say(0, { k: 'show', on: false }); assert.equal(o.see(1).state.seats[0].hand[0], null);
+});
+test('a spell waits until everyone else has said yes', () => {
+  const o = table(['Ana', 'Bob', 'Cy']), n = hand(o, 0), i = cast(o, 0, 'azap'); assert.deepEqual(o.see(1).live.need, [1, 2]); ok(o, 1); assert.equal(o.R.g.stack.length, 1); o.say(1, { k: 'ok', key: 'old' }); assert.equal(o.R.g.stack.length, 1);
+  const j = cast(o, 2, 'czap'); assert.deepEqual(o.see(0).live.need, [0, 1]); ok(o, 0); ok(o, 1); assert.deepEqual(o.R.g.stack, [i]); assert.deepEqual(o.see(0).live.need, [1, 2], 'everyone gets another say'); ok(o, 1); ok(o, 2); assert.equal(o.R.g.stack.length, 0); assert.equal(o.R.g.cards[i].z, 'graveyard'); assert.equal(o.R.g.cards[j].z, 'graveyard'); assert.ok(n);
+  o.act(1, { t: 'resolve', seat: 0 }); assert.match(o.box.t1.no.text, /can’t be done/);
+});
+test('triggers belong to their player, and the stack waits for them', () => {
+  const o = table(['Ana', 'Bob']), i = cast(o, 0, 'ahelper'); ok(o, 1); assert.equal(o.R.g.cards[i].z, 'battlefield'); const x = o.R.g.trig[0]; assert.equal(x.seat, 0); assert.deepEqual(o.see(1).live.slow, [0]); o.act(1, { t: 'fire', k: x.k, seat: 0, fx: [], aims: [] }); assert.equal(o.R.g.trig.length, 1);
+  o.act(0, { t: 'nextTurn' }); assert.match(o.box.host.no.text, /triggers first/); const n = hand(o, 0), r = outcome(x, o.R.defs, () => '').r; o.act(0, { t: 'fire', k: x.k, seat: 0, fx: aimed(o.R.g, 0, r, []), aims: [], left: [] }); assert.equal(hand(o, 0), n + 1);
+});
+test('combat: blocks, then the block triggers, then damage', () => {
+  const o = table(['Ana', 'Bob', 'Cy']), a = give(o, 0, 'abear', 'battlefield'), b = give(o, 1, 'bguard', 'battlefield'); o.act(1, { t: 'attack', seat: 1, list: [{ id: b, to: 0 }] }); assert.equal(o.R.g.combat || null, null); assert.match(o.box.t1.no.text, /Ana’s turn/);
+  o.act(0, { t: 'attack', seat: 0, list: [{ id: a, to: 1 }] }, { t: 'blocked', seat: 0 }); assert.equal(o.see(1).live.what, 'fight'); o.act(0, { t: 'damage', seat: 0 }); assert.match(o.box.host.no.text, /Wait for Bob and Cy/); o.act(2, { t: 'block', id: b, on: a, seat: 1 }); assert.equal(o.R.g.combat.atk[0].by.length, 0);
+  o.act(1, { t: 'block', id: b, on: a, seat: 1 }); ok(o, 1); ok(o, 2); assert.equal(o.R.g.trig.length, 1); o.act(1, { t: 'block', id: b, seat: 1 }); assert.match(o.box.t1.no.text, /already set/); o.act(0, { t: 'damage', seat: 0 }); assert.match(o.box.host.no.text, /Bob is dealing/); o.act(1, { t: 'pass', ks: [o.R.g.trig[0].k], seat: 1 }); o.act(0, { t: 'damage', seat: 0 }); assert.equal(o.R.g.combat, null); assert.equal(o.R.g.seats[1].life, 40);
+});
+test('ending a turn, holding on, and each player’s own turn options', () => {
+  const o = table(['Ana', 'Bob']); o.say(1, { k: 'prefs', stopAtUpkeep: true }); o.act(1, { t: 'nextTurn' }); assert.equal(o.R.g.turn.seat, 0); o.say(1, { k: 'hold', on: true }); o.act(0, { t: 'nextTurn' }); assert.match(o.box.host.no.text, /hold on/); o.say(0, { k: 'hold', on: false }); assert.equal(o.R.hold, 1); o.say(1, { k: 'hold', on: false });
+  o.act(0, { t: 'nextTurn' }); assert.equal(o.see(1).live.what, 'end'); assert.equal(o.R.g.turn.seat, 0); ok(o, 1); assert.equal(o.R.g.turn.seat, 1); assert.equal(o.R.g.turn.phase, 'upkeep');
+});
+test('you can only take back your own last move', () => {
+  const o = table(['Ana', 'Bob']); o.act(0, { t: 'life', seat: 0, d: -3 }); o.act(1, { t: 'life', seat: 0, d: -1 }); assert.equal(o.R.g.log.at(-1).by, 1); assert.equal(o.see(0).live.undo, false); o.say(0, { k: 'undo' }); assert.equal(o.R.g.seats[0].life, 36); o.say(1, { k: 'undo' }); assert.equal(o.R.g.seats[0].life, 37); o.say(0, { k: 'undo' }); assert.equal(o.R.g.seats[0].life, 40);
+  const n = hand(o, 0); cast(o, 0, 'azap'); ok(o, 1); assert.equal(o.R.g.stack.length, 0); o.say(0, { k: 'undo' }); assert.equal(hand(o, 0), n + 1, 'the spell and what it did are both undone');
+});
+test('someone drops out: the game goes on, and the same seat is theirs again', () => {
+  const o = table(['Ana', 'Bob', 'Cy']); cast(o, 0, 'azap'); ok(o, 1); assert.equal(o.R.g.stack.length, 1); o.room.left('t2'); assert.equal(o.R.g.stack.length, 0); assert.deepEqual(o.see(0).live.on, [true, true, false]);
+  const mine = o.R.g.seats[2].hand; assert.equal(o.room.join('t2', 'whoever'), 2); assert.deepEqual(o.see(2).state.seats[2].hand, mine); assert.ok(o.see(2).defs.cland); assert.deepEqual(o.see(2).toks, []);
+  o.act(0, { t: 'nextTurn' }); ok(o, 1); ok(o, 2); assert.equal(o.R.g.turn.seat, 1); o.say(0, { k: 'skip' }); assert.equal(o.R.g.turn.seat, 1); o.room.left('t1'); o.say(0, { k: 'skip' }); assert.equal(o.R.g.turn.seat, 2);
+  o.act(2, { t: 'out', seat: 2 }); assert.ok(o.R.g.seats[2].lost); assert.equal(o.R.g.turn.seat, 0); o.say(0, { k: 'lobby' }); assert.equal(o.R.g, null); assert.deepEqual(o.R.seats.map(x => x.name), ['Ana', 'Cy']);
+  const p = openRoom(structuredClone(o.R), () => {}, () => {}, roll); assert.equal(p.join('t2', ''), 1, 'a saved room can be opened again');
+});
+test('leaving before the game starts doesn’t strand the others', () => { const o = table(['Ana', 'Bob', 'Cy'], false); o.say(0, { k: 'start' }); o.act(0, { t: 'keep', seat: 0, ids: [] }); o.act(1, { t: 'keep', seat: 1, ids: [] }); assert.equal(o.R.g.started, false); o.say(2, { k: 'leave' }); assert.equal(o.R.g.started, true); assert.ok(!o.R.g.seats[o.R.g.turn.seat].lost); });
+test('odd messages change nothing', () => {
+  const o = table(['Ana', 'Bob']), i = o.R.g.seats[0].hand[0], was = JSON.stringify(o.R.g); [{ t: 'move', ids: [i], to: 'graveyard', seat: 0 }, { t: 'life', seat: 0, d: '<img>' }, { t: 'counter', ids: [], name: 'x', d: 1 }, { t: 'life', seat: 9, d: 1 }, { t: 'draw', seat: 0 }, { t: 'trigger', seat: 1, fx: [] }, { t: 'constructor' }, { t: 'out', seat: 0 }, { t: 'mana', seat: 0, c: 'U', d: 1 }].forEach(a => o.act(1, a));
+  [null, 5, { k: 'constructor' }, { k: 'act' }, { k: 'act', acts: [null, 3] }, { k: 'defs', defs: { '~down': { name: 'x' }, aland: { name: 'x' } } }].forEach(m => o.say(1, m)); assert.equal(JSON.stringify(o.R.g), was); assert.equal(o.R.defs.aland.name, 'a Island');
+});
+test('random games: nothing hidden gets out, and nobody gets stuck', () => {
+  for (let g = 0; g < 9; g++) {
+    seed = 99 + g * 7; const o = table(['Ana', 'Bob', 'Cy', 'Dee'].slice(0, 2 + g % 3)), open = new Set(), n = o.all.length; 
+    const seen = () => { Object.values(o.R.g.cards).forEach(c => { if (!/^(hand|library)$/.test(c.z) && !c.down) open.add(c.d); }); (o.R.g.dead || []).forEach(x => open.add(x.c.d)); };
+    for (let k = 0; k < 400; k++) {
+      const p = roll(n), L = o.see(p).live, s = o.see(p).state, S = s.seats[p], T = s.turn.seat, pick = l => l[roll(l.length)]; seen();
+      const mine = (s.trig || []).filter(x => x.seat === p); if (mine.length) { const x = mine[0], r = outcome(x, o.defs[o.all[p]], () => 'tok'); if (r && r.simple && roll(4)) o.act(p, { t: 'fire', k: x.k, seat: p, fx: aimed(s, p, r.r, []), aims: [], left: [] }); else o.act(p, { t: 'pass', ks: [x.k], seat: p }); }
+      else if (L.need.includes(p)) { if (roll(6) || !S.hand.length) ok(o, p); else o.act(p, { t: 'cast', id: pick(S.hand), seat: p }); }
+      else if (T === p && s.combat) o.act(p, { t: 'damage', seat: p }); else if (T === p && !s.stack.length && !L.what) { const b = S.battlefield.filter(i => /bear|boss|guard/.test(s.cards[i].d) && !s.cards[i].tapped), foe = s.seats.findIndex((x, q) => q !== p && !x.lost); if (!s.turn.fought && b.length && foe >= 0 && roll(2)) o.act(p, { t: 'attack', seat: p, list: b.map(id => ({ id, to: foe })) }, { t: 'blocked', seat: p }); else o.act(p, { t: 'nextTurn' }); }
+      else if (S.hand.length && roll(3)) { const i = pick(S.hand); o.act(p, /land/.test(s.cards[i].d) ? { t: 'move', ids: [i], to: 'battlefield', seat: p } : roll(5) ? { t: 'cast', id: i, seat: p } : { t: 'move', ids: [i], to: 'battlefield', down: true, seat: p }); }
+      else if (!roll(12)) o.say(p, { k: 'undo' }); else if (p && !roll(25)) { o.room.left(o.all[p]); o.room.join(o.all[p]); }
+      seen();
+    }
+    // from any mess, answering what you're asked always gets the game going again
+    for (let turn = 0; turn < 4; turn++) { const was = o.R.g.clock; for (let k = 0; k < 400 && o.R.g.clock === was; k++) { const p = k % n, L = o.see(p).live, s = o.see(p).state, x = (s.trig || []).filter(y => y.seat === p); if (x.length) o.act(p, { t: 'pass', ks: x.map(y => y.k), seat: p }); else if (L.need.includes(p)) ok(o, p); else if (s.turn.seat === p && s.combat) o.act(p, { t: 'damage', seat: p }); else if (s.turn.seat === p && !L.what) o.act(p, { t: 'nextTurn' }); } assert.notEqual(o.R.g.clock, was, 'stuck in game ' + g); seen(); }
+    o.all.forEach((t, p) => { Object.keys(o.defs[t]).forEach(i => assert.ok(i === DOWN.id || i[0] === 'abcd'[p] || open.has(i), t + ' was shown ' + i)); });
+    o.out.filter(x => x[1].k === 'state').forEach(([t, m]) => { const p = o.all.indexOf(t); Object.values(m.state.cards).forEach(c => assert.ok(c.o === p || !/^(hand|library)$/.test(c.z))); });
+  }
+});

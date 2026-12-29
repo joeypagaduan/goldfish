@@ -13,7 +13,8 @@ export const FORMATS = { commander: { name: 'Commander', life: 40 }, sixty: { na
 
 const face = (def, c) => (def && def.faces && def.faces[(c && c.face) || 0]) || def || {};
 export const faceOf = face;
-export const isHuman = x => !!x && x.kind === 'deck' && !x.bot;
+/** Played from this screen. In a live game everyone else's seat is marked friend, on each player's own copy. */
+export const isHuman = x => !!x && x.kind === 'deck' && !x.bot && !x.friend;
 export const isPermanent = f => !/\b(Instant|Sorcery)\b/.test(String(f.type || '').split(' // ')[0]);
 /** Which battlefield row a card belongs in: 0 creatures, 1 everything else, 2 lands. */
 export function rowOf(f) {
@@ -299,11 +300,15 @@ function settle(s, defs) {
   Object.values(s.cards).forEach(c => { if (c.aura && c.z === 'battlefield' && !c.att) perish(s, c); });
   s.seats.forEach((x, p) => {
     if (x.lost || isHuman(x) || !(x.life <= 0 || (x.counters.Poison || 0) >= 10 || Object.values(x.cmd).some(v => v >= 21))) return;
-    x.lost = true; log(s, p, x.name + ' is out of the game');
-    if (s.combat) { s.combat.atk = s.combat.atk.filter(a => a.to !== p); if (!s.combat.atk.length) { s.combat = null; s.turn.phase = 'main2'; } }
-    Object.values(s.cards).forEach(c => { if (c.o === p) { lift(s, c); delete s.cards[c.i]; } else if (c.c === p && c.z === 'battlefield') { lift(s, c); c.c = c.o; s.seats[c.o].battlefield.push(c.i); } });
+    fall(s, p);
   });
   if (!s.combat) fates(s, 'combat'); return s;
+}
+/** A player leaves the game, and takes their cards along. */
+function fall(s, p) {
+  const x = s.seats[p]; x.lost = true; log(s, p, x.name + ' is out of the game');
+  if (s.combat) { s.combat.atk = s.combat.atk.filter(a => a.to !== p); if (!s.combat.atk.length) { s.combat = null; s.turn.phase = 'main2'; } }
+  Object.values(s.cards).forEach(c => { if (c.o === p) { lift(s, c); delete s.cards[c.i]; } else if (c.c === p && c.z === 'battlefield') { lift(s, c); c.c = c.o; s.seats[c.o].battlefield.push(c.i); } });
 }
 /** The next state. defs is only read, for names and card types. Unknown or impossible actions change nothing. */
 export function reduce(state, a, defs) {
@@ -347,7 +352,7 @@ function step(state, a, defs) {
     case 'move': {
       if (!cards.length) return state;
       const hidden = z => z === 'library' || z === 'hand', from = cards[0].z;
-      const secret = hidden(from) && hidden(a.to), what = secret ? (cards.length === 1 ? 'a card' : cards.length + ' cards') : names(cards);
+      const secret = hidden(from) && hidden(a.to), what = secret ? (cards.length === 1 ? 'a card' : cards.length + ' cards') : a.down && hidden(from) ? (cards.length === 1 ? 'a face-down card' : cards.length + ' face-down cards') : names(cards);
       cards.forEach(c => put(s, c, a.to, a)); if (a.land) s.turn.land = true;
       if (from !== a.to) log(s, p, what + ': ' + ZONE_NAMES[from] + ' to ' + (a.to === 'library' ? (a.pos === 'bottom' ? 'bottom' : a.pos ? 'position ' + (+a.pos + 1) : 'top') + ' of library' : ZONE_NAMES[a.to]));
       break;
@@ -452,6 +457,7 @@ function step(state, a, defs) {
       const c = cards[0], cb = s.combat; if (!cb || !c || c.z !== 'battlefield' || c.c === cb.seat) return state;
       cb.atk.forEach(x => { x.by = x.by.filter(i => i !== c.i); }); const at = a.on && cb.atk.find(x => x.id === a.on); if (at && at.to === c.c) at.by.push(c.i); break;
     }
+    case 'out': if (seat.lost) return state; seat.kept = true; fall(s, p); break; // a player gives up, or accepts they've lost
     case 'told': if (!s.combat) return state; s.combat.told = true; break; // the player's blocks are final, so their triggers can happen
     case 'blocked': if (!s.combat) return state; s.combat.step = 'damage'; break;
     case 'damage': { // over: { seat: n } replaces the damage worked out for a seat
