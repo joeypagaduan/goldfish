@@ -1,10 +1,11 @@
 // Simulated opponents. Each pilots a real deck: read.js turns its cards into things it can do, and think() looks at the
 // state and answers with the next engine action. It needs no screen and no memory, so undo and saved games just work.
-import { landHeld, isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack } from './engine.js';
+import { reworded, landHeld, isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack } from './engine.js';
 import { read, fits, playable, effects } from './read.js';
 import { abilityOf, outcome } from './triggers.js';
 import { aimed, legal } from './spells.js';
 import { tokenOf } from './tokens.js';
+import { ours, choose, mainMove, react as poolReact, reply, rescue, meddle, want } from './pool.js';
 
 /** An opponent's seat for newGame. deck: { name, commanders, main, cards }. */
 export function botSeat(deck, aggro, inter, commander) {
@@ -14,7 +15,7 @@ export function botSeat(deck, aggro, inter, commander) {
 
 /* ---------- judging the table ---------- */
 /** A steady coin flip: the same moment always gives the same answer, so undo and replays agree. */
-function luck(s, salt) { let h = 2166136261; const t = s.rng + '|' + (s.clock || 0) + '|' + salt; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; }
+export function luck(s, salt) { let h = 2166136261; const t = s.rng + '|' + (s.clock || 0) + '|' + salt; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; }
 export function worth(c, def) {
   const x = stats(c, def), f = faceOf(def, c), kw = w => (has(c, def, w) ? 1 : 0);
   return x.p + x.q * .5 + (def.cmc || 0) * .5 + kw('flying') * 1.5 + kw('deathtouch') + kw('double strike') * 2 + (c.cmd ? 2 : 0) + (c.token ? -1 : 0) + Math.min(3, String(f.text || '').length / 90);
@@ -23,7 +24,7 @@ const NONE = { name: '', type: '', text: '', cost: '', cmc: 0 };
 const pile = (s, p, z) => s.seats[p][z].map(i => s.cards[i]);
 const crew = (s, defs, p) => pile(s, p, 'battlefield').filter(c => isCreature(c, defs[c.d] || NONE));
 const foes = (s, p) => s.seats.map((x, k) => k).filter(k => k !== p && !s.seats[k].lost);
-const know = (c, defs) => read(defs[c.d] || NONE, c.z === 'battlefield' && c.face);
+const know = (c, defs) => read(c.hack ? reworded(defs[c.d] || NONE, c) : defs[c.d] || NONE, c.z === 'battlefield' && c.face);
 const value = (s, defs, c) => { const d = defs[c.d] || NONE; return isCreature(c, d) ? worth(c, d) : isLand(c, d) ? 1 : 1 + (d.cmc || 0) + Math.min(3, String(d.text || '').length / 60) - (c.token ? 3 : 0); };
 /** The best thing for a removal effect to hit, or null. The people testing decks get a little more attention than other opponents. */
 function mark(s, defs, p, fx, among) {
@@ -40,7 +41,7 @@ function mark(s, defs, p, fx, among) {
 }
 
 /* ---------- mana ---------- */
-function sources(s, defs, p) {
+export function sources(s, defs, p) {
   return pile(s, p, 'battlefield').filter(c => !c.tapped).map(c => { const r = know(c, defs), d = defs[c.d] || NONE; return !r.mana || c.down || (isCreature(c, d) && c.since === s.clock && !has(c, d, 'haste')) ? null : { i: c.i, n: r.mana.n, colors: r.mana.colors, sac: r.mana.sac }; }).filter(Boolean).sort((a, b) => a.sac - b.sac || a.colors.length - b.colors.length || a.n - b.n);
 }
 const total = l => l.reduce((n, x) => n + x.n, 0);
@@ -58,7 +59,7 @@ export function payFor(src, cost, extra) {
 }
 const taxOf = (s, p, c) => (c.z === 'command' ? (s.seats[p].tax[c.i] || 0) * 2 : 0);
 /** How a card would be paid for now: { tap, use, x, spent }, or null. keep: mana to leave untapped. */
-function afford(s, defs, p, c, keep) {
+export function afford(s, defs, p, c, keep) {
   const r = know(c, defs), src = sources(s, defs, p), have = total(src) - (keep || 0), base = r.cmc + taxOf(s, p, c); if ((!r.cost && !r.cmc) || base > have) return null;
   const x = r.x ? have - base : 0; if (r.x && x < 2) return null; const w = payFor(src, r.cost, taxOf(s, p, c) + x); return w && Object.assign(w, { x: x, spent: base + x });
 }
@@ -88,7 +89,7 @@ function ready(s, defs, p, src, list, o) {
 }
 /** The cards an opponent would miss least from its hand. */
 function spare(s, defs, p, n, not) {
-  const lands = pile(s, p, 'battlefield').filter(c => isLand(c, defs[c.d] || NONE)).length;
+  if (s.shared) return pile(s, p, 'hand').filter(c => c.i !== not).sort((a, b) => want(s, defs, p, a) - want(s, defs, p, b)).slice(0, n).map(c => c.i); const lands = pile(s, p, 'battlefield').filter(c => isLand(c, defs[c.d] || NONE)).length;
   return pile(s, p, 'hand').filter(c => c.i !== not).map(c => { const d = defs[c.d] || NONE; return { i: c.i, v: !playable(d) ? 0 : isLand(c, d) ? (lands < 5 ? 9 : 1) : 3 + Math.min(d.cmc || 0, lands + 1) }; }).sort((a, b) => a.v - b.v).slice(0, n).map(x => x.i);
 }
 const tgtOf = fx => (fx.find(f => f.tgt && f.k !== 'raise') || {}).tgt;
@@ -98,7 +99,7 @@ const AIMED = /^(kill|exile|bounce|dmg|shrink)$/;
 function removal(s, defs, p, picky, among, instant) {
   let out = null;
   pile(s, p, 'hand').forEach(c => {
-    const r = know(c, defs); if (!r.spellType || (instant && r.sorcery)) return; const modes = r.spell.filter(l => l.some(f => AIMED.test(f.k))); if (!modes.length) return; const w = afford(s, defs, p, c); if (!w) return;
+    const r = know(c, defs); if (!r.spellType || ours(s, defs[c.d] || NONE) || (instant && r.sorcery)) return; const modes = r.spell.filter(l => l.some(f => AIMED.test(f.k))); if (!modes.length) return; const w = afford(s, defs, p, c); if (!w) return;
     modes.forEach(l => { const fx = ready(s, defs, p, c, l, { x: w.x, picky: picky, among: among }); if (fx && fx.hit && (!out || fx.hit - w.spent * .3 > out.v)) out = { v: fx.hit - w.spent * .3, act: castFx(p, c, w, fx) }; });
   });
   return out && out.act;
@@ -106,14 +107,14 @@ function removal(s, defs, p, picky, among, instant) {
 export const kindFits = (what, type) => !what || (what === 'noncreature' ? !/creature/i.test(type) : what === 'nonland' ? !/land/i.test(type) : what === 'historic' ? /legendary|artifact|saga/i.test(type) : what === 'permanent' || what.split(/ or |, /).some(w => type.toLowerCase().includes(w.replace(/^(other|nontoken) /, ''))));
 /** A counterspell for the spell on top of the stack, or null. Also asked before a player's permanent resolves on its own. */
 export function counterFor(s, defs, id) {
-  const c = s.cards[id]; if (!c || !isHuman(s.seats[c.c])) return null;
+  const c = s.cards[id]; if (!c || !isHuman(s.seats[c.c])) return null; if (s.shared) { const a = reply(s, defs, id); if (a) return a; }
   const d = defs[c.d] || NONE; if (/can(\u2019|')t be countered/i.test(d.text || '')) return null;
   const v = (d.cmc || 0) + (c.cmd ? 2 : 0) + Math.min(2, String(d.text || '').length / 120), type = String((faceOf(d, c) || d).type || '').split(' // ')[0];
   for (const p of foes(s, c.c)) {
     const b = s.seats[p].bot; if (!b || ((s.turn.acted || {})[p] || 0) > b.inter) continue;
     if (v < [99, 4, 2.6][b.inter] || luck(s, 'counter' + p + id) > [0, .7, .9][b.inter]) continue;
     for (const h of pile(s, p, 'hand')) {
-      const r = know(h, defs); if (!r.spellType) continue; const l = r.spell.find(m => m.some(f => f.k === 'counter' && kindFits(f.only, type) && (f.max == null || d.cmc <= f.max) && (f.min == null || d.cmc >= f.min))); if (!l) continue;
+      const r = know(h, defs); if (!r.spellType || ours(s, defs[h.d] || NONE)) continue; const l = r.spell.find(m => m.some(f => f.k === 'counter' && kindFits(f.only, type) && (f.max == null || d.cmc <= f.max) && (f.min == null || d.cmc >= f.min))); if (!l) continue;
       const w = afford(s, defs, p, h); if (!w) continue; const rest = l.filter(f => f.k !== 'counter'); return castFx(p, h, w, [Object.assign({ k: 'counter', tgt: id }, l.some(f => f.k === 'counter' && f.top) ? { top: true } : {})].concat((rest.length && ready(s, defs, p, h, rest, { loose: true, x: w.x })) || []));
     }
   }
@@ -180,7 +181,7 @@ function points(s, defs, p, id, r) {
 }
 /** What an opponent does with one of its triggers, as effects ready to happen, or null when it can't or won't. */
 function answer(s, defs, p, x) {
-  const t = abilityOf(x, defs); if (!t || t.cost || (/^(if|unless) /.test(t.text) && !x.met)) return null; const src = s.cards[x.i] || { i: x.i, d: x.d, c: p, o: p, z: 'gone', face: x.face, counters: {}, mod: [0, 0] }, near = (defs[x.d] || NONE).tokens, tok = w => tokenOf(w, defs, near);
+  const t = abilityOf(x, defs); if (!t || t.cost || (/^(if|unless) /.test(t.text) && !x.met)) return null; const src = s.cards[x.i] || { i: x.i, d: x.d, c: p, o: p, z: 'gone', face: x.face, counters: {}, mod: [0, 0] }, near = (defs[x.d] || NONE).tokens; if (x.pool && (defs[x.d] || NONE).name === 'Mystic Sanctuary') { const i = rescue(s, defs, p); return i ? [{ k: 'tuck', pos: 'top', tgt: i }] : null; } const  tok = w => tokenOf(w, defs, near);
   for (const text of t.modes ? t.text.split('\n').filter(l => /^\u2022/.test(l)).map(l => l.replace(/^\u2022\s*(?:[^\u2014.]{2,40}\u2014 )?/, '')) : [null]) {
     const o = outcome(x, defs, tok, text == null ? undefined : text), whole = !o.r.left.length && o.r.fx.length; if (whole && !o.r.slots.length) return aimed(s, p, o.r, []);
     const l = ready(s, defs, p, src, effects(o.text.replace(/%/g, 'it')).filter(f => f.n !== 'x' && !(f.k === 'grow' && f.who === 'self' && x.at)), { loose: true }); if (l) return l.slice();
@@ -205,7 +206,7 @@ function landDrop(s, defs, p) {
 function mainPlay(s, defs, p) {
   const me = s.seats[p], b = me.bot, hand = pile(s, p, 'hand'), D = c => defs[c.d] || NONE, bf = pile(s, p, 'battlefield'), done = s.turn.done || [];
   for (const c of bf) { const r = know(c, defs); if (r.fetch && !c.tapped) { const fx = ready(s, defs, p, c, [r.fetch]); if (fx) return { t: 'trigger', seat: p, id: c.i, key: c.i + ':f', fx: fx.slice(), sac: true, life: r.fetch.pay }; } }
-  if (!s.turn.land) { const l = landDrop(s, defs, p); if (l) return l; }
+  if (!s.turn.land) { const l = landDrop(s, defs, p); if (l) return l; } if (s.shared) { const a = mainMove(s, defs, p); if (a) return a; }
   const src = sources(s, defs, p), free = total(src), lands = bf.filter(c => know(c, defs).land).length, sum = l => l.reduce((n, c) => n + Math.max(1, value(s, defs, c)), 0);
   if (b.inter) {
     for (const c of hand) {
@@ -224,7 +225,7 @@ function mainPlay(s, defs, p) {
   const keep = tricks.length && lands >= 4 && crew(s, defs, p).length && luck(s, 'hold' + p) < [0, .5, .8][b.inter] ? Math.min(...tricks) : 0, names = bf.filter(c => /Legendary/.test(D(c).type)).map(c => D(c).name);
   let best = null;
   hand.concat(pile(s, p, 'command')).forEach(c => {
-    const r = know(c, defs), d = D(c); if (r.land || !playable(d) || names.includes(d.name)) return; const w = afford(s, defs, p, c, keep); if (!w) return; let act = castFx(p, c, w, []), v = w.spent + (c.cmd ? 3 : 0) + (r.mana && !r.mana.sac ? Math.max(0, 7 - lands) * 1.2 : 0) + r.on.length; delete act.fx; delete act.tgt;
+    const r = know(c, defs), d = D(c); if (r.land || ours(s, d) || !playable(d) || names.includes(d.name)) return; const w = afford(s, defs, p, c, keep); if (!w) return; let act = castFx(p, c, w, []), v = w.spent + (c.cmd ? 3 : 0) + (r.mana && !r.mana.sac ? Math.max(0, 7 - lands) * 1.2 : 0) + r.on.length; delete act.fx; delete act.tgt;
     if (r.spellType) { let l = null; r.spell.forEach(m => { if (l || m.some(f => f.k === 'counter' || f.k === 'wipe' || AIMED.test(f.k))) return; l = ready(s, defs, p, c, m, { x: w.x }); }); if (!l) return; act = castFx(p, c, w, l); v += l.some(f => f.k === 'ramp') ? Math.max(-3, 6 - lands) * 1.2 : l.some(f => f.k === 'draw') ? Math.max(-2, 5 - hand.length) : l.some(f => /^(rally|grow)$/.test(f.k)) ? -3 : 0; }
     else {
       const e = {}; if (r.pw) e.count = { loyalty: +((r.front || {}).loyalty) || w.x || 3 }; else if (r.counters) e.count = { '+1/+1': r.counters === 'x' ? w.x : r.counters };
@@ -258,8 +259,9 @@ export function describe(s, defs, fx) {
 export function think(s, defs, o) {
   o = o || {}; if (!s.started) return null;
   const bots = s.seats.map((x, p) => p).filter(p => s.seats[p].bot && !s.seats[p].lost), T = s.turn, on = s.seats[T.seat], done = isHuman(on) && o.ending && !s.stack.length && !s.combat ? { next: true, ms: 0 } : null;
-  if (!bots.length && !on.bot) return done;
   const say = (p, act, ms) => ({ who: p, act: act, ms: ms });
+  if (s.todo) return s.seats[s.todo.p].bot ? say(s.todo.p, choose(s, defs), 1200) : null; if (T.over) return say(T.seat, { t: 'nextTurn', seat: T.seat }, 1200); // a choice in the middle of a spell, and a turn that a spell ended
+  if (!bots.length && !on.bot) return done;
   // a commander that was destroyed or exiled by a player goes back where it belongs
   const lost = Object.values(s.cards).find(c => c.cmd && s.seats[c.o].bot && (c.z === 'graveyard' || c.z === 'exile')); if (lost) return say(lost.o, { t: 'move', seat: lost.o, ids: [lost.i], to: 'command' }, 300);
   // a trigger someone is responding to: it happens once the stack is back where it was
@@ -270,7 +272,7 @@ export function think(s, defs, o) {
     if (s.seats[c.c].bot) return concerns(s, defs, c) || o.all ? null : say(c.c, { t: 'resolve', id: c.i, seat: c.c }, 1100);
     const no = counterFor(s, defs, c.i); return no ? say(no.seat, no, 700) : null;
   }
-  const react = (p, picky, among) => { const b = s.seats[p].bot; if (!b.inter || ((T.acted || {})[p] || 0) >= b.inter || luck(s, 'react' + p + T.phase) > [0, .55, .85][b.inter]) return null; return removal(s, defs, p, picky, among, true); };
+  const react = (p, picky, among) => { const b = s.seats[p].bot; if (s.shared) { const a = poolReact(s, defs, p, among); if (a) return a; } if (!b.inter || ((T.acted || {})[p] || 0) >= b.inter || luck(s, 'react' + p + T.phase) > [0, .55, .85][b.inter]) return null; return removal(s, defs, p, picky, among, true); };
   if (s.combat) {
     const cb = s.combat, by = s.seats[cb.seat], defenders = [...new Set(cb.atk.map(a => a.to))];
     if (cb.step === 'declare') {
@@ -286,6 +288,7 @@ export function think(s, defs, o) {
   }
   const p = T.seat; if (on.lost) return say(p, { t: 'nextTurn', seat: p }, 200);
   if (T.phase === 'untap' || T.phase === 'upkeep') return say(p, { t: 'phase', to: 'draw', seat: p }, 350);
+  if (T.phase === 'draw' && s.shared && drawWaiting(s)) { const c = meddle(s, defs); return Object.assign(say(p, { t: 'draw', seat: p, key: 'd' + s.clock }, c ? 1600 : 450), c && o.all ? { ask: 'is about to draw for the turn', may: c } : {}); } // the next card is everyone's business
   if (T.phase === 'draw') return say(p, drawWaiting(s) ? { t: 'draw', seat: p } : { t: 'phase', to: 'main1', seat: p }, 450);
   if (T.phase === 'main1') { const a = mainPlay(s, defs, p); return a ? say(p, a, a.t === 'cast' ? 750 : 600) : say(p, { t: 'phase', to: 'combat', seat: p }, 350); }
   if (T.phase === 'combat') { const a = !T.fought && chooseAttack(s, defs, p); return say(p, a || { t: 'phase', to: 'main2', seat: p }, a ? 900 : 300); }

@@ -1,6 +1,6 @@
 // Could a player respond right now? Reads their hand, board, graveyard and untapped mana. When it isn't sure it says yes:
 // stopping once too often is better than taking a chance to respond away.
-import { faceOf, isHuman, isCreature, has, canBlock, combatResult } from './engine.js';
+import { reworded, faceOf, isHuman, isCreature, has, canBlock, combatResult } from './engine.js';
 import { read } from './read.js';
 import { kindFits } from './bot.js';
 
@@ -14,13 +14,13 @@ export function halves(d) {
 }
 
 /* ---------- mana ---------- */
-function purse(s, defs, p) {
+export function purse(s, defs, p) {
   const out = []; let loose = false;
   s.seats[p].battlefield.map(i => s.cards[i]).forEach(c => {
-    if (c.down) return; const d = defs[c.d] || NONE, f = faceOf(d, c) || d, t = String(f.text || '').toLowerCase(), m = read(d, c.face).mana;
+    if (c.down) return; const d = defs[c.d] || NONE, f = faceOf(d, c) || d, t = String(f.text || '').toLowerCase(), m = read(c.hack ? reworded(d, c) : d, c.face).mana, more = t.match(/sacrifice this land: add ((?:\{[wubrgc]\})+)/);
     if (/whenever [^.]*\btap(s|ped)? [^.]*for mana|ha(s|ve) "\{t\}: add|as though it were mana of any/.test(t)) loose = true;
     if (c.tapped || !(m || /\badds? /.test(t)) || (isCreature(c, d) && c.since === s.clock && !has(c, d, 'haste'))) return;
-    const wild = !m || /for each|equal to|\bx mana|amount of|that much/.test(t); out.push({ i: c.i, n: wild ? 10 : m.n, colors: wild ? ALL : m.colors });
+    const wild = !m || /for each|equal to|\bx mana|amount of|that much/.test(t); out.push({ i: c.i, n: wild ? 10 : Math.max(m.n, more ? more[1].length / 3 : 0), colors: wild ? ALL : m.colors });
   });
   Object.entries(s.seats[p].mana || {}).forEach(([k, n]) => { if (n > 0) out.push({ n: n, colors: k }); });
   s.seats[p].hand.forEach(i => { if (/exile ~ from your hand: add/.test(low((defs[s.cards[i].d] || NONE).text))) out.push({ i: i, n: 1, colors: ALL }); });

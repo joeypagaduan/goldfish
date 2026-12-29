@@ -20,7 +20,16 @@ function join(s) { if (s.shared) s.seats.forEach(x => { x.library = s.seats[0].l
 
 /** One half of a split card, or a card's adventure, as if it were a card. */
 const cut = new WeakMap(), halfOf = (def, k) => { let l = cut.get(def); if (!l) { const t = String(def.type || '').split(' // '), n = String(def.name || '').split(' // '); l = String(def.text || '').split(/\n\n+/).map((x, j) => { const [head, ...rest] = x.split('\n'); return { name: n[j] || def.name, type: t[j] || t[0], cost: (head.match(/\{.*\}/) || [''])[0], text: rest.join('\n'), img: def.img }; }); cut.set(def, l); } return l[k] || def; };
-const face = (def, c) => (def && !def.faces && c && c.half != null && halfOf(def, c.half)) || (def && def.faces && def.faces[(c && c.face) || 0]) || def || {};
+const plain = (def, c) => (def && !def.faces && c && c.half != null && halfOf(def, c.half)) || (def && def.faces && def.faces[(c && c.face) || 0]) || def || {};
+/** A card whose land types were changed by Magical Hack or Crystal Spray: c.hack is [{ w: [from, to], eot }]. Its type and text read differently, and a basic land type brings its own mana. */
+const TAPS = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' }, said = new WeakMap();
+export function reworded(f, c) {
+  if (!f || !c || !c.hack || !c.hack.length) return f; const key = c.hack.map(h => h.w.join('>')).join(); let m = said.get(f); if (!m) said.set(f, (m = new Map())); if (m.has(key)) return m.get(key);
+  let type = String(f.type || ''), text = String(f.text || ''); c.hack.forEach(({ w: [a, b] }) => { const re = new RegExp('\\b' + a + '(s?)\\b', 'g'), to = (z, q) => (b === 'Plains' ? b : b + q); type = type.replace(re, to); text = text.replace(re, to); });
+  const own = Object.keys(TAPS).filter(w => /Land/.test(type) && type.includes(w)); if (own.length) text = text.replace(/\(\{T\}: Add [^)]*\)/, '({T}: Add ' + own.map(w => '{' + TAPS[w] + '}').join(' or ') + '.)');
+  const x = Object.assign({}, f, { type, text }); m.set(key, x); return x;
+}
+const face = (def, c) => reworded(plain(def, c), c);
 export const faceOf = face;
 /** Played from this screen. In a live game everyone else's seat is marked friend, on each player's own copy. */
 export const isHuman = x => !!x && x.kind === 'deck' && !x.bot && !x.friend;
@@ -37,7 +46,7 @@ function rnd(s) { // mulberry32
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
-function shuffle(s, a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd(s) * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } }
+function shuffle(s, a) { if (s.shared && a === s.seats[0].library) s.seats.forEach(x => { if (x.knows) x.knows = []; }); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd(s) * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } }
 function log(s, p, text) { s.log.push({ n: s.turn.n, p: p, text: text }); if (s.log.length > 400) s.log.shift(); }
 
 /* ---------- reading cards ---------- */
@@ -160,15 +169,17 @@ function lift(s, c) {
 /** Takes back the power and toughness an opponent's aura or equipment gave. */
 function unboost(s, x) { const h = x.boost && s.cards[x.boost.to]; if (h) h.mod = [h.mod[0] - x.boost.p, h.mod[1] - x.boost.q]; x.boost = null; }
 function boost(s, x, h, b) { unboost(s, x); x.att = h.i; h.mod = [h.mod[0] + b.p, h.mod[1] + b.q]; x.boost = { to: h.i, p: b.p, q: b.q }; }
-function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null, aims: null, x: null, left: null, must: null, fate: null, lent: null, saga: null, half: null, adv: null, kick: null, kind: null, size: null, held: null, back: false }); }
+function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null, aims: null, x: null, left: null, must: null, fate: null, lent: null, saga: null, half: null, adv: null, kick: null, kind: null, size: null, held: null, back: false, hack: null, base: null }); }
+/** Nobody knows where in the shared library these are any more. Whoever placed them is told afterwards. */
+function forget(s, l) { s.seats.forEach(x => { if (x.knows) x.knows = x.knows.filter(i => !l.includes(i)); }); }
 function put(s, c, to, a) {
   if (c.z === 'battlefield' && c.fate && c.fate.leave && to !== 'battlefield') { to = 'exile'; a = {}; } // unearthed: it's exiled, wherever it was going
   const from = c.z; if (from === 'battlefield' && (to === 'graveyard' || a.died)) (s.dead = (s.dead || []).slice(-60)).push(Object.assign({ k: s.nextId++, c: structuredClone(c) }, a.sac ? { sac: true } : {})); // remembered for "when this dies"
-  lift(s, c); if (common(s, from) && !common(s, to)) c.o = c.c = a.seat != null ? a.seat : s.by != null ? s.by : c.o; // a shared card belongs to whoever takes it
-  if (from === 'battlefield' && to !== 'battlefield') Object.values(s.cards).forEach(x => { if (x.held === c.i) x.held = 'free'; }); const kick = from === 'stack' && to === 'battlefield' ? c.kick : null;
+  lift(s, c); if (s.shared && to === 'library') forget(s, [c.i]); if (common(s, from) && !common(s, to)) c.o = c.c = a.seat != null ? a.seat : s.by != null ? s.by : c.o; // a shared card belongs to whoever takes it
+  if (from === 'battlefield' && to !== 'battlefield') Object.values(s.cards).forEach(x => { if (x.held === c.i) x.held = 'free'; }); const kick = from === 'stack' && to === 'battlefield' ? c.kick : null, hack = from === 'stack' && to === 'battlefield' ? c.hack : null;
   if (to !== 'battlefield' || from !== 'battlefield') {
     const keepFace = from === 'stack' && to === 'battlefield' ? c.face : 0, keepCtl = from === 'stack' && to === 'battlefield' ? c.c : c.o;
-    clean(c); c.face = keepFace; c.c = keepCtl; if (kick) c.kick = kick;
+    clean(c); c.face = keepFace; c.c = keepCtl; if (kick) c.kick = kick; if (hack) c.hack = hack; if (s.shared && to === 'stack') c.nth = s.nextId++; // cast again, it's a new spell: what was aimed at it before doesn't follow
   }
   // tokens and copies stop existing anywhere but the battlefield (or the stack)
   if (c.token && to !== 'battlefield' && to !== 'stack') { delete s.cards[c.i]; return; }
@@ -191,10 +202,10 @@ function startTurn(s, a) {
   const seat = s.seats[s.turn.seat];
   s.seats.forEach(x => { x.mana = {}; });
   seat.battlefield.map(i => s.cards[i]).forEach(c => { if (c.tapped && c.counters.stun) { if (!--c.counters.stun) delete c.counters.stun; } else if (!c.frozen) c.tapped = false; });
-  Object.values(s.cards).forEach(c => { if (c.dmg) c.dmg = 0; if (c.fresh) c.fresh = 0; if (c.lent) c.lent = null; if (c.eot) { c.mod = [c.mod[0] - c.eot[0], c.mod[1] - c.eot[1]]; c.eot = null; } });
+  Object.values(s.cards).forEach(c => { if (c.dmg) c.dmg = 0; if (c.fresh) c.fresh = 0; if (c.lent) c.lent = null; if (c.hack) c.hack = c.hack.filter(h => !h.eot); if (c.eot) { c.mod = [c.mod[0] - c.eot[0], c.mod[1] - c.eot[1]]; c.eot = null; } });
   s.clock = (s.clock || 0) + 1; s.combat = null; seat.ups = [seat.ups ? seat.ups[1] : 0, s.clock]; // when their last two turns began
-  Object.assign(s.turn, { drew: false, phase: 'upkeep', land: false, fought: false, acted: {}, done: [], seen: {}, casts: {}, drawn: {}, once: [], fires: {}, lored: false, gained: {}, died: 0 });
-  log(s, s.turn.seat, 'Turn ' + s.turn.n + ': ' + seat.name);
+  Object.assign(s.turn, { drew: false, phase: 'upkeep', land: false, fought: false, acted: {}, done: [], seen: {}, casts: {}, drawn: {}, once: [], fires: {}, lored: false, gained: {}, died: 0, raided: {}, over: false, extra: !!a.extra });
+  log(s, s.turn.seat, 'Turn ' + s.turn.n + ': ' + seat.name + (a.extra ? ', an extra turn' : ''));
   if (!a.stopAtUpkeep) { s.turn.phase = 'draw'; if (drawStep(s, a.manualDraw)) s.turn.phase = 'main1'; reach(s); }
 }
 /** Notes which steps this turn has got to, so each one's triggers happen once. */
@@ -202,8 +213,8 @@ function reach(s) { if (s.turn.phase === 'end' && !(s.turn.seen || {}).end) fate
 /** The turn's draw. On turn one (or always, with manual) it waits for the player to draw. Returns true once it's dealt with. */
 function drawStep(s, manual) {
   if (s.turn.drew) return true;
-  if (s.skipFirstDraw && s.turn.n === 1 && s.turn.seat === s.first) { s.turn.drew = true; log(s, s.turn.seat, 'No draw: going first'); return true; }
-  if (manual || s.turn.n === 1) return false;
+  if (s.skipFirstDraw && !s.turn.extra && s.turn.n === 1 && s.turn.seat === s.first) { s.turn.drew = true; log(s, s.turn.seat, 'No draw: going first'); return true; }
+  if (manual || s.turn.n === 1 || (s.shared && !isHuman(s.seats[s.turn.seat]))) return false;
   s.turn.drew = true; drawCards(s, s.turn.seat, 1); return true;
 }
 /** True while the turn's draw is waiting for the player. */
@@ -211,7 +222,7 @@ export const drawWaiting = s => s.started && s.turn.phase === 'draw' && !s.turn.
 function drawCards(s, p, n) {
   const got = take(s, p, n); s.turn.drawn = s.turn.drawn || {}; s.turn.drawn[p] = (s.turn.drawn[p] || 0) + got;
   if (got) log(s, p, 'Drew ' + got + (got === 1 ? ' card' : ' cards'));
-  if (got < n) log(s, p, 'Tried to draw from an empty library');
+  if (got < n) { log(s, p, 'Tried to draw from an empty library'); if (s.shared) s.seats[p].dry = true; }
 }
 const landsIn = (s, p, defs) => s.seats[p].hand.filter(i => isLand(s.cards[i], defs[s.cards[i].d] || {})).length;
 /** With a shared deck, a hand with fewer than two lands or fewer than two spells goes back for free, until you've paid for a mulligan. */
@@ -238,12 +249,48 @@ export function tally(s, p, w, defs, src) {
   const all = (w.grave ? s.seats[p].graveyard : s.seats.flatMap(x => x.battlefield)).map(i => s.cards[i]); if (w.best) return Math.max(0, ...all.filter(c => c.c === p && isCreature(c, defs[c.d])).map(c => stats(c, defs[c.d]).p));
   return all.filter(c => (w.grave || ((!w.on.mine || c.c === p) && (!w.on.foe || c.c !== p))) && fits(w.on, facts(s, c, defs[c.d]))).length;
 }
+/* ---------- choices in the middle of a spell or ability ---------- */
+/** Whether something still is what was aimed at: in the same place, and the same object. */
+const same = (s, x) => !!s.cards[x.i] && s.cards[x.i].z === x.z && (x.nth == null || s.cards[x.i].nth === x.nth);
+/** Does the effects in order. When one needs a choice the rest waits in s.todo, for the 'decide' action. True once everything is done. */
+function run(s, p, src, fx, defs, nm, spell) {
+  for (let k = 0; k < fx.length; k++) { if (fx[k].k !== 'ask') { effect(s, p, src, fx[k], defs, nm); continue; } const q = pose(s, p, src, fx[k], defs, nm); if (!q) continue; s.todo = Object.assign({ k: s.nextId++, p, seat: p, i: src.i, d: src.d, face: src.face || 0, spell: !!spell, rest: fx.slice(k + 1) }, q); return false; } return true;
+}
+const BASICS = Object.keys(TAPS);
+/** What a player is asked, or null when there's nothing to choose. */
+function pose(s, p, src, f, defs, nm) {
+  const x = s.seats[p], what = f.what; if (what === 'order' || what === 'tell') { const ids = x.library.slice(0, f.n); return ids.length ? { what, ids } : null; }
+  if (what === 'toss' && f.raid && (s.turn.raided || {})[p]) { log(s, p, nm(src) + ': attacked this turn, so nothing is discarded'); return null; }
+  if (what === 'back' || what === 'toss') { const n = Math.min(f.n, x.hand.length); return n ? { what, n } : null; } if (what === 'name') return { what };
+  if (what === 'drop') { const q = s.seats[f.to]; return q && !q.lost && q.hand.some(i => mayDrop(s, defs, s.cards[i])) ? { what, p: f.to } : null; }
+  const t = s.cards[f.tgt], y = t && /^(battlefield|stack)$/.test(t.z) && !t.down ? face(defs[t.d], t) : null, words = y ? BASICS.filter(w => new RegExp('\\b' + w + 's?\\b').test(y.type + ' ' + y.text)) : []; if (!words.length) { if (t) log(s, p, nm(src) + ': no land type to change on ' + nm(t)); return null; } return { what, at: t.i, words, eot: !!f.eot };
+}
+const mayDrop = (s, defs, c) => { const t = String((defs[c.d] || {}).type || ''); return /\b(Artifact|Creature|Enchantment|Land)\b/.test(t) && (!/\bAura\b/.test(t) || s.seats.some(x => x.battlefield.some(i => isCreature(s.cards[i], defs[s.cards[i].d] || {})))); };
+/** A choice was made: does it, or gives false when it isn't one that was offered. */
+function decided(s, t, a, defs, nm, src) {
+  const p = t.p, x = s.seats[p], L = x.library, ids = a.ids || [], one = new Set(ids).size === ids.length, by = nm(src) + ': ', from = l => one && ids.every(i => l.includes(i)), saw = l => { x.knows = [...new Set((x.knows || []).concat(l))].filter(i => s.cards[i] && s.cards[i].z === 'library'); }, some = n => n + (n === 1 ? ' card' : ' cards');
+  if (t.what === 'order') { if (!from(t.ids) || ids.length !== t.ids.length) return false; L.splice(0, ids.length, ...ids); forget(s, ids); saw(ids); log(s, p, by + 'looked at the top ' + some(ids.length) + ' and put ' + (ids.length === 1 ? 'it' : 'them') + ' back'); return true; }
+  if (t.what === 'tell') { if (!from(t.ids) || ids.length !== t.ids.length) return false; put(s, s.cards[ids[0]], 'hand', { seat: p }); if (ids[2]) put(s, s.cards[ids[2]], 'library', { pos: 'bottom' }); forget(s, ids); saw(ids.slice(1)); log(s, p, by + ['1 to hand', '1 on top', '1 on the bottom'].slice(0, ids.length).join(', ')); return true; }
+  if (t.what === 'back') { if (!from(x.hand) || ids.length !== t.n) return false; ids.slice().reverse().forEach(i => put(s, s.cards[i], 'library', { pos: 0 })); saw(ids); log(s, p, by + 'put ' + some(ids.length) + ' on top of the library'); return true; }
+  if (t.what === 'toss') { if (!from(x.hand) || ids.length !== t.n) return false; const l = ids.map(i => s.cards[i]); log(s, p, 'Discarded ' + l.map(nm).join(', ')); l.forEach(c => put(s, c, 'graveyard', {})); return true; }
+  if (t.what === 'name') {
+    const said_ = String(a.name || ''); if (!Object.values(s.cards).some(c => (defs[c.d] || {}).name === said_)) return false; const c = s.cards[L[0]], hit = !!c && (defs[c.d] || {}).name === said_; log(s, p, by + 'named ' + said_); if (c) { const n = nm(c); put(s, c, 'graveyard', {}); log(s, p, 'Milled ' + n + (hit ? ': right' : '')); } drawCards(s, p, hit ? 2 : 1); return true;
+  }
+  if (t.what === 'drop') {
+    if (!ids.length) { log(s, p, by + 'put nothing onto the battlefield'); return true; } const c = s.cards[ids[0]], h = s.cards[a.host], aura = c && /\bAura\b/.test((defs[c.d] || {}).type || ''); if (ids.length > 1 || !from(x.hand) || !mayDrop(s, defs, c) || (aura && !(h && h.z === 'battlefield' && isCreature(h, defs[h.d] || {})))) return false;
+    put(s, c, 'battlefield', { seat: p }); if (aura) { c.aura = true; boost(s, c, h, { p: 0, q: 0 }); } log(s, p, by + 'put ' + nm(c) + ' onto the battlefield' + (aura ? ', on ' + nm(h) : '')); return true;
+  }
+  if (t.what === 'word') { const [w, to] = a.w || [], c = s.cards[t.at]; if (!t.words.includes(w) || !BASICS.includes(to) || to === w) return false; if (c) { c.hack = (c.hack || []).concat({ w: [w, to], eot: t.eot }); log(s, p, by + w + ' became ' + to + ' on ' + nm(c) + (t.eot ? ' until end of turn' : '')); } return true; }
+  return false;
+}
+/** A spell that has done everything it says leaves the stack. */
+function through(s, by, c, defs, nm) { log(s, by, nm(c) + ' resolved'); if (s.cards[c.i] && c.z === 'stack') spent(s, c, defs); }
 /** What a spell was pointed at, in words. */
 const aimNames = (s, aims, nm) => aims.map(a => (a.p != null ? s.seats[a.p].name : s.cards[a.i] ? nm(s.cards[a.i]) : '')).filter(Boolean).join(', ');
 /** A player's spell or ability doing what it says. Powers are looked at first, since the creature may be about to leave. */
-function carry(s, p, c, a, defs, nm) {
-  if (a.aims && a.aims.length && a.aims.every(x => (x.p != null ? s.seats[x.p].lost : !s.cards[x.i] || s.cards[x.i].z !== x.z))) { log(s, p, nm(c) + ' does nothing: ' + (a.aims.length > 1 ? 'its targets are' : 'its target is') + ' gone'); return false; }
-  const l = (a.fx || []).map(f => (f.count && f.count.of ? Object.assign({}, f, { count: Object.assign({}, f.count, { is: tally(s, p, f.count, defs) }) }) : f)); l.forEach(f => effect(s, p, c, f, defs, nm));
+function carry(s, p, c, a, defs, nm, spell) {
+  if (a.aims && a.aims.length && a.aims.every(x => (x.p != null ? s.seats[x.p].lost : !same(s, x)))) { log(s, p, nm(c) + ' does nothing: ' + (a.aims.length > 1 ? 'its targets are' : 'its target is') + ' gone'); return false; }
+  const l = (a.fx || []).map(f => (f.count && f.count.of ? Object.assign({}, f, { count: Object.assign({}, f.count, { is: tally(s, p, f.count, defs) }) }) : f)); run(s, p, c, l, defs, nm, spell);
   if (a.left && a.left.length) ask(s, p, a.left.join('. ') + ' (' + nm(c) + ')'); return true;
 }
 const sturdy = (c, defs) => has(c, defs[c.d], 'indestructible');
@@ -264,15 +311,20 @@ function effect(s, p, src, fx, defs, nm) {
   const me = s.seats[p], say = t => log(s, p, nm(src) + ': ' + t), t = fx.tgt && s.cards[fx.tgt], foes = () => s.seats.map((x, k) => k).filter(k => !s.seats[k].lost && (fx.to == null ? k !== p : k === fx.to)); if (fx.count) { const v = tally(s, p, fx.count, defs, src); fx = Object.assign({}, fx); [...fx.count.f].forEach(k => { fx[k] = fx.count.neg ? -v : v; }); if (!v) return; }
   const crew = k => s.seats[k].battlefield.map(i => s.cards[i]).filter(c => isCreature(c, defs[c.d]));
   if (fx.k === 'tuck') { // onto a library, or under it
-    if (!t || !/^(battlefield|graveyard|stack)$/.test(t.z)) return say('nothing happens, its target is gone'); const n = nm(t); put(s, t, t.cmd && s.seats[t.o].bot ? 'command' : 'library', { pos: fx.pos === 'bottom' ? 'bottom' : 0 }); return say(n + ' went ' + (fx.pos === 'bottom' ? 'to the bottom' : 'on top') + ' of the library');
+    if (!t || !/^(battlefield|graveyard|stack)$/.test(t.z)) return say('nothing happens, its target is gone'); const n = nm(t); put(s, t, t.cmd && s.seats[t.o].bot ? 'command' : 'library', { pos: fx.pos === 'bottom' ? 'bottom' : 0 }); if (s.shared) s.seats.forEach(x => { x.knows = (x.knows || []).concat(t.i); }); return say(n + ' went ' + (fx.pos === 'bottom' ? 'to the bottom' : 'on top') + ' of the library');
   }
   if (fx.k === 'renew') { // everyone starts again from a fresh library
     const l = s.seats.map((x, k) => k).filter(k => s.seats[k].kind === 'deck' && !s.seats[k].lost); l.forEach(k => { const x = s.seats[k]; x.hand.concat(x.graveyard).forEach(i => put(s, s.cards[i], 'library', {})); }); l.forEach(k => shuffle(s, s.seats[k].library)); say('hands and graveyards shuffled into the library'); return l.forEach(k => drawCards(s, k, fx.n));
   }
+  if (fx.k === 'endTurn') { // nothing on the stack happens, this spell included
+    if (s.turn.seat !== p) return; s.stack.slice().forEach(i => put(s, s.cards[i], 'exile', {})); s.hung = []; s.trig = []; s.combat = null; s.turn.phase = 'end'; s.turn.seen = Object.assign({}, s.turn.seen, { end: true }); s.turn.over = true; return say('the turn ends');
+  }
+  if (fx.k === 'again') { (s.extra = s.extra || []).push(p); return say('takes an extra turn after this one'); }
+  if (fx.k === 'salvage') { const l = me.graveyard.map(i => s.cards[i]).filter(c => isCreature(c, defs[c.d] || {})); if (!l.length) return say('no creature to return'); const c = l[Math.floor(rnd(s) * l.length)], n = nm(c); put(s, c, 'hand', { seat: p }); return say(n + ' came back to hand'); }
   if (/^(counter|kill|exile|bounce|dmg|shrink)$/.test(fx.k)) {
-    if (!t || (t.z !== (fx.k === 'counter' ? 'stack' : 'battlefield') && !(fx.pile && t.z === 'graveyard') && !(isHuman(me) && /^(exile|bounce)$/.test(fx.k) && t.z === 'stack'))) return say('nothing happens, its target is gone');
+    if (!t || (t.z !== (fx.k === 'counter' ? 'stack' : 'battlefield') && !(fx.pile && t.z === 'graveyard') && !((isHuman(me) || s.shared) && /^(exile|bounce)$/.test(fx.k) && t.z === 'stack'))) return say('nothing happens, its target is gone');
     const n = nm(t), d = defs[t.d];
-    if (fx.k === 'counter') { if (fx.top) put(s, t, t.cmd && s.seats[t.o].bot ? 'command' : 'library', { pos: 0 }); else perish(s, t); return say(n + ' was countered' + (fx.top ? ' and went on top of the library' : '')); } if (fx.k === 'bounce') { put(s, t, t.cmd && s.seats[t.o].bot ? 'command' : 'hand', {}); return say(n + ' went back to hand'); } if (fx.k === 'exile' && fx.hold) { if (src.z !== 'battlefield') return say('nothing happens, it already left'); const i = t.i; perish(s, t, 'exile'); if (s.cards[i] && s.cards[i].z === 'exile') s.cards[i].held = src.i; return say(n + ' is exiled until it leaves'); } if (fx.k === 'exile') { perish(s, t, 'exile'); return say(n + ' was exiled'); }
+    if (fx.k === 'counter') { if (fx.top) put(s, t, t.cmd && s.seats[t.o].bot ? 'command' : 'library', { pos: 0 }); else perish(s, t); if (fx.top && s.shared) s.seats.forEach(x => { x.knows = (x.knows || []).concat(t.i); }); return say(n + ' was countered' + (fx.top ? ' and went on top of the library' : '')); } if (fx.k === 'bounce') { put(s, t, t.cmd && s.seats[t.o].bot ? 'command' : 'hand', {}); return say(n + ' went back to hand'); } if (fx.k === 'exile' && fx.hold) { if (src.z !== 'battlefield') return say('nothing happens, it already left'); const i = t.i; perish(s, t, 'exile'); if (s.cards[i] && s.cards[i].z === 'exile') s.cards[i].held = src.i; return say(n + ' is exiled until it leaves'); } if (fx.k === 'exile') { perish(s, t, 'exile'); return say(n + ' was exiled'); }
     if (fx.k === 'dmg') { const dead = wound(s, t, fx.n, defs); return say(fx.n + ' damage to ' + n + (dead ? ', which died' : '')); }
     if (fx.k === 'shrink') { if (stats(t, d).q <= fx.n) { perish(s, t); return say(n + ' died'); } t.mod = [t.mod[0] - fx.n, t.mod[1] - fx.n]; t.eot = [(t.eot || [0, 0])[0] - fx.n, (t.eot || [0, 0])[1] - fx.n]; return say(n + ' gets -' + fx.n + '/-' + fx.n); }
     if (sturdy(t, defs)) return say(n + ' is indestructible'); perish(s, t); return say(n + ' was destroyed');
@@ -365,23 +417,37 @@ function settle(s, defs) {
   // what was exiled until a card left comes back; creature types are chosen for opponents; and does anything make every creature every type?
   Object.values(s.cards).forEach(c => { if (!c.held) return; if (c.z !== 'exile') { c.held = null; return; } const h = s.cards[c.held]; if (h && h.z === 'battlefield') return; c.held = null; put(s, c, 'battlefield', { seat: c.o }); log(s, c.o, (face(defs[c.d], c).name || 'A card') + ' came back from exile'); });
   s.seats.forEach((x, p) => { x.battlefield.forEach(i => { const c = s.cards[i]; if (x.bot && !c.kind && asksKind(defs[c.d], c)) typed(s, c, kindsIn(s, p, defs)[0] || 'Human', defs); }); const h = x.battlefield.some(i => !s.cards[i].down && /^creatures you control are every creature type/im.test(face(defs[s.cards[i].d], s.cards[i]).text || '')); if (h || x.hive) x.hive = h; });
-  Object.values(s.cards).forEach(c => { if (c.aura && c.z === 'battlefield' && !c.att) perish(s, c); });
+  Object.values(s.cards).forEach(c => { if (c.aura && c.z === 'battlefield' && !c.att) perish(s, c); }); if (s.shared) charmed(s, defs);
   s.seats.forEach((x, p) => {
-    if (x.lost || isHuman(x) || !(x.life <= 0 || (x.counters.Poison || 0) >= 10 || Object.values(x.cmd).some(v => v >= 21))) return;
+    if (x.lost || isHuman(x) || !(x.life <= 0 || x.dry || (x.counters.Poison || 0) >= 10 || Object.values(x.cmd).some(v => v >= 21))) return;
     fall(s, p);
   });
   if (!s.combat) fates(s, 'combat'); return s;
 }
+/** Control Magic: whoever has the newest one on a creature controls it, and it goes back once none is left. */
+function charmed(s, defs) {
+  const on = {}; Object.values(s.cards).forEach(c => { if (c.aura && c.att && c.z === 'battlefield' && /^You control enchanted creature/m.test(face(defs[c.d], c).text || '') && !(on[c.att] && on[c.att].nth > c.nth)) on[c.att] = c; });
+  Object.values(s.cards).forEach(h => {
+    if (h.z !== 'battlefield' || !(on[h.i] || h.base != null)) return; const to = on[h.i] ? on[h.i].c : h.base; if (on[h.i] && h.base == null) h.base = h.c; if (!on[h.i]) h.base = null; if (to === h.c || !s.seats[to] || s.seats[to].lost) return;
+    const l = s.seats[h.c].battlefield; l.splice(l.indexOf(h.i), 1); if (s.combat) { s.combat.atk = s.combat.atk.filter(x => x.id !== h.i); s.combat.atk.forEach(x => { x.by = x.by.filter(i => i !== h.i); }); } h.c = to; h.since = s.clock; s.seats[to].battlefield.push(h.i); log(s, to, 'Controls ' + (face(defs[h.d], h).name || 'a creature'));
+  });
+}
+/** Lands that enter tapped do. Mystic Sanctuary doesn't when there are three other Islands. */
+function landed(a, s, defs) {
+  Object.values(s.cards).forEach(c => { const o = a.cards[c.i]; if (c.z !== 'battlefield' || c.down || (o && o.z === 'battlefield' && o.nth === c.nth)) return; const m = String(face(defs[c.d], c).text || '').match(/^This land enters tapped( unless you control three or more other (\w+?)s)?\.$/m); if (m && !(m[2] && s.seats[c.c].battlefield.filter(i => i !== c.i && (face(defs[s.cards[i].d], s.cards[i]).type || '').includes(m[2])).length > 2)) c.tapped = true; });
+}
+/** Whose turn comes after this one: an extra turn first, and then the next player still in. */
+export function nextUp(s) { const e = (s.extra || []).filter(p => !s.seats[p].lost); if (e.length) return e[e.length - 1]; let n = s.turn.seat; for (let k = 0; k < s.seats.length; k++) { n = (n + 1) % s.seats.length; if (s.seats[n].kind === 'deck' && !s.seats[n].lost) break; } return n; }
 /** A player leaves the game, and takes their cards along. */
 function fall(s, p) {
-  const x = s.seats[p]; x.lost = true; log(s, p, x.name + ' is out of the game');
+  const x = s.seats[p]; x.lost = true; log(s, p, x.name + ' is out of the game'); if (s.todo && (s.todo.p === p || s.todo.seat === p)) { const c = s.cards[s.todo.i]; s.todo = null; if (c && c.z === 'stack') put(s, c, 'graveyard', {}); }
   Object.values(s.cards).forEach(c => { if (common(s, c.z)) return; if (c.o === p) { lift(s, c); delete s.cards[c.i]; } else if (c.c === p && c.z === 'battlefield') { lift(s, c); c.c = c.o; s.seats[c.o].battlefield.push(c.i); } });
   // whatever they were attacking or blocking with is gone too
   if (s.combat) { s.combat.atk = s.combat.seat === p ? [] : s.combat.atk.filter(a => a.to !== p && s.cards[a.id]); s.combat.atk.forEach(a => { a.by = a.by.filter(i => s.cards[i]); }); if (!s.combat.atk.length) { s.combat = null; s.turn.phase = 'main2'; } }
 }
 /** The next state. defs is only read, for names and card types. Unknown or impossible actions change nothing. */
 export function reduce(state, a, defs) {
-  const s = step(state, a, defs); if (s === state) return s; delete s.by;
+  const s = step(state, a, defs); if (s === state) return s; delete s.by; if (s.shared) landed(state, s, defs);
   // what a trigger waits above: whatever has left the stack since doesn't count, so a later spell always goes first
   [s.trig, s.hung].forEach(l => (l || []).forEach(x => { if (x.sl > s.stack.length) x.sl = s.stack.length; }));
   if (!/^(await|quiet)$/.test(a.t)) watch(state, s, a, defs);
@@ -401,10 +467,10 @@ function step(state, a, defs) {
   const cards = (a.ids || (a.id ? [a.id] : [])).map(i => s.cards[i]).filter(Boolean);
   const nm = c => (c.down ? 'a face-down card' : face(defs[c.d], c).name || 'a card');
   const names = l => (l.length > 3 ? l.length + ' cards' : l.map(nm).join(', '));
-  if (!seat) return state; if (s.shared) s.by = p;
+  if (!seat || (s.todo && !/^(decide|out|life|roll|order|handOrder|sortHand|seatCounter|counter|tap|mana|quiet)$/.test(a.t))) return state; if (s.shared) s.by = p;
   switch (a.t) {
     case 'draw': {
-      const forTurn = drawWaiting(s) && p === s.turn.seat;
+      const forTurn = drawWaiting(s) && p === s.turn.seat; if (forTurn && s.shared && (s.stack.length || (s.hung || []).length)) return state; // someone's response could still change what's on top
       drawCards(s, p, a.n || 1); if (forTurn) { s.turn.drew = true; s.turn.phase = 'main1'; reach(s); } break;
     }
     case 'shuffle': shuffle(s, seat.library); log(s, p, 'Shuffled'); break;
@@ -443,14 +509,20 @@ function step(state, a, defs) {
     case 'resolve': {
       const c = cards[0] || s.cards[s.stack[s.stack.length - 1]]; if (!c || c.z !== 'stack') return state;
       const en = c.enter || {}, by = c.c, host = en.host && s.cards[en.host];
-      if (c.fx && isHuman(s.seats[by])) { const n = nm(c), ok = carry(s, by, c, c, defs, nm); if (ok) log(s, by, n + ' resolved'); if (s.cards[c.i] && c.z === 'stack') { if (ok) spent(s, c, defs); else put(s, c, 'graveyard', {}); } break; }
+      if (c.fx && (isHuman(s.seats[by]) || s.shared)) { const ok = carry(s, by, c, c, defs, nm, true); if (s.todo) break; if (ok) through(s, by, c, defs, nm); else if (s.cards[c.i] && c.z === 'stack') put(s, c, 'graveyard', {}); break; }
       if (c.fx) { const l = c.fx; l.forEach(fx => effect(s, by, c, fx, defs, nm)); if (s.cards[c.i] && c.z === 'stack') put(s, c, 'graveyard', {}); break; }
-      if (en.host && (!host || host.z !== 'battlefield')) { log(s, by, nm(c) + ' does nothing: its target is gone'); put(s, c, 'graveyard', {}); break; }
+      if (en.host && (!host || host.z !== 'battlefield' || (c.aims || []).some(x => !same(s, x)))) { log(s, by, nm(c) + ' does nothing: its target is gone'); put(s, c, 'graveyard', {}); break; }
       const perm = c.down || isPermanent(face(defs[c.d], c)), n = nm(c), down = c.down;
       if (perm) put(s, c, 'battlefield', { down: down }); else spent(s, c, defs); log(s, by, n + ' resolved');
       const f0 = face(defs[c.d], c); if (perm && !down && !en.count) { if (+f0.loyalty > 0) c.counters[/Battle/.test(f0.type) ? 'defense' : 'loyalty'] = +f0.loyalty; else if (/\bSaga\b/.test(f0.type || '')) c.counters.lore = 1; }
       if (en.count) Object.keys(en.count).forEach(k => { c.counters[k] = en.count[k]; }); if (en.mod) c.mod = en.mod; if (host) { c.aura = true; boost(s, c, host, en); } break;
     }
+    // a player's answer to s.todo. ids: cards, in order; name; w: [land type, what it becomes]; host: what an Aura goes on
+    case 'decide': {
+      const t = s.todo; if (!t || t.k !== a.k || t.p !== p) return state; s.todo = null; const c = s.cards[t.i] || ghost({ id: t.i, d2: t.d, face: t.face }, t.seat); if (!decided(s, t, a, defs, nm, c)) return state;
+      if (run(s, t.seat, c, t.rest, defs, nm, t.spell) && t.spell) through(s, t.seat, c, defs, nm); break;
+    }
+    case 'cycle': { const c = cards[0]; if (!c || c.z !== 'hand' || c.o !== p || !/^Cycling /m.test((defs[c.d] || {}).text || '')) return state; pay(s, a); log(s, p, 'Cycled ' + nm(c)); put(s, c, 'graveyard', {}); drawCards(s, p, 1); break; }
     case 'tap': {
       const l = cards.filter(c => c.z === 'battlefield'); if (!l.length) return state;
       const v = a.val != null ? a.val : !l.every(c => c.tapped); l.forEach(c => { c.tapped = v; });
@@ -479,7 +551,7 @@ function step(state, a, defs) {
       s.turn.phase = a.to; if (a.to === 'draw') drawStep(s, a.manualDraw); reach(s); break;
     case 'nextTurn': {
       if (!s.started) return state; if (!(s.turn.seen || {}).end) fates(s, 'end');
-      let n = s.turn.seat;
+      let n = s.turn.seat; if ((s.extra || []).some(q => !s.seats[q].lost)) { s.turn.seat = nextUp(s); s.extra = s.extra.slice(0, s.extra.lastIndexOf(s.turn.seat)); relent(s, s.turn.seat); startTurn(s, Object.assign({}, a, { extra: true })); break; }
       for (let k = 0; k < s.seats.length; k++) { n = (n + 1) % s.seats.length; relent(s, n); if (n === s.first) s.turn.n++; if (s.seats[n].kind === 'deck' && !s.seats[n].lost) break; }
       s.turn.seat = n; startTurn(s, a); break;
     }
@@ -520,7 +592,7 @@ function step(state, a, defs) {
     }
     /* combat: attackers are declared, then blockers, then damage happens all at once */
     case 'attack': {
-      const l = (a.list || []).filter(x => s.cards[x.id] && s.cards[x.id].z === 'battlefield' && s.cards[x.id].c === p && s.seats[x.to] && x.to !== p); if (!l.length || s.combat) return state;
+      const l = (a.list || []).filter(x => s.cards[x.id] && s.cards[x.id].z === 'battlefield' && s.cards[x.id].c === p && s.seats[x.to] && x.to !== p && (!s.shared || landHeld(s, defs, s.cards[x.id], x.to))); if (!l.length || s.combat) return state; (s.turn.raided = s.turn.raided || {})[p] = true;
       s.turn.phase = 'combat'; s.turn.fought = true; s.combat = { seat: p, step: 'declare', atk: l.map(x => ({ id: x.id, to: x.to, by: [] })) };
       l.forEach(x => { const c = s.cards[x.id]; if (!has(c, defs[c.d], 'vigilance')) c.tapped = true; });
       [...new Set(l.map(x => x.to))].forEach(to => log(s, p, 'Attacked ' + s.seats[to].name + ' with ' + names(l.filter(x => x.to === to).map(x => s.cards[x.id])))); break;

@@ -104,6 +104,7 @@ export function read(def, back) {
   r.cmc = def.faces && back ? 0 : def.cmc || 0; r.x = /\{X\}/.test(r.cost); r.creature = /Creature/.test(type); r.spellType = /Instant|Sorcery/.test(type);
   // mana
   const makes = mtext.split('\n').map(l => l.replace(/^\(|\)$/g, '').match(/^((?:\{[^}]*\},? ?)*\{t\}[^:]*): add (.*?)(?:\.|$)/)).filter(Boolean);
+  const free = makes.filter(m => !/sacrifice/.test(m[1])); if (free.length) makes.splice(0, makes.length, ...free); // what it makes without giving itself up
   if (makes.length) {
     const set = new Set(); let n = 1, sac = true;
     makes.forEach(([, c, w]) => { const syms = w.match(/\{[wubrgc]\}/g) || [], pay = (c.match(/\{(\d|[wubrg])\}/g) || []).length; if (/any (one )?color|any type|any combination|commander/.test(w)) 'WUBRG'.split('').forEach(z => set.add(z)); syms.forEach(z => set.add(z[1].toUpperCase())); const k = / or |any/.test(w) ? (/^two/.test(w) ? 2 : 1) : /^x|for each|equal/.test(w) ? 1 : syms.length || 1; if (!pay) n = Math.max(n, k); if (!/sacrifice/.test(c)) sac = false; });

@@ -61,6 +61,10 @@ The Shared deck format is for Dandân and decks like it. `state.shared` is set, 
 - A card belongs to whoever takes it out of a shared pile, until it goes back.
 - A hand with fewer than two lands or fewer than two spells is a free mulligan, until that player has paid for one.
 - At a table, everyone plays the host's deck. No player's browser gets the shared library, not even the host's own screen, until that player looks or searches. Then only they get those cards, and they can move only what they saw. The host's browser itself still holds the whole game, as always.
+- The Dandân list never changes, so `js/pool.js` has its cards by name: the steps each takes, the lands' abilities, and how the computer plays them. A step that needs a choice waits in `state.todo` (the player, what is asked, and the steps still to do) until a `decide` action answers it. Nothing else resolves meanwhile, and at a table only that player gets the cards shown.
+- A card gets a new `nth` each time it is cast or enters the battlefield, and targets remember it. So a second Memory Lapse aimed at a spell that is already back on the library, or was drawn and cast again, finds nothing.
+- Magical Hack and Crystal Spray are kept on the card (`hack`) and change how its type and text read everywhere. `extra` holds extra turns, and `turn.over` means Day's Undoing ended the turn.
+- Players draw for the turn themselves (`sharedAuto` turns that off), and the computer waits before its draw when a player holds something that could change it. The computer orders cards by who draws next, and only uses what it has seen (`knows`).
 
 ## Friends and messages
 - Anyone signed in with a username is listed while Goldfish is open: `online/{uid}` is written again every minute, and other browsers read the list every half minute while it's on screen.
