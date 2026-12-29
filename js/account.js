@@ -4,8 +4,8 @@ import * as D from './decks.js';
 import { reloadOpts } from './settings.js';
 import { FIREBASE } from './config.js';
 
-const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck', 'gf_fav', 'gf_folders', 'gf_hands', 'gf_toured'], PER_PERSON = KEYS.concat('gf_live', 'gf_photo', 'gf_livebot');
-let A = null, S = null, auth = null, db = null, prof = null, kept = '', index = null; // prof: what's stored online about you; null until it has been read
+const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck', 'gf_fav', 'gf_folders', 'gf_hands', 'gf_toured', 'gf_read'], PER_PERSON = KEYS.concat('gf_live', 'gf_photo', 'gf_livebot');
+let app = null, A = null, S = null, auth = null, db = null, prof = null, kept = '', index = null; // prof: what's stored online about you; null until it has been read
 /** Who's signed in: { uid, name, email }, or null. */
 export let me = null;
 /** The online side, for other files: the database, who you are, and what's stored about you. Null when there's no reaching it. */
@@ -17,11 +17,14 @@ export function learned(x) { Object.assign(prof || {}, x); if (x.name) localStor
 let loading = null;
 /** Gets ready, and says who's signed in: they stay signed in until they sign out. Another tab signing out or in reloads this one. */
 export const begin = () => loading || (loading = (async () => {
-  let app; [app, A, S] = await Promise.all(['app', 'auth', 'firestore-lite'].map(x => import(SDK + x + '.js')));
-  const a = app.initializeApp(FIREBASE); auth = A.getAuth(a); db = S.getFirestore(a);
+  let K; [K, A, S] = await Promise.all(['app', 'auth', 'firestore-lite'].map(x => import(SDK + x + '.js')));
+  const a = app = K.initializeApp(FIREBASE); auth = A.getAuth(a); db = S.getFirestore(a);
   if (localStorage.getItem('gf_emulator')) { A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); S.connectFirestoreEmulator(db, '127.0.0.1', 8181); } // for tests
   await auth.authStateReady(); A.onAuthStateChanged(auth, u => { if (me && (!u || u.uid !== me.uid)) location.reload(); }); return !!auth.currentUser;
 })().catch(e => { loading = null; throw e; }));
+let full = null;
+/** The bigger version of the database code, which hears about changes as they happen: { F, db }. Only friends and messages need it, so nothing waits for it. */
+export const listener = () => full || (full = import(SDK + 'firestore.js').then(F => { const d = F.getFirestore(app); if (localStorage.getItem('gf_emulator')) F.connectFirestoreEmulator(d, '127.0.0.1', 8181); return { F: F, db: d }; }).catch(e => { full = null; throw e; }));
 /** Opens Google's window. False when it was closed again. */
 export async function signIn() {
   const g = new A.GoogleAuthProvider(); g.setCustomParameters({ prompt: 'select_account' });
@@ -87,6 +90,7 @@ export async function follow(name) {
 /** Deletes everything stored online and in this browser, and the sign-in itself. */
 export async function erase() {
   const uid = me.uid, [l, games] = await Promise.all(['archidekt', 'games'].map(x => S.getDocs(S.collection(db, 'users', uid, x)))), own = Object.keys((prof || {}).own || {}), name = (prof || {}).name; prof = null; // nothing is saved from here on
-  const b = S.writeBatch(db); b.set(at(), {}); if (name) b.delete(S.doc(db, 'names', name.toLowerCase().replace(/[ ._'\-]/g, ''))); await b.commit(); await Promise.all(l.docs.concat(games.docs).map(d => S.deleteDoc(d.ref)).concat(S.deleteDoc(S.doc(db, 'tables', uid)), own.map(id => S.deleteDoc(at('own', id))))); await S.deleteDoc(at());
+  const pals = (await S.getDocs(S.query(S.collection(db, 'friends'), S.where('who', 'array-contains', uid)))).docs; for (const p of pals) if (p.data().status === 'yes') for (;;) { const m = await S.getDocs(S.query(S.collection(db, 'friends', p.id, 'messages'), S.limit(60))); if (!m.docs.length) break; await Promise.all(m.docs.map(d => S.deleteDoc(d.ref))); }
+  const b = S.writeBatch(db); b.set(at(), {}); if (name) b.delete(S.doc(db, 'names', name.toLowerCase().replace(/[ ._'\-]/g, ''))); await b.commit(); await Promise.all(l.docs.concat(games.docs, pals).map(d => S.deleteDoc(d.ref)).concat(S.deleteDoc(S.doc(db, 'tables', uid)), S.deleteDoc(S.doc(db, 'online', uid)), own.map(id => S.deleteDoc(at('own', id))))); await S.deleteDoc(at());
   PER_PERSON.concat('gf_uid').forEach(k => localStorage.removeItem(k)); await D.eraseStore(); try { await A.deleteUser(auth.currentUser); } catch (e) { await A.signOut(auth); }
 }

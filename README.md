@@ -31,13 +31,14 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/dice.js` counters drawn as dice, and thrown dice and coins
 - `js/sound.js` sound effects, made in code (no audio files): which sounds a move makes, and how each is made
 - `js/music.js` background music: original tunes written as notes, the instruments that play them, and which one plays when
-- `js/room.js` a live game as the host runs it: whose move is allowed, who still has to answer, and what each player may see; `js/net.js` connections; `js/voice.js` voice chat; `js/chat.js` text chat and reactions; `js/live.js` the Friends tab and lobby
+- `js/room.js` a live game as the host runs it: whose move is allowed, who still has to answer, and what each player may see; `js/net.js` connections; `js/voice.js` voice chat; `js/chat.js` text chat and reactions; `js/live.js` the Tables tab and lobby
 - `js/people.js` usernames, photos, the list of tables going on, and saved results; `js/stats.js` the Stats tab
 - `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
 - `js/library.js` every deck by Archidekt folder, which are hidden, favorites, and folders people make themselves; `js/icons.js` the badges for how opponents play
 - `js/settings.js` game options, features, sharing and about; `js/art.js` the opening screen's cartoon; `js/config.js` the version, link and credit
 - `js/guard.js` what a message from another player has to look like before it's used
+- `js/friends.js` who's online, friend requests, and messages
 - `js/account.js` signing in, and what's kept online; `firestore.rules` who can read it
 - `js/decks.js` Archidekt and pasted lists, saved in the browser (IndexedDB); `js/cards.js` Scryfall
 - `scripts/sync-decks.mjs` copies people's Archidekt decks into their accounts, and `scripts/fetch-precons.mjs` official Commander precons from MTGJSON, both run by GitHub
@@ -52,6 +53,12 @@ There is no server. The host's browser runs the game and the others connect to i
 - The chosen microphone and speakers are kept in the browser, not in the account, because each computer has its own.
 - Voice chat connects each pair of players directly, with the table introducing them, so only people with a seat can join. Nothing is recorded, and the microphone is on only between joining and leaving. The sound is encrypted between the two browsers, also when it's passed along.
 - To use your own PeerJS server, set `gf_broker` in localStorage to its options, such as `{"host":"example.com","port":443,"path":"/","secure":true}`.
+
+## Friends and messages
+- Anyone signed in with a username is listed while Goldfish is open: `online/{uid}` is written again every minute, and other browsers read the list every half minute while it's on screen.
+- `friends/{uid}_{uid}` is a pair of people, from the first request on. Only the one who was asked can answer, and a no can't be asked again. Their messages are below it, and only the two of them can read those. They aren't encrypted from end to end.
+- Requests and messages arrive as they happen, through Firestore's full library. It's loaded after the page, and everything else uses the small one.
+- A table is a tab until its game starts, so its host and guests can use the rest of the app. A practice game is saved when the table's game takes over the screen.
 
 ## Safety
 Someone else's browser is never trusted. Three things stand between it and the page:

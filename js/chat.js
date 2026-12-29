@@ -7,6 +7,8 @@ let send = null, lines = [], draft = '', unread = 0, me = -1, tab = 'log';
 /** A table to talk at. say(message) goes to the host, and says whether it could. */
 export function chatAt(say) { send = say; lines = []; draft = ''; unread = 0; tab = 'log'; me = -1; }
 export function chatOff() { send = null; lines = []; document.querySelectorAll('.bubble').forEach(x => x.remove()); }
+/** How much was said that you haven't seen. */
+export const chatNew = () => unread;
 export const chatSeat = p => { me = p; };
 const row = x => (x.who ? '<p><b>' + esc(x.who) + '</b> ' + esc(x.text) + '</p>' : '<p class="sys">' + esc(x.text) + '</p>');
 const box = () => '<div class="lines" role="log">' + (lines.map(row).join('') || '<p class="sys">Nothing said yet.</p>') + '</div><div class="reacts">' + REACTS.map(([e, n], k) => '<button data-react="' + k + '" title="' + n + '" aria-label="' + n + '">' + e + '</button>').join('') + '</div><form data-chat><input id="ci" maxlength="300" autocomplete="off" placeholder="Say something" aria-label="Message" value="' + esc(draft) + '"><button>Send</button></form>';

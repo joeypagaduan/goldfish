@@ -42,7 +42,7 @@ export function startLesson(done) {
   const stop = finished => { if (over) return; over = true; clearInterval(timer); box.remove(); ring.remove(); $('#menu').hidden = true; closeModal(); closeTable(); done(finished); }, go = n => { k = n; since = Date.now(); shown = ''; look(); };
   let shown = '';
   function look() {
-    if (over) return; const t = peekTable(); if (!t || !t.lesson) return stop(false); const s = STEPS[k]; if (s.until && Date.now() - since > 500 && s.until(t)) return go(k + 1);
+    if (over) return; const t = peekTable(); if (!t || !t.lesson) { over = true; clearInterval(timer); box.remove(); ring.remove(); return; } const s = STEPS[k]; if (s.until && Date.now() - since > 500 && s.until(t)) return go(k + 1);
     const text = (s.wait && s.wait(t)) || s.say; if (text !== shown) { shown = text; box.innerHTML = '<p aria-live="polite">' + text + '</p><div class="row"><small>' + (k + 1) + ' of ' + STEPS.length + '</small>' + (s.last ? '<button class="go" data-c="end">Finish</button>' : (s.until ? '<button class="plain" data-c="next">Skip this step</button>' : '<button class="go" data-c="next">Next</button>') + '<button class="plain" data-c="quit">End tutorial</button>') + '</div>'; }
     const e = s.on(t), r = e && e.isConnected ? e.getBoundingClientRect() : null, W = box.offsetWidth, H = box.offsetHeight, gap = 16; ring.hidden = !r || !r.width; if (!r || !r.width) { box.style.left = (innerWidth - W) / 2 + 'px'; box.style.top = Math.max(20, innerHeight * .3) + 'px'; return; }
     ring.style.cssText = 'left:' + (r.left - 5) + 'px;top:' + (r.top - 5) + 'px;width:' + (r.width + 10) + 'px;height:' + (r.height + 10) + 'px';

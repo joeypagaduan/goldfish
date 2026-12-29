@@ -1,5 +1,5 @@
 rules_version = '2';
-// Everyone who signs in has their own corner, and nobody else can read or write it. What others can see is separate: usernames, and tables that players leave open to be seen.
+// Everyone who signs in has their own corner, and nobody else can read or write it. What others can see is separate: usernames, who is online, and tables that players leave open to be seen. Friends share their messages with each other and nobody else.
 service cloud.firestore {
   match /databases/{database}/documents {
     function person() { return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com'; }
@@ -53,6 +53,41 @@ service cloud.firestore {
       allow list: if person() && request.query.limit <= 40;
       allow create, update: if me(uid) && shape(request.resource.data) && request.resource.data.host == get(/databases/$(database)/documents/users/$(uid)).data.name;
       allow delete: if me(uid);
+    }
+    function nameOf(uid) { return get(/databases/$(database)/documents/users/$(uid)).data.get('name', ''); }
+    // online/{uid}: someone who has Goldfish open. Written again every minute, so an old one is someone who left.
+    match /online/{uid} {
+      function shape(d) { return d.keys().hasOnly(['name', 'photo', 'doing', 'at']) && d.at == request.time && photo(d.photo) && d.doing in ['', 'table', 'game'] && d.name is string && d.name != '' && d.name == nameOf(uid); }
+      allow get: if person();
+      allow list: if person() && request.query.limit <= 60;
+      allow create, update: if me(uid) && shape(request.resource.data);
+      allow delete: if me(uid);
+    }
+    // friends/{uid}_{uid}: two people, from the first request on. status: ask, yes, or no. Only the one who was asked can answer. A no stays, so they can't be asked over and over.
+    match /friends/{pair} {
+      function part(d) { return person() && request.auth.uid in d.who; }
+      function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+      function request_(d) {
+        return d.keys().hasOnly(['who', 'from', 'status', 'names']) && d.who is list && d.who.size() == 2 && d.who[0] is string && d.who[1] is string && d.who[0] < d.who[1] && pair == d.who[0] + '_' + d.who[1]
+          && part(d) && d.from == request.auth.uid && d.status == 'ask' && d.names is map && d.names.keys().hasOnly(d.who)
+          && nameOf(d.who[0]) != '' && nameOf(d.who[1]) != '' && d.names[d.who[0]] == nameOf(d.who[0]) && d.names[d.who[1]] == nameOf(d.who[1]);
+      }
+      function answered() { return only(['status']) && resource.data.from != request.auth.uid && ((resource.data.status == 'ask' && request.resource.data.status in ['yes', 'no']) || (resource.data.status == 'no' && request.resource.data.status == 'yes')); }
+      function wrote() { return only(['said', 'by']) && resource.data.status == 'yes' && request.resource.data.said == request.time && request.resource.data.by == request.auth.uid; }
+      function renamed() { return only(['names']) && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([request.auth.uid]) && request.resource.data.names[request.auth.uid] == nameOf(request.auth.uid); }
+      allow get, list: if part(resource.data);
+      allow create: if person() && request_(request.resource.data);
+      allow update: if part(resource.data) && (answered() || wrote() || renamed());
+      allow delete: if part(resource.data) && (resource.data.status != 'no' || resource.data.from != request.auth.uid || nameOf(request.auth.uid) == '');
+      // what they write to each other
+      match /messages/{message} {
+        function both(d) { return request.auth.uid in d.who && d.status == 'yes'; }
+        function now_() { return get(/databases/$(database)/documents/friends/$(pair)).data; }
+        function after_() { return getAfter(/databases/$(database)/documents/friends/$(pair)).data; }
+        allow get, delete: if person() && both(now_());
+        allow list: if person() && request.query.limit <= 100 && both(now_());
+        allow create: if person() && both(now_()) && after_().said == request.time && after_().by == request.auth.uid && request.resource.data.keys().hasOnly(['from', 'text', 'at']) && request.resource.data.from == request.auth.uid && request.resource.data.at == request.time && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500;
+      }
     }
   }
 }
