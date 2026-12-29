@@ -86,9 +86,12 @@ let ctx = null, main = null, level = 0; const last = {};
 /** v: from 0, off, to 1. */
 export function setVolume(v) { level = v; if (main) main.gain.value = level; }
 /** The audio clock everything shares, or null: browsers stay silent until the first click. */
+let sink = '';
+/** Plays everything through one device, by its id. False when that didn't work, and then nothing changes. */
+export async function output(id) { sink = id || ''; if (!ctx || !ctx.setSinkId || ctx.sinkId === sink) return true; try { await ctx.setSinkId(sink); return true; } catch (e) { return false; } }
 export function audio() {
   if (typeof window === 'undefined' || !window.AudioContext || (!ctx && navigator.userActivation && !navigator.userActivation.hasBeenActive)) return null;
-  try { if (!ctx) { ctx = new AudioContext(); main = ctx.createGain(); main.gain.value = level; const k = ctx.createDynamicsCompressor(); k.threshold.value = -14; k.ratio.value = 5; main.connect(k).connect(ctx.destination); } if (ctx.state === 'suspended' && !document.hidden) ctx.resume().catch(() => {}); return ctx; } catch (e) { return null; } // no sound on this computer; the game goes on
+  try { if (!ctx) { ctx = new AudioContext(); if (sink && ctx.setSinkId) ctx.setSinkId(sink).catch(() => {}); main = ctx.createGain(); main.gain.value = level; const k = ctx.createDynamicsCompressor(); k.threshold.value = -14; k.ratio.value = 5; main.connect(k).connect(ctx.destination); } if (ctx.state === 'suspended' && !document.hidden) ctx.resume().catch(() => {}); return ctx; } catch (e) { return null; } // no sound on this computer; the game goes on
 }
 export function play(name, delay, g) {
   if (!level || !SOUNDS[name] || document.hidden || !audio()) return;

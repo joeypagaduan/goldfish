@@ -44,6 +44,13 @@ export function study(d) {
   return { n: ids.length, spells: spells.length, lands: lands, flex: ids.filter(i => alsoLand(of(i))), average: spells.length ? spells.reduce((a, i) => a + (of(i).cmc || 0), 0) / spells.length : 0, curve: curve, types: types, colors: colors, jobs: JOBS.map(([k, name, note]) => ({ key: k, name: name, note: note, ids: ids.filter(i => jobs(of(i)).includes(k)) })), odds: odds(inside.length, held), opening: inside.length < 7 ? 0 : 7 * held / inside.length };
 }
 
+/* ---------- a deck list to show ---------- */
+/** One row for each different card, in alphabetical order, so nothing shows how a library is stacked. */
+export function rowsOf(deck) {
+  const n = new Map(), add = (i, cmd) => { const c = deck.cards[i]; if (!c) return; const k = (cmd ? '!' : '') + c.name, x = n.get(k); if (x) x.n++; else n.set(k, { n: 1, name: c.name, type: c.type || '', cmc: +c.cmc || 0, img: c.img || '', cmd: !!cmd }); };
+  deck.commanders.forEach(i => add(i, true)); deck.main.forEach(i => add(i)); return [...n.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /* ---------- opening hands: what you've seen, and what you kept ---------- */
 const KEY = 'gf_hands', all = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } }, eight = l => Array.from({ length: 8 }, (x, k) => +(l || [])[k] || 0);
 /** { seen, kept }: how many hands with 0 to 7 lands. */

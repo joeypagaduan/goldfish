@@ -23,6 +23,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/spells.js` reads the player's own spells and abilities: targets, modes, X, and which effects are certain; `js/aim.js` choosing targets, and the arrows
 - `js/triggers.js` triggers on every player's cards, sagas included: which ones a move sets off, and what each does
 - `js/study.js` a deck in numbers (curve, colors, types, opening hands), and `js/deckview.js` the window that shows them
+- `js/decklists.js` everyone's deck lists during a game, and `js/devices.js` which microphone and speakers to use
 - `js/lesson.js` the tutorial: a practice game with a fixed order of cards, never saved
 - `js/keywords.js` keywords that are really triggers, such as myriad, mobilize, squad and echo
 - `js/rules.js` cards that double or stop triggers, give abilities, or multiply tokens and counters
@@ -45,6 +46,8 @@ There is no server. The host's browser runs the game and the others connect to i
 
 - The host's tab has to stay open. If it closes, the game is saved in that browser and carries on when the host opens the table again.
 - Guests' browsers never receive other players' hands, other players' libraries, or what a face-down card is. The host's browser holds the whole game, and each player's own library arrives in order, so someone who goes looking with developer tools could peek at those. It's made for friends.
+- Once a live game has started, its players and spectators can ask the host for any player's deck list. It comes sorted by name, so it says nothing about the order of a library. Before the game starts, only the deck's name and commander are shown.
+- The chosen microphone and speakers are kept in the browser, not in the account, because each computer has its own.
 - Voice chat connects each pair of players directly, with the table introducing them, so only people with a seat can join. Nothing is recorded, and the microphone is on only between joining and leaving. The sound is encrypted between the two browsers, also when it's passed along.
 - To use your own PeerJS server, set `gf_broker` in localStorage to its options, such as `{"host":"example.com","port":443,"path":"/","secure":true}`.
 

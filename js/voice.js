@@ -4,8 +4,9 @@ import { esc, toast } from './ui.js';
 import { audio } from './sound.js';
 import { talk, withFriends } from './settings.js';
 import { ice } from './net.js';
+import { micId, picked, route, devicesDialog } from './devices.js';
 
-let link = null, on = false, joining = false, me = '', mic = null, muted = false, list = [], mics = [], conf = null, beat = 0; // list: who's in, as the host says: { p: seat, id, mute, name }
+let link = null, on = false, joining = false, me = '', mic = null, muted = false, list = [], conf = null, beat = 0; // list: who's in, as the host says: { p: seat, id, mute, name }
 const peers = new Map(), ears = new Map(); // connections, and how loud everyone is, by voice id
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), x => (x % 36).toString(36)).join('');
 const other = p => (list.find(x => x.id === p.id) || {}).name || 'them';
@@ -30,14 +31,13 @@ async function enter() {
 function leave() { quit(); say(); draw(); }
 /** Asks for the microphone. Without one you can still listen. wanted(): whether you're still here once the browser has asked. */
 async function openMic(wanted) {
-  const id = localStorage.getItem('gf_mic'), how = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, ask = x => navigator.mediaDevices.getUserMedia({ audio: Object.assign({}, how, x) }); let s;
+  const id = micId(), how = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, ask = x => navigator.mediaDevices.getUserMedia({ audio: Object.assign({}, how, x) }); let s;
   try { if (!navigator.mediaDevices) throw new Error('none'); s = await ask(id ? { deviceId: { ideal: id } } : {}); }
   catch (e) { if (wanted()) toast(e.name === 'NotAllowedError' ? 'Your browser is blocking the microphone. You can listen. To talk, allow it for this page, then click Turn on mic.' : 'No microphone found. You can still listen.'); return false; }
   const t = s.getAudioTracks()[0]; if (!wanted()) { t.stop(); return false; }
-  letGo(); mic = t; t.enabled = !muted; t.onended = () => { if (mic === t) unplugged(); }; hear('me', new MediaStream([t])); peers.forEach(p => { if (p.tx) p.tx.replaceTrack(t).catch(() => {}); }); await findMics(); return true;
+  letGo(); mic = t; t.enabled = !muted; t.onended = () => { if (mic === t) unplugged(); }; hear('me', new MediaStream([t])); peers.forEach(p => { if (p.tx) p.tx.replaceTrack(t).catch(() => {}); }); return true;
 }
 async function unplugged() { letGo(); if (!await openMic(() => on)) peers.forEach(p => { if (p.tx) p.tx.replaceTrack(null).catch(() => {}); }); if (on) { say(); draw(); } }
-async function findMics() { try { mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'communications'); } catch (e) { mics = []; } }
 async function toggle() { if (!on) return; if (!mic) { muted = false; if (!await openMic(() => on)) return; } else { muted = !muted; mic.enabled = !muted; } say(); draw(); }
 
 /* ---------- connections ---------- */
@@ -53,7 +53,7 @@ function build(p, n) {
   clearTimeout(p.timer); if (p.pc) p.pc.close(); const pc = p.pc = new RTCPeerConnection(conf), now = () => p.pc === pc; p.n = n; p.tx = null;
   let held = []; const route = d => now() && tell(p, d); // routes wait until the offer or answer they belong to has gone
   pc.described = type => { route({ n: n, sdp: { type: type, sdp: pc.localDescription.sdp } }); const l = held; held = null; l.forEach(route); }; pc.onicecandidate = e => { if (!e.candidate) return; const d = { n: n, ice: e.candidate.toJSON() }; if (held) held.push(d); else route(d); };
-  pc.ontrack = e => { if (!now()) return; const s = new MediaStream([e.track]); p.el = p.el || new Audio(); p.el.srcObject = s; p.el.volume = talk.gain(); p.el.play().catch(() => {}); hear(p.id, s); };
+  pc.ontrack = e => { if (!now()) return; const s = new MediaStream([e.track]); p.el = p.el || new Audio(); p.el.srcObject = s; p.el.volume = talk.gain(); route(p.el); p.el.play().catch(() => {}); hear(p.id, s); };
   pc.onconnectionstatechange = () => { if (!now()) return; if (pc.connectionState === 'connected') { p.tries = 0; clearTimeout(p.timer); } if (pc.connectionState === 'failed') { p.tries++; if (leads(p)) offer(p); else tell(p, { n: n, again: true }); } draw(); };
   return pc;
 }
@@ -84,18 +84,16 @@ const pic = off => '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" 
 /** A microphone by the name of whoever is in voice chat. It lights up as they talk. */
 export function micOf(p) { const x = list.find(y => y.p === p), t = x && (x.mute ? 'In voice chat, muted' : 'In voice chat'); return '<i class="micat' + (x && x.mute ? ' mute' : '') + '" data-mic="' + p + '"' + (x ? ' role="img" title="' + t + '" aria-label="' + t + '">' + pic(x.mute) : ' hidden>') + '</i>'; }
 const and = l => (l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]);
+const GEAR = '<button class="plain gear" data-talk="devices" title="Choose your microphone and speakers">Devices</button>';
 function inside() {
   const names = list.filter(x => x.id !== me).map(x => x.name), late = [...peers.values()].filter(p => !p.pc || p.pc.connectionState !== 'connected'), stuck = late.filter(p => p.tries > 1);
-  if (!on) return '<button data-talk="in"' + (joining ? ' disabled' : '') + '>' + pic() + (joining ? 'Joining\u2026' : 'Join voice chat') + '</button>' + (names.length ? '<p>' + esc(and(names)) + (names.length > 1 ? ' are' : ' is') + ' in voice chat.</p>' : '');
-  const now = localStorage.getItem('gf_mic') || (mic && mic.getSettings().deviceId);
-  return '<div class="row"><button data-talk="mute" class="' + (mic && !muted ? 'go' : 'hushed') + '" title="I">' + pic(!mic || muted) + (!mic ? 'Turn on mic' : muted ? 'Unmute' : 'Mute') + '</button><button data-talk="out">Leave voice</button></div>' +
-    '<p>' + (stuck.length ? 'Can\u2019t connect your voices to ' + esc(and(stuck.map(other))) + '. Still trying\u2026' : late.length ? 'Connecting to ' + esc(and(late.map(other))) + '\u2026' : names.length ? 'Talking with ' + esc(and(names)) + '.' : 'Nobody else has joined yet.') + '</p>' +
-    (mics.filter(d => d.deviceId !== 'default').length > 1 ? '<select data-talk="mic" aria-label="Microphone">' + mics.map((d, k) => '<option value="' + esc(d.deviceId) + '"' + (d.deviceId === now ? ' selected' : '') + '>' + esc(d.label || 'Microphone ' + (k + 1)) + '</option>').join('') + '</select>' : '');
+  if (!on) return '<button data-talk="in"' + (joining ? ' disabled' : '') + '>' + pic() + (joining ? 'Joining\u2026' : 'Join voice chat') + '</button>' + GEAR + (names.length ? '<p>' + esc(and(names)) + (names.length > 1 ? ' are' : ' is') + ' in voice chat.</p>' : '');
+  return '<div class="row"><button data-talk="mute" class="' + (mic && !muted ? 'go' : 'hushed') + '" title="I">' + pic(!mic || muted) + (!mic ? 'Turn on mic' : muted ? 'Unmute' : 'Mute') + '</button><button data-talk="out">Leave voice</button>' + GEAR + '</div>' +
+    '<p>' + (stuck.length ? 'Can\u2019t connect your voices to ' + esc(and(stuck.map(other))) + '. Still trying\u2026' : late.length ? 'Connecting to ' + esc(and(late.map(other))) + '\u2026' : names.length ? 'Talking with ' + esc(and(names)) + '.' : 'Nobody else has joined yet.') + '</p>';
 }
 /** The voice chat controls, for the lobby and beside the game. */
 export const voiceBox = () => '<div class="talk">' + inside() + '</div>';
 function draw() { document.querySelectorAll('.talk').forEach(x => { x.innerHTML = inside(); }); document.querySelectorAll('[data-mic]').forEach(x => { x.outerHTML = micOf(+x.dataset.mic); }); }
-document.addEventListener('click', e => { const b = e.target.closest('button[data-talk]'); if (!b) return; b.blur(); ({ in: enter, out: leave, mute: toggle })[b.dataset.talk](); }); // blur, so Space stays the game's
-document.addEventListener('change', async e => { if (!e.target.matches('select[data-talk]')) return; localStorage.setItem('gf_mic', e.target.value); e.target.blur(); await openMic(() => on); if (on) { say(); draw(); } });
+document.addEventListener('click', e => { const b = e.target.closest('button[data-talk]'); if (!b) return; b.blur(); ({ in: enter, out: leave, mute: toggle, devices: devicesDialog })[b.dataset.talk](); }); // blur, so Space stays the game's
+picked.mic = async () => { if (!on || !mic) return; await openMic(() => on); if (on) { say(); draw(); } }; picked.out = () => peers.forEach(p => route(p.el));
 document.addEventListener('keydown', e => { if (on && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'i' && !e.target.matches('input, textarea, select')) toggle(); });
-if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', async () => { if (on) { await findMics(); draw(); } });
