@@ -1,17 +1,29 @@
 name: Decks
 # Copies people's Archidekt decks into their private storage. See scripts/sync-decks.mjs.
+# GitHub often drops scheduled runs, so each run starts the next one itself, 15 minutes later. The schedule and every publish restart that if it ever stops.
 on:
   schedule: [{ cron: '4,19,34,49 * * * *' }]
   workflow_dispatch:
 permissions: { contents: read }
-concurrency: { group: decks, cancel-in-progress: false }
 jobs:
   copy:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    concurrency: { group: decks, cancel-in-progress: false }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node scripts/sync-decks.mjs
         env: { FIREBASE_KEY: '${{ secrets.FIREBASE_KEY }}' }
+  next:
+    needs: copy
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: { name: decks-wait } # its wait timer is the 15 minutes. No computer runs meanwhile
+    permissions: { contents: read, actions: write }
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/next-copy.sh
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }

@@ -64,7 +64,9 @@ Archidekt doesn't let other websites read decks directly, so GitHub does it: `.g
 
 It needs a repository secret, `FIREBASE_KEY`: the whole contents of a private key file from the Firebase console (Project settings > Service accounts). Never commit that file.
 
-GitHub pauses scheduled runs after 60 days without a commit; the Actions page has a button to turn them back on.
+GitHub drops many scheduled runs, so the copies don't depend on the schedule: when a copy ends, the workflow waits 15 minutes and starts the next one (`scripts/next-copy.sh`). The wait is the wait timer of the repository's `decks-wait` environment (Settings > Environments), and no computer runs during it. Without that timer the chain stops by itself rather than running nonstop. To stop it on purpose, disable the Decks workflow on the Actions page. The schedule and every publish start it again if it isn't going.
+
+GitHub pauses schedules after 60 days without a commit; the Actions page has a button to turn them back on.
 
 ## Precons
 The official Commander precon lists come from [MTGJSON](https://mtgjson.com) (MIT License, Copyright (c) 2018 - Present, Zach Halpern). New ones are added on their own, and each list is checked again about once a month.

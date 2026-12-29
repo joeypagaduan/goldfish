@@ -71,6 +71,7 @@ const FEATURES = [
   ['Music and sound', 'Original tunes in the style of 80s, 90s and 2000s role-playing games, with a battle theme when your life runs low. Cards, spells, combat and dice have their own sounds. Set the volumes or turn either one off, in Settings or beside the game, or mute it all with the speaker button.'],
   ['You choose their decks', 'Pick a deck for each opponent, or let them draw one at random from the decks you allow.'],
   ['Commander precons', 'Play against any official precon, or let an opponent pick one at random. You can play them yourself too.'],
+  ['Your commander comes back', 'When your commander goes to the graveyard or exile, the game asks whether to put it in the command zone, and waits for your answer.'],
   ['The full table', 'Mulligans, the stack, tokens, counters, attachments, dice, and commander tax and damage.'],
   ['Dice and counters', 'Counters are little dice you can click. Roll a die or flip a coin, and it\u2019s thrown across the table.'],
   ['Undo', 'Take back any move, as far back as you like. Your game is saved in this browser, so you can close the page and resume later.'],

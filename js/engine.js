@@ -144,7 +144,7 @@ function lift(s, c) {
 /** Takes back the power and toughness an opponent's aura or equipment gave. */
 function unboost(s, x) { const h = x.boost && s.cards[x.boost.to]; if (h) h.mod = [h.mod[0] - x.boost.p, h.mod[1] - x.boost.q]; x.boost = null; }
 function boost(s, x, h, b) { unboost(s, x); x.att = h.i; h.mod = [h.mod[0] + b.p, h.mod[1] + b.q]; x.boost = { to: h.i, p: b.p, q: b.q }; }
-function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null, aims: null, x: null, left: null, must: null, fate: null, lent: null, saga: null, half: null, adv: null, kick: null, kind: null, size: null, held: null }); }
+function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null, aims: null, x: null, left: null, must: null, fate: null, lent: null, saga: null, half: null, adv: null, kick: null, kind: null, size: null, held: null, back: false }); }
 function put(s, c, to, a) {
   if (c.z === 'battlefield' && c.fate && c.fate.leave && to !== 'battlefield') { to = 'exile'; a = {}; } // unearthed: it's exiled, wherever it was going
   const from = c.z; if (from === 'battlefield' && (to === 'graveyard' || a.died)) (s.dead = (s.dead || []).slice(-60)).push(Object.assign({ k: s.nextId++, c: structuredClone(c) }, a.sac ? { sac: true } : {})); // remembered for "when this dies"
@@ -164,7 +164,7 @@ function put(s, c, to, a) {
     if (a.down) c.down = true;
     if (a.row != null) c.row = a.row;
   }
-  c.z = to;
+  c.z = to; if (c.cmd && from !== to && (to === 'graveyard' || to === 'exile') && isHuman(s.seats[c.o])) c.back = true; // its owner is asked about the command zone
   const l = listOf(s, c);
   if (to === 'library') { if (a.pos === 'bottom') l.push(c.i); else l.splice(Math.max(0, +a.pos || 0), 0, c.i); }
   else if (a.before && l.indexOf(a.before) !== -1) l.splice(l.indexOf(a.before), 0, c.i);
@@ -538,6 +538,7 @@ function step(state, a, defs) {
       const c = cards[0]; if (!c || c.z !== 'battlefield') return state; const n = nm(c); if (a.tap) c.tapped = true; if (a.d) c.counters.loyalty = Math.max(0, (c.counters.loyalty || 0) + a.d);
       log(s, p, 'Used ' + n + (a.x != null ? ', X = ' + a.x + (a.aims.length ? ',' : '') : '') + (a.aims.length ? ' on ' + aimNames(s, a.aims, nm) : '')); carry(s, p, c, a, defs, nm); if (s.cards[c.i] && c.z === 'battlefield' && (a.sac || (a.d && !c.counters.loyalty))) perish(s, c, null, !!a.sac); break;
     }
+    case 'stay': { const c = cards[0]; if (!c || !c.back || c.o !== p) return state; c.back = false; log(s, p, nm(c) + ' stays in ' + (c.z === 'exile' ? 'exile' : 'the graveyard')); break; } // a commander that isn't going back to the command zone
     case 'kind': { const c = cards[0], k = String(a.kind || '').trim(); if (!c || c.z !== 'battlefield' || c.c !== p || !/^[A-Za-z][A-Za-z'-]{1,19}$/.test(k)) return state; typed(s, c, k[0].toUpperCase() + k.slice(1), defs); break; } // its creature type
     case 'found': { const q = (seat.find || []).find(x => x.k === a.k); if (!q) return state; seat.find = seat.find.filter(x => x !== q); fetched(s, p, q, a.ids || [], nm); break; }
     case 'rise': { // encore, unearth and the like, from the graveyard. The cost is up to the player

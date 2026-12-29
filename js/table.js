@@ -54,7 +54,7 @@ export function openTable(game, onLeave) {
   app.innerHTML = '<div class="table' + (G.live ? ' live' : '') + (watching() ? ' watch' : '') + '"><div class="top" id="tp"></div><aside class="side"><div class="preview" id="pv"><p>Point at a card to see it here.' + (watching() ? '' : '<br><br>Right-click for everything you can do.') + '</p></div><div class="cardtext" id="pt"></div>' + (G.live ? logAndChat() + voiceBox() : '<div class="log" id="lg" aria-label="Game log"></div>') + '<details class="snd"' + (opt.mixer ? ' open' : '') + '><summary>Sound</summary>' + mixer(!!G.live) + '</details></aside><section class="mid" id="md"><div class="fallen" id="fl" aria-label="Eliminated players" hidden></div><div class="others" id="ot"></div><div id="ft" hidden></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside></div>';
   $('.snd').ontoggle = e => { if (e.target.open !== opt.mixer) { opt.mixer = e.target.open; keepOpts(); } };
   save();
-  tense = false; mood_music(); render(); if (G.live) chatDown(); if (!st().started) { sound('shuffle'); rollFirst(watching() ? () => {} : opening); } else { plan(); pump(); }
+  tense = false; mood_music(); render(); if (G.live) chatDown(); if (!st().started) { sound('shuffle'); rollFirst(watching() ? () => {} : opening); } else { plan(); pump(); choosing(); }
 }
 /** What's happening at the table, for the tutorial. Null when no table is open. */
 export const peekTable = () => (G && $('.table') ? { state: st(), lesson: !!G.lesson, undone: future.length, aiming: aiming(), picked: atk ? atk.m.size : 0 } : null);
@@ -133,13 +133,11 @@ function after() {
   if (aiming() && source() && !card(source())) cancelAim();
   render(); mood_music(); plan(); pump(); choosing(); if (redo_ && modalOpen()) redo_(); clearTimeout(saveT); saveT = setTimeout(save, 400);
 }
-/** Things worth saying out loud after a change: your commander fell, or someone is out. */
+/** Things worth saying out loud after a change: someone is out, or something is left for you. */
 function news(a, b) {
   const in_ = s => s.seats.map((x, p) => p).filter(p => !s.seats[p].lost); if (G.live && b.started && in_(a).length > 1 && in_(b).length === 1 && !you(in_(b)[0])) toast(b.seats[in_(b)[0]].name + ' wins on turn ' + b.turn.n + '.');
   const fallen = in_(a).filter(p => b.seats[p].lost && !you(p)); if (b.started && fallen.length && in_(b).length > 1) toast(fallen.map(p => b.seats[p].name).join(' and ') + (fallen.length > 1 ? ' are' : ' is') + ' eliminated.'); if (watching()) return;
-  const fell = Object.values(b.cards).filter(c => c.cmd && isHuman(b.seats[c.o]) && (c.z === 'graveyard' || c.z === 'exile') && a.cards[c.i] && a.cards[c.i].z !== c.z).map(c => c.i);
   b.log.filter(l => l.seq && !a.log.some(x => x.seq === l.seq) && isHuman(b.seats[l.p])).forEach(l => { const from = MAKES.test(l.text.toLowerCase()) && Object.values(b.cards).find(c => l.text.endsWith('(' + faceOf(G.defs[c.d], c).name + ')')); toast('Left for you: ' + l.text.toLowerCase(), from ? 'Make tokens' : 'OK', () => { if (from) makeFor(from.d); }); });
-  if (fell.length) toast('Your commander can go to the command zone instead.', 'Move it', () => act({ t: 'move', ids: fell, to: 'command', seat: card(fell[0]).o }));
   const foesIn = s => s.seats.filter((x, p) => p !== me && !x.lost).length, S = b.seats[me];
   if (foesIn(a) && !foesIn(b)) return over('You win on turn ' + b.turn.n, 'Every opponent is out, and you finished at ' + S.life + ' life.');
   if (G.live && b.seats[me].lost) return; const dead = x => x.life <= 0 || (x.counters.Poison || 0) >= 10 || Object.values(x.cmd).some(v => v >= 21);
@@ -233,12 +231,19 @@ function play(i, face, hint) {
 }
 /* ---------- choices a card asks for once something has happened ---------- */
 let chT = 0; const later = new Set();
-/** The next thing to choose: cards to find in your library, or the creature type of a card that just entered. */
-const choice = () => { const s = st(); for (let p = 0; p < s.seats.length; p++) if (isHuman(s.seats[p]) && !s.seats[p].lost) { const q = (s.seats[p].find || [])[0]; if (q) return { p, q }; const i = s.seats[p].battlefield.find(j => !card(j).kind && !later.has(j) && asksKind(def(card(j)), card(j))); if (i) return { p, i }; } return null; };
+/** The next thing to choose: whether a commander goes back to the command zone, cards to find in your library, or the creature type of a card that just entered. */
+const choice = () => { const s = st(), z = Object.values(s.cards).find(c => c.back && isHuman(s.seats[c.o]) && !s.seats[c.o].lost); if (z) return { p: z.o, z: z.i }; for (let p = 0; p < s.seats.length; p++) if (isHuman(s.seats[p]) && !s.seats[p].lost) { const q = (s.seats[p].find || [])[0]; if (q) return { p, q }; const i = s.seats[p].battlefield.find(j => !card(j).kind && !later.has(j) && asksKind(def(card(j)), card(j))); if (i) return { p, i }; } return null; };
 function choosing() {
   clearTimeout(chT); const m = $('.dlg [data-find]'); if (m && !st().seats.some(x => (x.find || []).some(q => String(q.k) === m.dataset.find))) closeModal(); // taken back
+  const h = $('.dlg [data-home]'); if (h && !(card(h.dataset.home) || {}).back) closeModal();
   if (!$('.table') || watching() || !choice()) return; if (modalOpen() || aiming() || showing() || drag || !$('#menu').hidden) { chT = setTimeout(choosing, 300); return; }
-  const c = choice(); if (c.q) search(c.p, c.q); else typeOf_(c.i, () => later.add(c.i));
+  const c = choice(); if (c.z) goHome(c.p, c.z); else if (c.q) search(c.p, c.q); else typeOf_(c.i, () => later.add(c.i));
+}
+/** A commander went to the graveyard or exile: its owner says whether it goes to the command zone. The question waits for an answer. */
+function goHome(p, i) {
+  const c = card(i), name = f(c).name, tax = (st().seats[p].tax[i] || 0) * 2, where = c.z === 'exile' ? 'exile' : 'the graveyard', act_ = a => { closeModal(); if ((card(i) || {}).back) act(Object.assign({ ids: [i], seat: p }, a)); }; sound('alert');
+  const m = modal('<h2 data-home="' + esc(i) + '">Put ' + esc(name) + ' in the command zone?</h2><div class="homing"><div class="pic_" data-nomenu></div><p class="soft">Your commander went to ' + where + '. From the command zone you can cast it again' + (tax ? ', for {' + tax + '} more' : '') + '.</p></div><div class="row"><button class="go" data-do="home" autofocus>Command zone</button><button data-do="stay">Leave it in ' + where + '</button></div>', { home: () => act_({ t: 'move', to: 'command' }), stay: () => act_({ t: 'stay' }) }, { stay: true });
+  const e = cardEl(i, true); delete e.dataset.i; $('.pic_', m).append(e);
 }
 const typeOf_ = (i, no) => askKind(f(card(i)).name, kindsIn(st(), card(i).c, G.defs), k => act({ t: 'kind', ids: [i], kind: k, seat: card(i).c }), no);
 /** Finding cards in your library: the ones that fit, or every card when the app can't tell. */

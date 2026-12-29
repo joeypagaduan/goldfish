@@ -79,3 +79,13 @@ test('Archidekt decks', () => {
   const l = fromArchidekt({ id: 5, name: 'D', categories: [{ name: 'Cut', includedInDeck: false }], cards: [{ quantity: 1, categories: ['Commander'], card: { uid: 'u1' } }, { quantity: 4, categories: ['Ramp', 'Cut'], card: { uid: 'u2' } }, { quantity: 1, categories: ['Cut'], card: { uid: 'u3' } }] });
   assert.deepEqual(l.rows.map(r => [r.ident.id, r.qty, r.commander]), [['u1', 1, true], ['u2', 4, false]]);
 });
+test('a commander that goes to the graveyard or exile waits for its owner to say where it goes', () => {
+  for (const to of ['graveyard', 'exile']) {
+    let s = go(game(), { t: 'keep' }); const c = s.seats[0].command[0]; s = go(s, { t: 'cast', id: c }, { t: 'resolve' }); assert(!s.cards[c].back); s = go(s, { t: 'move', ids: [c], to }); assert.equal(s.cards[c].back, true); assert.equal(s.cards[c].z, to);
+    const home = go(s, { t: 'move', ids: [c], to: 'command' }); assert.equal(home.cards[c].z, 'command'); assert(!home.cards[c].back); sane(home);
+    const left = go(s, { t: 'stay', ids: [c] }); assert.equal(left.cards[c].z, to); assert(!left.cards[c].back); assert.equal(go(left, { t: 'stay', ids: [c] }), left); sane(left);
+    assert.equal(go(left, { t: 'move', ids: [c], to: to === 'exile' ? 'graveyard' : 'exile' }).cards[c].back, true, 'asked again when it moves on');
+  }
+  let s = go(game(), { t: 'keep' }); const c = s.seats[0].command[0], x = find(s, 'bear', 'library'); s = go(s, { t: 'move', ids: [x], to: 'graveyard' }, { t: 'move', ids: [c], to: 'hand' }); assert(!s.cards[x].back && !s.cards[c].back, 'only commanders, only those two places');
+  s = go(game({}, [{ name: 'Bot', kind: 'deck', bot: { aggro: 1, inter: 1 }, deck: { ...deck, lands: ['land'] } }]), { t: 'keep' }); const b = s.seats[1].command[0]; assert(!go(s, { t: 'move', ids: [b], to: 'exile', seat: 1 }).cards[b].back, 'the computer sees to its own');
+});

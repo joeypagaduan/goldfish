@@ -135,3 +135,7 @@ test('deck lists can be seen in a game by players and spectators, and show nothi
 test('someone who is out stays at the table', () => {
   const o = table(['Ana', 'Bob', 'Cy']); o.act(1, { t: 'out', seat: 1 }); assert.ok(o.see(0).state.seats[1].lost); assert.equal(o.box.host.room.seats.length, 3); o.say(1, { k: 'chat', text: 'good luck' }); assert.equal(o.box.t2.chat.list[0].text, 'good luck'); o.say(0, { k: 'life' }); o.act(0, { t: 'life', seat: 2, d: -1 }); assert.equal(o.see(1).state.seats[2].life, 39, 'and still sees the game'); o.say(1, { k: 'list', seat: 2 }); assert.equal(o.box.t1.decklist.seat, 2); o.room.left('t1'); assert.equal(o.room.join('t1', 'Bob'), 1, 'and can come back'); assert.ok(o.see(1).state.seats[1].lost);
 });
+test('only the owner says whether their commander goes back to the command zone', () => {
+  const o = table(['Ana', 'Bob']), c = o.R.g.seats[0].command[0]; o.act(0, { t: 'move', ids: [c], to: 'battlefield', seat: 0 }); o.act(1, { t: 'move', ids: [c], to: 'exile', seat: 0 }); assert.equal(o.see(0).state.cards[c].back, true); o.act(1, { t: 'stay', ids: [c], seat: 0 }); o.act(1, { t: 'stay', ids: [c], seat: 1 }); assert.equal(o.R.g.cards[c].back, true); o.act(0, { t: 'move', ids: [c], to: 'command', seat: 0 }); assert.equal(o.R.g.cards[c].z, 'command'); assert(!o.R.g.cards[c].back);
+  o.act(0, { t: 'move', ids: [c], to: 'graveyard', seat: 0 }); o.act(0, { t: 'stay', ids: [c], seat: 0 }); assert.equal(o.R.g.cards[c].z, 'graveyard'); assert(!o.R.g.cards[c].back);
+});
