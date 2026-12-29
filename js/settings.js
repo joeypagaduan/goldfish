@@ -50,6 +50,9 @@ const FEATURES = [
   ['Voice chat', 'Talk to everyone at a live table with your microphone. A light by each name shows who\u2019s speaking, and I mutes you.'],
   ['Your Archidekt decks', 'Type your Archidekt username once. Your public decks appear in their folders and stay up to date. Hide the folders you don\u2019t want to see.'],
   ['Decks from anywhere', 'Paste or open a list from Moxfield, TappedOut, Deckstats, MTGGoldfish, ManaBox, Arena, Magic Online and others.'],
+  ['Deck overview', 'See any deck\u2019s mana curve, colors, types, and how much ramp, card draw and removal it has. Click a bar to see the cards behind it.'],
+  ['Practice opening hands', 'Draw hand after hand, and keep or mulligan. Goldfish counts your lands and how often you keep, next to the real odds.'],
+  ['A tutorial', 'A short practice game that points out how everything works. Take it again any time, in Settings.'],
   ['Favorites and folders', 'Heart the decks you love, and sort any deck into folders of your own.'],
   ['One roll to go first', 'A die with everyone\u2019s name on it is thrown at the start of each game.'],
   ['Your own account', 'Sign in with Google, and your decks and settings are there on any computer. Other players can\u2019t see your decks unless you play them.'],
@@ -71,6 +74,8 @@ const FEATURES = [
   ['Shortcuts', 'Nearly everything has a key. Press ? during a game to see them.'],
 ];
 const FAQ = [
+  ['How do I learn to use Goldfish?', 'Take the tutorial. It\u2019s in Settings, under Help, and only takes a few minutes. It doesn\u2019t touch your decks or a saved game.'],
+  ['How do I look at a deck without playing it?', 'Point at the deck and click the chart button in its corner. You\u2019ll see its curve, colors and types, and you can practice opening hands.'],
   ['Can I play with friends and the computer?', 'Yes. The host opens a table on the Friends tab and clicks Add a computer opponent for each empty seat. Games with at least one other person count in your stats.'],
   ['Do I need Archidekt?', 'No. Paste a decklist from Moxfield or any other deck site on the Add decks tab, open a file, or add an official precon. If you do use Archidekt, type your username once and your public decks are copied for you.'],
   ['My Archidekt decks aren\u2019t here yet', 'The first copy usually takes less than half an hour. Only public decks can be copied, so check that they aren\u2019t private or unlisted. The Add decks tab says when it last looked.'],

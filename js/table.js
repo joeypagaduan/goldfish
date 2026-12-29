@@ -54,6 +54,8 @@ export function openTable(game, onLeave) {
   save();
   tense = false; mood_music(); render(); if (G.live) chatDown(); if (!st().started) { sound('shuffle'); rollFirst(watching() ? () => {} : opening); } else { plan(); pump(); }
 }
+/** What's happening at the table, for the tutorial. Null when no table is open. */
+export const peekTable = () => (G && $('.table') ? { state: st(), lesson: !!G.lesson, undone: future.length, aiming: aiming(), picked: atk ? atk.m.size : 0 } : null);
 /** Takes the table off the screen, when a live game ends or goes back to its lobby. */
 export function closeTable() { cancelAim(); [botT, pumpT, okT, slowT, saveT, rollT].forEach(clearTimeout); thrown = 0; coming = null; app.onclick = null; if ($('.table')) app.innerHTML = ''; ['#cbar', '#bigcard', '#aimbar'].forEach(q => { const x = $(q); if (x) x.remove(); }); }
 /* ---------- live games: moves go to the host, and everyone's view comes back ---------- */
@@ -196,7 +198,7 @@ function mood() {
   const t = theirs() || (coming && !coming.next);
   if (theirs() && !skip && !held && waiting()) { b.dataset.do = 'skip'; b.textContent = 'Skip to my turn'; b.className = ''; b.title = 'Only stop for things that affect you'; return; }
   b.dataset.do = t ? 'hold' : 'next'; b.textContent = t ? (held ? 'Continue' : 'Hold on') : 'Next turn'; b.className = t && !held ? '' : 'go'; b.title = t ? 'Pause the opponents so you can respond' : 'Space'; }
-const save = () => G.live ? Promise.resolve() : setKv('game', { state: G.state, defs: G.defs, toks: G.toks, mats: G.mats, start: G.start }).catch(() => {});
+const save = () => G.live || G.lesson ? Promise.resolve() : setKv('game', { state: G.state, defs: G.defs, toks: G.toks, mats: G.mats, start: G.start }).catch(() => {});
 function undo() { if (G.live) { cancelAim(); return say({ k: 'undo' }); } cancelAim(); marked = []; if (!past.length) return; future.push(st()); ending = held = skip = false; atk = pick = null; G.state = past.pop(); sound('undo'); after(); if (!st().started) opening(); }
 function redo() { cancelAim(); if (!future.length) return; past.push(st()); G.state = future.pop(); sound('undo'); after(); }
 const showHand = () => say({ k: 'show', on: !G.live.open.includes(me) });
@@ -559,7 +561,7 @@ function preview(i, d) {
 }
 
 /** Leaves the table. to: 'main' for the opening screen; otherwise your decks. ended: throw this game away instead of keeping it. */
-function quit(to, ended) { if (G.live) return leaving(); cancelAim(); clearTimeout(saveT); clearTimeout(botT); coming = null; const go = leave; app.onclick = null; (ended ? setKv('game', null) : save()).then(() => go(to), () => go(to)); }
+function quit(to, ended) { if (G.live) return leaving(); cancelAim(); clearTimeout(saveT); clearTimeout(botT); coming = null; const go = leave; app.onclick = null; (ended && !G.lesson ? setKv('game', null) : save()).then(() => go(to), () => go(to)); }
 /** The host stops a game that isn't decided. Players often give up out loud, so ask who won, for everyone's stats. */
 function whoWon(how) {
   const s = st(), l = s.seats.map((x, p) => p).filter(p => !s.seats[p].lost); closeModal(); if (!s.started || G.live.over || l.length < 2) return G.link.leave(how);
@@ -831,7 +833,7 @@ function rollFirst(then) {
 function opening() {
   if (G.live && st().seats[me].kept) return; const p = G.live ? me : st().seats.findIndex((s, k) => s.kind === 'deck' && !s.kept); if (p < 0) return; focus(p);
   const S = my(), free = st().format === 'commander' && st().seats.length !== 2 ? 1 : 0, owe = Math.min(7, Math.max(0, S.mulls - free)), back = new Set();
-  const m = modal('<h2>' + (st().seats.filter(x => x.kind === 'deck').length > 1 ? esc(S.name) + ': o' : 'O') + 'pening hand</h2><p class="soft">' + (owe ? 'If you keep, click ' + owe + (owe === 1 ? ' card' : ' cards') + ' to put on the bottom first.' : S.mulls ? 'That mulligan was free, so you keep all seven.' : 'Keep these seven, or shuffle them back for a new hand.') + (st().seats.filter(x => x.kind === 'deck').length > 1 ? ' ' + (G.live && st().turn.seat === me ? 'You go' : esc(st().seats[st().turn.seat].name) + ' goes') + ' first.' : '') + '</p><div class="grid hands"></div><div class="row"><button class="go" data-do="keep">Keep</button><button data-do="mull">Mulligan</button><button class="plain" data-do="out">' + (G.live ? 'Leave' : 'Back to decks') + '</button></div>', {
+  const m = modal('<h2>' + (!G.lesson && st().seats.filter(x => x.kind === 'deck').length > 1 ? esc(S.name) + ': o' : 'O') + 'pening hand</h2><p class="soft">' + (owe ? 'If you keep, click ' + owe + (owe === 1 ? ' card' : ' cards') + ' to put on the bottom first.' : S.mulls ? 'That mulligan was free, so you keep all seven.' : G.lesson ? 'These are the seven cards you start with.' : 'Keep these seven, or shuffle them back for a new hand.') + (st().seats.filter(x => x.kind === 'deck').length > 1 ? ' ' + ((G.live || G.lesson) && st().turn.seat === me ? 'You go' : esc(st().seats[st().turn.seat].name) + ' goes') + ' first.' : '') + '</p><div class="grid hands"></div><div class="row"><button class="go" data-do="keep">Keep</button>' + (G.lesson ? '' : '<button data-do="mull">Mulligan</button>') + '<button class="plain" data-do="out">' + (G.live ? 'Leave' : 'Back to decks') + '</button></div>', {
     keep: () => { closeModal(); act({ t: 'keep', seat: p, ids: [...back], stopAtUpkeep: opt.stopAtUpkeep, manualDraw: opt.manualDraw }); if (G.live) return; if (st().started) focus(st().turn.seat); else opening(); plan(); }, mull: () => { closeModal(); act({ t: 'mulligan', seat: p }); if (!G.live) opening(); }, out: () => { if (G.live) return leaving(); closeModal(); leave(); }
   }, { stay: true });
   const go = $('[data-do=keep]', m), upd = () => { go.disabled = back.size !== owe; }; upd();
@@ -843,7 +845,7 @@ function restart() {
 function again() {
   const s = st(), able = s.seats.map((x, p) => p).filter(p => s.seats[p].kind === 'deck'), first = Object.values(s.cards).filter(c => !c.token), seed = crypto.getRandomValues(new Int32Array(1))[0];
   const start = G.start || { seats: s.seats.map((x, p) => ({ name: x.name, kind: x.kind, deck: { commanders: first.filter(c => c.o === p && c.cmd).map(c => c.d), main: first.filter(c => c.o === p && !c.cmd).map(c => c.d) } })), opts: { format: s.format, life: s.startLife, skipFirstDraw: s.skipFirstDraw } };
-  openTable({ state: newGame(start.seats, Object.assign({}, start.opts, start.opts.rolled ? { first: able[crypto.getRandomValues(new Uint32Array(1))[0] % able.length] } : {}, { seed: seed })), defs: G.defs, toks: G.toks, mats: G.mats, start: G.start }, leave);
+  openTable({ state: newGame(start.seats, Object.assign({}, start.opts, start.opts.rolled ? { first: able[crypto.getRandomValues(new Uint32Array(1))[0] % able.length] } : {}, { seed: seed })), defs: G.defs, toks: G.toks, mats: G.mats, start: G.start, lesson: G.lesson }, leave);
 }
 function help() {
   const k = [['D', 'Draw'], ['Space', 'Let it happen, resolve, confirm combat, or pass the turn'], ['N', 'Next turn'], ['P', 'Next phase'], ['U', 'Untap everything'], ['S', 'Shuffle'], ['Y', 'Look at the top cards'], ['/', 'Search your library'], ['M', 'Mill'], ['W', 'Make tokens'], ['R', 'Roll a d20'], ...(G.live ? [['I', 'Mute or unmute your mic'], ['Enter', 'Chat']] : []), ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Esc', 'Clear selection'],

@@ -1,0 +1,59 @@
+// A deck up close: its curve, colors and types, and opening hands to practice with.
+import { $, esc, modal, closeModal } from './ui.js';
+import { study, hands, judged, forget, shuffled, isLand } from './study.js';
+import { open } from './library.js';
+import { play as sound } from './sound.js';
+
+const pct = v => { const n = Math.round(v * 100); return n === 0 && v > 0 ? '<1%' : n + '%'; }, few = (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), sum = l => l.reduce((a, b) => a + b, 0), roll = n => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+const LINES = { Creature: 'Creatures', Planeswalker: 'Planeswalkers', Battle: 'Battles', Instant: 'Instants', Sorcery: 'Sorceries', Artifact: 'Artifacts', Enchantment: 'Enchantments', Land: 'Lands', Other: 'Other' };
+
+/** Opens a deck from the library. play(): starts setting up a game with it. */
+export async function lookInside(e, page, play) {
+  const m = modal('<div class="hero' + (e.art ? '' : ' bare') + '">' + (e.art ? '<img src="' + esc(e.art) + '" alt="">' : '') + '<div><h2>' + esc(e.name) + '</h2><p>' + esc(e.cmd.map(n => n.split(' // ')[0]).join(' + ')) + '</p></div></div><div class="views" role="group" aria-label="What to show"><button data-do="page" data-page="deck">Overview</button><button data-do="page" data-page="hand">Practice opening hands</button><button class="go" data-do="play">Play this deck</button><button data-do="close">Close</button></div><div class="body inside"><p class="soft" role="status">Loading the cards\u2026</p></div>', {
+    page: b => show(b.dataset.page), play: () => { closeModal(); play(); }, group: b => list(b), keep: () => decide(true), mull: () => decide(false), fresh: () => { mulls = 0; deal(); }, more: () => { drawn = Math.min(order.length - 7, drawn + 1); sound('draw'); hand(); }, forget: () => { forget(e.id); hand(); }
+  }); m.classList.add('wide');
+  const body = $('.body', m); let d, x, at = page || 'deck', order = [], drawn = 0, mulls = 0, kept = false;
+  const mark = () => m.querySelectorAll('[data-page]').forEach(b => b.setAttribute('aria-pressed', b.dataset.page === at)); mark();
+  try { d = await open(e, (a, z) => { const p = $('[role=status]', body); if (p) p.textContent = 'Loading the cards: ' + a + ' of ' + z; }); } catch (err) { if (m.isConnected) body.innerHTML = '<p class="bad" role="alert">Couldn\u2019t load this deck. Check your connection, then close this and try again.</p>'; return; }
+  if (!m.isConnected) return; x = study(d); show(at);
+
+  function show(p) { at = p; mark(); if (!d) return; if (p === 'deck') overview(); else if (order.length) hand(); else deal(); body.scrollTop = 0; }
+
+  /* ---------- the overview. Every bar opens the cards behind it. ---------- */
+  function overview() {
+    const tile = (v, l) => '<div><b>' + v + '</b><span>' + l + '</span></div>', top = Math.max(1, ...x.curve.map(c => c.ids.length)), most = Math.max(1, ...x.types.map(t => t.ids.length)), work = Math.max(1, ...x.jobs.map(j => j.ids.length)), needs = sum(x.colors.map(c => c.need)) || 1;
+    const names = ids => { const l = [...new Set(ids)].map(i => d.cards[i].name.split(' // ')[0]); return l.slice(0, 5).join(', ') + (l.length > 5 ? ' and ' + (l.length - 5) + ' more' : ''); }, tip = (t, ids) => ' data-tip="' + esc(t + (ids.length ? ': ' + names(ids) : '')) + '"';
+    const bar = (g, k, name, ids, max, note) => '<button class="hbar" data-do="group" data-g="' + g + '" data-k="' + k + '" aria-pressed="false"' + tip(note || few(ids.length, 'card'), ids) + (ids.length ? '' : ' disabled') + '><span>' + name + '</span><i><u style="width:' + 100 * ids.length / max + '%"></u></i><b>' + ids.length + '</b></button>';
+    body.innerHTML = '<div class="tiles">' + tile(x.n, 'cards' + (d.commanders.length ? ', with your commander' : '')) + tile(x.lands.length, 'lands' + (x.flex.length ? ', and ' + few(x.flex.length, 'spell') + ' that can be one' : '')) + tile(x.average.toFixed(1), 'average mana value, without lands') + tile(x.opening.toFixed(1), 'lands in a usual opening hand') + '</div><div class="study"><section><h3>Mana curve</h3><p class="soft">Spells by mana value</p><div class="curve">' +
+      x.curve.map(c => '<button data-do="group" data-g="curve" data-k="' + c.key + '" aria-pressed="false" aria-label="Mana value ' + c.key + (c.key === 7 ? ' or more' : '') + ': ' + few(c.ids.length, 'card') + '"' + tip(few(c.ids.length, 'card'), c.ids) + (c.ids.length ? '' : ' disabled') + '><b>' + (c.ids.length || '') + '</b><i style="height:' + 130 * c.ids.length / top + 'px"></i><span>' + c.key + (c.key === 7 ? '+' : '') + '</span></button>').join('') + '</div></section><section><h3>Card types</h3><div class="hbars">' + x.types.map(t => bar('types', t.key, LINES[t.key], t.ids, most)).join('') + '</div></section><section><h3>Colors</h3>' +
+      (x.colors.length ? '<table class="cols_"><thead><tr><th>Color</th><th>Symbols in costs</th><th>Lands that make it</th></tr></thead><tbody>' + x.colors.map(c => '<tr><th scope="row"><i class="pip p' + c.key + '" aria-hidden="true">' + c.key + '</i>' + c.name + '</th><td><button data-do="group" data-g="uses" data-k="' + c.key + '" aria-pressed="false"' + (c.uses.length ? '' : ' disabled') + '>' + c.need + '</button> <span class="soft">' + pct(c.need / needs) + '</span></td><td><button data-do="group" data-g="lands" data-k="' + c.key + '" aria-pressed="false"' + (c.lands.length ? '' : ' disabled') + '>' + c.lands.length + '</button> <span class="soft">' + (x.lands.length ? 'of ' + x.lands.length : '') + '</span></td></tr>').join('') + '</tbody></table>' : '<p class="soft">Nothing in this deck costs colored mana.</p>') +
+      '</section><section><h3>What the cards do</h3><p class="soft">Read from their wording, so take it as a rough count. A card can be in more than one.</p><div class="hbars">' + x.jobs.map(j => bar('jobs', j.key, j.name, j.ids, work, j.note)).join('') + '</div></section></div><section class="names" aria-live="polite"></section>';
+    list();
+  }
+  /** The cards behind a bar or number, or the whole deck. */
+  function list(b) {
+    const again = b && b.getAttribute('aria-pressed') === 'true', g = b && !again ? b.dataset.g : '', k = b && b.dataset.k; body.querySelectorAll('[data-do=group]').forEach(y => y.setAttribute('aria-pressed', y === b && !again));
+    const c = x.colors.find(y => y.key === k), sets = { curve: () => ['Mana value ' + k + (k === '7' ? ' or more' : ''), x.curve[k].ids], types: () => [LINES[k], x.types.find(y => y.key === k).ids], jobs: () => { const j = x.jobs.find(y => y.key === k); return [j.name, j.ids]; }, uses: () => [c.name + ' spells', c.uses], lands: () => ['Lands that make ' + c.name.toLowerCase(), c.lands] };
+    const [title, ids] = g ? sets[g]() : ['Every card', d.commanders.concat(d.main).filter(i => d.cards[i])], n = new Map(); ids.forEach(i => { const y = d.cards[i].name; n.set(y, { c: d.cards[i], n: (n.get(y) || { n: 0 }).n + 1 }); });
+    const box = $('.names', body); box.innerHTML = '<h3>' + esc(title) + ' <span class="soft">(' + few(ids.length, 'card') + ')</span></h3><ul>' + [...n.values()].sort((p, q) => isLand(p.c) - isLand(q.c) || p.c.cmc - q.c.cmc || p.c.name.localeCompare(q.c.name)).map(y => '<li data-img="' + esc(y.c.img || '') + '"><span>' + (y.n > 1 ? y.n + ' ' : '') + esc(y.c.name.split(' // ')[0]) + '</span><small>' + (isLand(y.c) ? 'Land' : y.c.cmc) + '</small></li>').join('') + '</ul>' + (g ? '' : '<p class="soft">Click a bar or a number above to see only those cards. Point at a name to see the card.</p>');
+    if (g) box.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+
+  /* ---------- opening hands ---------- */
+  function deal() { order = shuffled(d.main.filter(i => d.cards[i]), roll); drawn = 0; kept = false; sound('shuffle'); hand(true); }
+  function decide(yes) { if (kept) return; judged(e.id, order.slice(0, 7).filter(i => isLand(d.cards[i])).length, yes); if (yes) { kept = true; sound('place'); hand(); } else { mulls++; deal(); } }
+  function hand(fresh) {
+    if (order.length < 7) { body.innerHTML = '<p class="soft">This deck needs at least seven cards to draw a hand.</p>'; return; }
+    const seven = order.slice(0, 7), lands = seven.filter(i => isLand(d.cards[i])).length, h = hands(e.id), seen = sum(h.seen), took = sum(h.kept), top = Math.max(...x.odds), free = d.commanders.length ? 1 : 0, owe = Math.min(7, Math.max(0, mulls - free)), held = seen ? h.seen.reduce((a, v, k) => a + v * k, 0) / seen : 0;
+    const pic = i => { const c = d.cards[i]; return '<div class="pcard">' + (c.img ? '<img src="' + esc(c.img) + '" alt="' + esc(c.name) + '">' : '<b>' + esc(c.name) + '</b><small>' + esc(c.type) + '</small>') + '</div>'; };
+    body.innerHTML = '<div class="hand7' + (fresh ? ' deal' : '') + '">' + seven.map(pic).join('') + '</div><div class="row judge"><p><b>' + few(lands, 'land') + '</b>' + (kept ? ' Kept' + (owe ? ', with ' + few(owe, 'card') + ' to put on the bottom' : '') + '. Draw to see how it goes.' : owe ? ' If you keep, ' + few(owe, 'card') + (owe === 1 ? ' goes' : ' go') + ' on the bottom.' : mulls ? ' That mulligan was free.' : ' Would you keep it?') + '</p>' + (kept ? '<button class="go" data-do="fresh">New hand</button><button data-do="more"' + (drawn >= Math.min(8, order.length - 7) ? ' disabled' : '') + '>Draw a card</button>' : '<button class="go" data-do="keep">Keep</button><button data-do="mull">Mulligan</button>') + '</div>' +
+      (drawn ? '<div class="next7"><span class="soft">Next draws</span>' + order.slice(7, 7 + drawn).map(pic).join('') + '</div>' : '') + '<div class="study"><section><h3>Your hands</h3>' + (seen ? '<div class="tiles">' + [[seen, seen === 1 ? 'hand seen' : 'hands seen'], [pct(took / seen), 'kept'], [held.toFixed(1), 'lands on average']].map(t => '<div><b>' + t[0] + '</b><span>' + t[1] + '</span></div>').join('') + '</div><button class="plain" data-do="forget">Start the count again</button>' : '<p class="soft">Keep or mulligan a few hands, and your numbers for this deck show up here.</p>') +
+      '</section><section><h3>Lands in seven cards</h3><table class="landodds"><thead><tr><th>Lands</th><th>Chance</th><th>Seen</th><th>Kept</th></tr></thead><tbody>' + x.odds.map((v, k) => '<tr' + (k === lands ? ' class="now"' : '') + '><th scope="row">' + k + '</th><td><i><u style="width:' + 100 * v / top + '%"></u></i><span>' + pct(v) + '</span></td><td>' + (h.seen[k] || '') + '</td><td>' + (h.kept[k] || '') + '</td></tr>').join('') + '</tbody></table></section></div>';
+    const b = $('.judge button', body); if (b) b.focus({ preventScroll: true });
+  }
+  // a tooltip for the bars, and the card for a name
+  const float = document.createElement('div'); float.className = 'peekat'; float.hidden = true; m.append(float);
+  const point = t => { const b = t && t.closest && t.closest('[data-tip], [data-img]'); if (!b || (b.dataset.img === '')) { float.hidden = true; return; } if (b.dataset.tip) { float.className = 'peekat tip'; float.textContent = b.dataset.tip; } else { float.className = 'peekat'; float.innerHTML = '<img src="' + esc(b.dataset.img) + '" alt="">'; }
+    float.hidden = false; const r = b.getBoundingClientRect(), w = float.offsetWidth, h = b.dataset.tip ? float.offsetHeight : 308; float.style.left = Math.max(8, Math.min(innerWidth - w - 8, b.dataset.tip ? r.left + r.width / 2 - w / 2 : r.right + 10 + w > innerWidth ? r.left - w - 10 : r.right + 10)) + 'px'; float.style.top = Math.max(8, Math.min(innerHeight - h - 8, b.dataset.tip ? r.top - h - 8 : r.top + r.height / 2 - h / 2)) + 'px'; };
+  body.onpointerover = ev => point(ev.target); body.onpointerleave = () => point(null); body.onfocusin = ev => point(ev.target); body.onfocusout = () => point(null); body.onscroll = () => point(null);
+}
