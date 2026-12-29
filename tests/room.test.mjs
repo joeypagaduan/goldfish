@@ -17,7 +17,7 @@ const cast = (o, p, d) => { const i = give(o, p, d); o.act(p, { t: 'cast', id: i
 
 test('the lobby: names, decks, a full table, and starting', () => {
   const o = table(['Ana', 'Bob', 'Bob'], false), l = () => o.box.host.room; assert.deepEqual(l().seats.map(x => x.name), ['Ana', 'Bob', 'Bob 2']); assert.equal(l().seats[1].deck.name, 'b deck');
-  o.room.join('t3', '<b>Cy</b>'); o.say(1, { k: 'start' }); assert.equal(o.R.g, null); o.say(0, { k: 'start' }); assert.match(o.box.host.no.text, /hasn’t chosen a deck/); assert.equal(o.room.join('t9', 'Dee'), 'That table is full.');
+  o.room.join('t3', '<b>Cy</b>'); o.say(1, { k: 'start' }); assert.equal(o.R.g, null); o.say(0, { k: 'start' }); assert.match(o.box.host.no.text, /hasn’t chosen a deck/); assert.equal(o.room.join('t9', 'Dee'), 'That table is full.'); o.say(0, { k: 'setup', max: 5 }); assert.equal(o.R.max, 5); o.say(0, { k: 'setup', max: 2 }); assert.equal(o.R.max, 4); o.say(0, { k: 'setup', max: 9 });
   o.say(1, { k: 'kick', seat: 2 }); assert.equal(o.R.seats.length, 4); o.say(0, { k: 'kick', seat: 3 }); assert.equal(o.R.seats.length, 3); assert.ok(o.box.t3.bye); o.say(0, { k: 'start' }); assert.ok(o.see(1).state); assert.match(o.room.join('t9', 'Dee'), /already started/); assert.equal(deckOf({ cards: {}, main: ['x'] }), null);
 });
 test('no one gets another player’s hand, library or face-down cards', () => {
@@ -95,4 +95,26 @@ test('voice chat: the table introduces the players in it to each other, and nobo
 test('voice chat: seats stay right when someone is removed from the lobby', () => {
   const o = table(['Ana', 'Bob', 'Cy'], false); o.say(1, { k: 'voice', on: true, id: 'bbbbbbbb' }); o.say(2, { k: 'voice', on: true, id: 'cccccccc' }); o.say(0, { k: 'kick', seat: 1 });
   assert.deepEqual(o.box.host.voice.list.map(x => [x.p, x.id, x.name]), [[1, 'cccccccc', 'Cy']]);
+});
+const fan = (o, t = 'f1', n = 'Fay') => { o.all.includes(t) || o.all.push(t); return o.room.watch(t, n); };
+test('people watching see the game, but no hands unless a player says so', () => {
+  const o = table(['Ana', 'Bob']); assert.equal(fan(o), -1); const f = () => o.box.f1.state, s = f().state; assert.equal(f().live.watch, true); assert.ok(s.seats.every(x => x.hand.length && x.hand.concat(x.library).every(i => i === null) && x.friend)); assert.equal(f().live.undo, false);
+  assert.deepEqual(Object.keys(o.defs.f1).filter(i => !/boss$/.test(i)), []); assert.ok(!/Zap|Bear|Guard/.test(JSON.stringify(f())));
+  o.say(1, { k: 'prefs', peek: true }); assert.equal(f().state.seats[1].hand.length, hand(o, 1)); assert.ok(f().state.cards[f().state.seats[1].hand[0]]); assert.equal(f().state.seats[0].hand[0], null); assert.equal(o.see(0).state.seats[1].hand[0], null, 'the other player still can\u2019t'); o.say(1, { k: 'prefs' }); assert.equal(f().state.seats[1].hand[0], null);
+  const n = o.R.g; for (const m of [{ k: 'act', acts: [{ t: 'life', seat: 0, d: -9 }] }, { k: 'undo' }, { k: 'hold', on: true }, { k: 'door', lock: true }, { k: 'lobby' }, { k: 'show', on: true }, { k: 'won', seat: 0 }]) o.room.handle('f1', m); assert.equal(o.R.g, n); assert.equal(o.R.lock, false); assert.equal(o.R.hold, null);
+  const i = cast(o, 0, 'azap'); assert.deepEqual(o.see(0).live.need, [1]); assert.equal(f().state.cards[i].z, 'stack'); ok(o, 1);
+});
+test('any player can close the table to spectators, hide it, or remove one', () => {
+  const o = table(['Ana', 'Bob']); fan(o); fan(o, 'f2', 'Fay'); assert.deepEqual(o.box.host.room.fans.map(x => x.name), ['Fay', 'Fay 2']); assert.equal(o.room.about().fans, 2); o.say(1, { k: 'eject', name: 'Fay 2' }); assert.ok(o.box.f2.bye); assert.match(o.room.watch('f2', 'Fay'), /removed/);
+  o.say(1, { k: 'door', lock: true }); assert.match(o.box.f1.bye.text, /closed/); assert.equal(o.box.host.room.fans.length, 0); assert.match(o.room.watch('f3', 'Gus'), /closed/); assert.equal(o.room.canWatch(), false); o.say(0, { k: 'door', list: false }); assert.equal(o.room.about(), null); o.say(0, { k: 'door', lock: false, list: true }); assert.equal(o.room.watch('f3', 'Gus'), -1); assert.ok(o.room.about().going); assert.ok(!/token|host"/.test(JSON.stringify(o.room.about())));
+});
+test('someone watching can take a free seat before the game starts', () => { const o = table(['Ana', 'Bob'], false); fan(o); o.room.handle('f1', { k: 'sit' }); assert.deepEqual(o.R.seats.map(x => x.name), ['Ana', 'Bob', 'Fay']); assert.equal(o.box.f1.room.me, 2); o.say(0, { k: 'setup', max: 3 }); fan(o, 'f2', 'Gus'); o.room.handle('f2', { k: 'sit' }); assert.equal(o.R.seats.length, 3); assert.ok(o.box.f2.no); o.say(0, { k: 'kick', seat: 2 }); assert.match(o.room.join('f1', 'Fay'), /removed/); });
+test('five can play, and voice and chat reach the people watching', () => {
+  const o = table(['Ana', 'Bob', 'Cy', 'Dee'], false); o.say(0, { k: 'setup', max: 5 }); o.room.join('t4', 'Eve'); o.room.handle('t4', { k: 'deck', deck: deck('d') }); o.say(0, { k: 'start' }); assert.equal(o.R.g.seats.length, 5); fan(o); o.room.handle('f1', { k: 'chat', text: ' hello <b> ' }); assert.deepEqual(o.box.t4.chat.list.map(x => [x.p, x.who, x.text]), [[-1, 'Fay', 'hello <b>']]);
+  o.say(1, { k: 'react', e: 2 }); assert.deepEqual([o.box.f1.react.p, o.box.f1.react.e], [1, 2]); o.box.f1.react = null; o.say(1, { k: 'react', e: 'x' }); assert.equal(o.box.f1.react, null); for (let k = 0; k < 20; k++) o.say(2, { k: 'chat', text: 'spam ' + k }); assert.equal(o.R.chat.filter(x => /spam/.test(x.text)).length, 8);
+  o.room.handle('f1', { k: 'voice', on: true, id: 'fanfanfan1' }); assert.deepEqual(o.box.t1.voice.list.map(x => [x.p, x.name]), [[-1, 'Fay']]); o.room.left('f1'); assert.equal(o.box.t1.voice.list.length, 0); o.room.left('t1'); o.room.join('t1', 'Bob'); assert.ok(o.box.t1.chat.all && o.box.t1.chat.list.length > 8);
+});
+test('how a game ended goes to everyone who played, once they\u2019re there', () => {
+  const o = table(['Ana', 'Bob', 'Cy']); fan(o); o.room.left('t2'); o.act(0, { t: 'out', seat: 0 }); assert.ok(!o.box.host.over); o.say(1, { k: 'won', seat: 1 }); assert.equal(o.R.done, null); o.room.join('t2', ''); o.act(2, { t: 'out', seat: 2 }); const r = o.box.host.over.rec; assert.deepEqual([r.me, r.winner, r.players.length, r.players[1].cmd], [0, 1, 3, ['b Boss']]); assert.equal(o.box.t2.over.rec.me, 2); assert.ok(!o.box.f1.over);
+  o.say(2, { k: 'undo' }); assert.equal(o.box.host.over.rec, null); assert.equal(o.box.host.over.id, r.id); o.say(0, { k: 'won', seat: 2 }); assert.equal(o.box.t1.over.rec.winner, 2); o.say(0, { k: 'lobby' }); o.box.t1.over = null; o.room.join('t1', ''); assert.equal(o.box.t1.over.rec.winner, 2, 'sent again to someone who may have missed it'); o.say(0, { k: 'start' }); assert.equal(o.R.done, null);
 });

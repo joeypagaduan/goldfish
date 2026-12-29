@@ -1,24 +1,48 @@
 rules_version = '2';
-// Everyone who signs in has their own corner, and nobody else can read or write it.
-// users/{uid}: their Archidekt username, settings, and which decks they added. own/: those decks. archidekt/: copies of their Archidekt decks, written only by GitHub (scripts/sync-decks.mjs).
+// Everyone who signs in has their own corner, and nobody else can read or write it. What others can see is separate: usernames, and tables that players leave open to be seen.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function person() { return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com'; }
+    function me(uid) { return person() && request.auth.uid == uid; }
+    function photo(v) { return v is string && v.size() <= 20000 && (v == '' || v.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')); }
+    // users/{uid}: their username and photo, Archidekt username, settings, and which decks they added. own/: those decks. games/: how their games with friends ended. archidekt/: copies of their Archidekt decks, written only by GitHub (scripts/sync-decks.mjs).
     match /users/{uid} {
-      function mine() { return request.auth != null && request.auth.uid == uid && request.auth.token.firebase.sign_in_provider == 'google.com'; }
       function fine(d) {
-        return d.keys().hasOnly(['archidekt', 'asked', 'prefs', 'own'])
+        return d.keys().hasOnly(['archidekt', 'asked', 'prefs', 'own', 'name', 'photo'])
           && (!('archidekt' in d) || (d.archidekt is string && d.archidekt.size() <= 60))
           && (!('asked' in d) || d.asked == request.time || (resource != null && d.asked == resource.data.get('asked', null)))
           && (!('prefs' in d) || (d.prefs is string && d.prefs.size() < 100000))
-          && (!('own' in d) || (d.own is map && d.own.size() <= 300));
+          && (!('own' in d) || (d.own is map && d.own.size() <= 300))
+          && (!('name' in d) || (d.name is string && d.name.size() <= 20))
+          && (!('photo' in d) || photo(d.photo));
       }
-      allow get, delete: if mine();
-      allow create, update: if mine() && fine(request.resource.data);
+      allow get, delete: if me(uid);
+      allow create, update: if me(uid) && fine(request.resource.data);
       match /own/{deck} {
-        allow get, delete: if mine();
-        allow create, update: if mine() && request.resource.data.keys().hasOnly(['savedAt', 'json']) && request.resource.data.savedAt is number && request.resource.data.json is string && request.resource.data.json.size() < 900000;
+        allow get, delete: if me(uid);
+        allow create, update: if me(uid) && request.resource.data.keys().hasOnly(['savedAt', 'json']) && request.resource.data.savedAt is number && request.resource.data.json is string && request.resource.data.json.size() < 900000;
       }
-      match /archidekt/{deck} { allow read, delete: if mine(); }
+      match /games/{game} {
+        allow read, delete: if me(uid);
+        allow create, update: if me(uid) && request.resource.data.keys().hasOnly(['at', 'json']) && request.resource.data.at is number && request.resource.data.json is string && request.resource.data.json.size() < 20000;
+      }
+      match /archidekt/{deck} { allow read, delete: if me(uid); }
+    }
+    // names/{the username without capitals, spaces or marks}: who has it, so no two people share one. They can't be listed.
+    match /names/{key} {
+      function mine(d) { return d.keys().hasOnly(['uid', 'name']) && d.uid == request.auth.uid && d.name is string && d.name.size() <= 20 && key.size() <= 40; }
+      allow get: if person();
+      allow create: if person() && mine(request.resource.data);
+      allow update: if person() && resource.data.uid == request.auth.uid && mine(request.resource.data);
+      allow delete: if person() && resource.data.uid == request.auth.uid;
+    }
+    // tables/{the host's uid}: a table others may join or watch. The host's browser writes it again every so often, so an old one is a table that's gone.
+    match /tables/{uid} {
+      function shape(d) { return d.keys().hasOnly(['code', 'host', 'photo', 'v', 'at', 'json']) && d.at == request.time && d.code is string && d.code.size() <= 12 && d.host is string && d.host.size() <= 24 && d.v is string && d.v.size() <= 12 && photo(d.photo) && d.json is string && d.json.size() < 4000; }
+      allow get: if person();
+      allow list: if person() && request.query.limit <= 40;
+      allow create, update: if me(uid) && shape(request.resource.data);
+      allow delete: if me(uid);
     }
   }
 }

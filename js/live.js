@@ -1,6 +1,11 @@
 // Playing with friends: the Friends tab, the table's lobby, and keeping everyone connected. The host's browser runs the game (room.js).
-import { $, esc, toast, modal, closeModal } from './ui.js';
+import { $, esc, toast, modal, closeModal, avatar } from './ui.js';
 import { newRoom, openRoom, MAX } from './room.js';
+import { cloud } from './account.js';
+import * as P from './people.js';
+import { clean } from './stats.js';
+import { chatAt, chatOff, chatHeard, chatBox, chatDown, chatSeat } from './chat.js';
+import { opt, optionChanged } from './settings.js';
 import { listen, dial } from './net.js';
 import { getKv, setKv } from './decks.js';
 import { open } from './library.js';
@@ -15,7 +20,7 @@ const app = $('#app'), SIGNS = 'abcdefghjkmnpqrstuvwxyz23456789';
 const pick = n => { const top = 4294967296 - (4294967296 % n), a = new Uint32Array(1); do crypto.getRandomValues(a); while (a[0] >= top); return a[0] % n; }, word = n => Array.from({ length: n }, () => SIGNS[pick(SIGNS.length)]).join('');
 /** This browser's seat at a table: { code, token, host }. It's what lets you come back. */
 const mine = () => JSON.parse(localStorage.getItem('gf_live') || 'null'), keep = v => (v ? localStorage.setItem('gf_live', JSON.stringify(v)) : localStorage.removeItem('gf_live'));
-const myName = () => localStorage.getItem('gf_name') || '';
+const myName = P.myName, who = () => { const c = cloud(); return { photo: P.myPhoto(), uid: c ? c.uid : '' }; };
 export const codeIn = t => { const m = String(t || '').trim().toLowerCase().match(/(?:room=)?([a-z0-9]{8})$/); return m ? m[1] : ''; };
 /** The table an invite link points at. */
 export const invited = () => (/room=/.test(location.hash) ? codeIn(location.hash) : '');
@@ -32,15 +37,34 @@ export const atTable = () => !!L;
 export function friendsTab() {
   const m = mine(), code = invited();
   return (m ? '<div class="resume"><div><b>' + (m.host ? 'Your table is still set up' : 'You have a seat at a table') + '</b><div class="soft">Code ' + esc(m.code) + '. Your cards are where you left them.</div></div><div class="row"><button class="go" data-do="rejoin">' + (m.host ? 'Open it again' : 'Go back') + '</button><button data-do="forget">' + (m.host ? 'Close it for good' : 'Give up my seat') + '</button></div></div>' : '') +
-    '<div class="tools"><h2>Play with friends</h2></div><label class="myname">Your name<input id="fn" maxlength="24" autocomplete="nickname" value="' + esc(myName()) + '" placeholder="What friends call you"></label><div class="twin"><section class="box"><h2>Host a table</h2><p class="soft">Up to ' + MAX + ' players. You get a link to send. The game runs in your browser, so keep this tab open while you play.</p><button class="go" data-do="host">Host a table</button></section>' +
-    '<section class="box"><h2>Join a table</h2><form data-f="join"><label>Link or code from the host<input id="fc" autocomplete="off" spellcheck="false" value="' + esc(code) + '"></label><button' + (code ? ' class="go"' : '') + '>Join</button></form></section></div><p class="soft finer">Everyone plays from their own computer, with their own hand hidden from the rest. You\u2019re connected directly to each other, so the people at your table could work out your internet address. Play with people you trust.</p>';
+    '<div class="mecard">' + avatar(myName(), P.myPhoto(), 'xl') + '<div><b>' + esc(P.named() ? myName() : 'You don\u2019t have a username yet') + '</b><span class="soft">' + (P.named() ? 'What other players see' : 'Choose one so other players know who you are') + '</span></div><button data-do="editme">' + (P.named() ? 'Edit' : 'Choose a username') + '</button></div>' +
+    '<div class="cols"><section><div class="tools"><h2>Tables right now</h2></div><div data-live="list"></div></section><aside><section class="box"><h2>Start a table</h2><p class="soft">A four-player Commander game to begin with. You can change that at the table. Others can take a seat until you start.</p><button class="go" data-do="host">Start a Commander game</button></section>' +
+    '<section class="box"><h2>Join with an invite</h2><form data-f="join"><label>Link or code from the host<input id="fc" autocomplete="off" spellcheck="false" value="' + esc(code) + '"></label><button' + (code ? ' class="go"' : '') + '>Join</button></form></section></aside></div><p class="soft finer">Everyone plays from their own computer, with their own hand hidden from the rest. The game runs in the host\u2019s browser, so the host keeps their tab open. Players and spectators connect directly to each other, so people at your table could work out your internet address.</p>';
 }
-function named() { const n = $('#fn').value.trim(); if (!n) { $('#fn').focus(); toast('Type your name first.'); return ''; } localStorage.setItem('gf_name', n); return n; }
+/** The tables going on, wherever the page shows them: the list, a line about them, or how many there are. */
+export function showTables() {
+  const l = P.seenTables(), open_ = l.filter(x => !x.going), names = x => x.seats.slice(1).map(y => String(y.name)), one = x => '<li>' + avatar(x.host, x.photo, 'lg') + '<div><b>' + esc(x.host) + '\u2019s table</b><span>' + esc((FORMATS[x.fmt] || { name: 'Game' }).name) + ' \u00b7 ' + (x.going ? (+x.turn ? 'turn ' + +x.turn : 'just started') + ' \u00b7 ' + x.seats.length + ' players' : x.seats.length + ' of ' + +x.max + ' seats taken') + (+x.fans ? ' \u00b7 ' + +x.fans + ' watching' : '') + '</span><small>' + (names(x).length ? 'With ' + esc(names(x).join(', ')) : 'Nobody else yet') + '</small></div>' +
+    (x.v !== APP_VERSION ? '<span class="soft">Different version. Refresh the page.</span>' : (x.going || x.seats.length >= +x.max ? '' : '<button class="go" data-do="take" data-code="' + esc(x.code) + '">Join</button>') + (x.lock ? '<span class="soft">No spectators</span>' : '<button data-do="watch" data-code="' + esc(x.code) + '">Watch</button>')) + '</li>';
+  document.querySelectorAll('[data-live]').forEach(e => {
+    const k = e.dataset.live, t = k === 'count' ? (l.length ? String(l.length) : '') : k === 'line' ? (l.length ? '<p class="nowon"><span>' + esc(open_.length ? open_[0].host + (open_.length > 1 ? ' and ' + (open_.length - 1) + ' more have' : ' has') + ' a table with room for you.' : l[0].host + (l.length > 1 ? ' and ' + (l.length - 1) + ' more are' : ' is') + ' playing right now.') + '</span><button data-do="friends">' + (open_.length ? 'See tables' : 'See games') + '</button></p>' : '') : l.length ? '<ul class="tables">' + l.map(one).join('') + '</ul>' : '<div class="box"><p class="soft">' + (cloud() ? 'Nobody has a table open. Start one, and others will see it here.' : 'Can\u2019t reach the list of tables right now. An invite link still works.') + '</p></div>';
+    if (e._was !== t) { e._was = t; e.innerHTML = t; }
+  });
+}
+let looked = 0, looking = 0;
+/** Looks for tables: often while the list is on screen, now and then on the other pages, and never during a game. */
+export function lookForTables(now) {
+  clearTimeout(looking); looking = setTimeout(() => lookForTables(), 3000); const list = $('[data-live=list]'), any = $('[data-live]'); if (!any || document.hidden) return; showTables(); if (!now && Date.now() - looked < (list ? 9000 : 60000)) return;
+  looked = Date.now(); P.findTables().then(showTables, () => {});
+}
+const known = async () => P.named() || await P.editMe('Other players need to know who they\u2019re playing with.');
 export const friendsDo = {
-  host: () => { const n = named(); if (n) leaveFirst(() => host(newRoom(word(8), n))); }, rejoin: () => back(),
+  host: async () => { if (await known()) leaveFirst(() => host(newRoom(word(8), myName()))); }, rejoin: () => back(), friends: () => home('friends'), editme: async () => { if (await P.editMe()) home('friends'); },
+  take: async b => { const c = b.dataset.code; if (await known()) enter(c); }, watch: async b => { const c = b.dataset.code; if (await known()) watchAt(c); },
   forget: async () => { const m = mine(); modal('<h2>' + (m.host ? 'Close your table?' : 'Give up your seat?') + '</h2><p class="soft">' + (m.host ? 'The game ends for everyone.' : 'If the game has started, you can\u2019t come back to it.') + '</p><div class="row"><button class="go" data-do="yes">' + (m.host ? 'Close it' : 'Give it up') + '</button><button data-do="close">Cancel</button></div>', { yes: async () => { closeModal(); await forget(); home('friends'); } }); },
 };
-export function friendsSubmit() { const n = named(), c = codeIn($('#fc').value); if (!n) return; if (!c) { $('#fc').focus(); return toast('That isn\u2019t a table code. It\u2019s eight letters and numbers.'); } const m = mine(); if (m && m.code === c) return back(); leaveFirst(() => join(c, word(24))); }
+function enter(c) { const m = mine(); if (m && m.code === c) return back(); leaveFirst(() => join(c, word(24))); }
+const watchAt = c => { const m = mine(); if (m && m.code === c) return back(); join(c, word(24), true); }; // a seat somewhere else is kept
+export async function friendsSubmit() { const c = codeIn($('#fc').value); if (!c) { $('#fc').focus(); return toast('That isn\u2019t a table code. It\u2019s eight letters and numbers.'); } if (await known()) enter(c); }
 /** Only one table at a time. */
 function leaveFirst(go) { if (!mine()) return go(); modal('<h2>Leave your other table?</h2><p class="soft">You already have a seat at one, and you can only be at one at a time.</p><div class="row"><button class="go" data-do="yes">Leave it</button><button data-do="close">Cancel</button></div>', { yes: async () => { closeModal(); await forget(); go(); } }); }
 async function forget() { const m = mine(); keep(null); if (m && m.host) await setKv('room', null).catch(() => {}); }
@@ -51,40 +75,43 @@ export async function back() { const m = mine(); if (!m) return; if (!m.host) re
 function host(R) {
   const wires = new Map(); let t = 0; keep({ code: R.code, host: true }); history.replaceState(null, '', location.pathname);
   const save = now => { clearTimeout(t); const go = () => setKv('room', R).catch(() => {}); if (now) return go(); t = setTimeout(go, 400); };
-  const room = openRoom(R, (token, m) => { if (token === 'host') { const x = JSON.stringify(m); setTimeout(() => { if (L && L.room === room) heard(JSON.parse(x)); }); } else { const w = wires.get(token); if (w) w.send(m); } }, () => save(), pick);
-  L = { code: R.code, host: true, room: room, defs: {}, state: 'opening', send: m => { room.handle('host', JSON.parse(JSON.stringify(m))); return true; } }; voiceAt(L.send);
+  const room = openRoom(R, (token, m) => { if (token === 'host') { const x = JSON.stringify(m); setTimeout(() => { if (L && L.room === room) heard(JSON.parse(x)); }); } else { const w = wires.get(token); if (w) w.send(m); } }, () => { save(); P.changed(); }, pick);
+  L = { code: R.code, host: true, room: room, defs: {}, state: 'opening', send: m => { room.handle('host', JSON.parse(JSON.stringify(m))); return true; } }; voiceAt(L.send); chatAt(L.send);
   const net = listen(R.code, {
     up: () => status('up'), down: why => status(why),
     heard: (m, w) => {
       if (m.k !== 'hi') { if (w.token) room.handle(w.token, m); return; } if (w.token || typeof m.token !== 'string') return;
       if (m.token === 'host') return w.end(); if (m.v !== APP_VERSION) { w.send({ k: 'bye', text: 'You and the host have different versions of Goldfish. Both of you: refresh the page, then try again.', stay: true }); return; }
-      const old = wires.get(m.token); w.token = m.token; wires.set(m.token, w); if (old) { old.token = ''; old.end(); } const p = room.join(m.token, m.name); if (typeof p === 'string') { wires.delete(m.token); w.token = ''; w.send({ k: 'bye', text: p }); } else if (!R.g) sound('place');
+      const old = wires.get(m.token); w.token = m.token; wires.set(m.token, w); if (old) { old.token = ''; old.end(); } const p = m.watch ? room.watch(m.token, m.name, m) : room.join(m.token, m.name, m); if (typeof p === 'string') { wires.delete(m.token); w.token = ''; w.send({ k: 'bye', text: p, watch: !m.watch && !/removed/.test(p) && room.canWatch() }); } else if (!R.g) sound('place');
     },
     gone: w => { if (w.token && wires.get(w.token) === w) { wires.delete(w.token); room.left(w.token); } },
   });
-  L.end = async close => { clearTimeout(t); if (close) { room.close('The host closed the table.'); await new Promise(ok => setTimeout(ok, 250)); } else await save(true); net.stop(); };
-  waitScreen('Opening your table\u2026'); room.join('host', R.seats[0].name); lastDeck();
+  L.end = async close => { clearTimeout(t); P.announce(null); if (close) { room.close('The host closed the table.'); await new Promise(ok => setTimeout(ok, 250)); } else await save(true); net.stop(); };
+  waitScreen('Opening your table\u2026'); room.join('host', R.seats[0].name, who()); P.announce(room.about); lastDeck();
 }
-function join(code, token) {
-  keep({ code: code, token: token }); history.replaceState(null, '', location.pathname);
-  const net = dial(code, { up: w => { status('up'); w.send({ k: 'hi', token: token, name: myName(), v: APP_VERSION }); voiceBack(); }, down: why => status(why), heard: heard });
-  const me = L = { code: code, defs: {}, state: 'opening', send: m => net.send(m) || (toast('Not connected right now. Trying again\u2026'), false), end: async () => { if (L === me) L = null; net.stop(); } }; voiceAt(m => net.send(m)); waitScreen('Looking for the table\u2026');
+/** watch: to look on, without a seat. */
+function join(code, token, watch) {
+  if (!watch) keep({ code: code, token: token }); history.replaceState(null, '', location.pathname);
+  const net = dial(code, { up: w => { status('up'); w.send(Object.assign({ k: 'hi', token: token, name: myName(), v: APP_VERSION, watch: !!me.watch }, who())); voiceBack(); }, down: why => status(why), heard: heard });
+  const me = L = { code: code, token: token, watch: !!watch, defs: {}, state: 'opening', send: m => net.send(m) || (toast('Not connected right now. Trying again\u2026'), false), end: async () => { if (L === me) L = null; net.stop(); } }; voiceAt(m => net.send(m)); chatAt(m => me.send(m)); waitScreen('Looking for the table\u2026');
 }
 function heard(m) {
   if (!L) return; if (m.k === 'voice' || m.k === 'rtc') return voiceHeard(m);
-  if (m.k === 'room') { const first = !L.info; L.info = m; L.me = m.me; if (!m.going) { if (L.G) { L.G = null; closeTable(); closeModal(); } lobby(); if (first && !L.host) lastDeck(); } else if (L.G) receive(null); return; }
+  if (m.k === 'chat' || m.k === 'react') return chatHeard(m);
+  if (m.k === 'over') { const rec = m.rec && clean(m.rec); if (m.rec && !rec) return; if (rec) P.saveGame(rec).then(x => { if (x) toast('Saved to your stats.'); }).catch(() => {}); else if (/^[\w-]{1,40}$/.test(m.id)) P.dropGame(m.id).catch(() => {}); return; }
+  if (m.k === 'room') { let first = !L.info; if (L.watch && m.me >= 0) { L.watch = false; first = true; keep({ code: L.code, token: L.token }); } L.info = m; L.me = m.me; chatSeat(m.me); if (L.G) L.G.info = m; if (!m.going) { if (L.G) { L.G = null; closeTable(); closeModal(); } lobby(); if (first && !L.host && !L.watch) lastDeck(); } else if (L.G) receive(null); return; }
   if (m.k === 'state') {
     Object.assign(L.defs, m.defs); if (m.toks) L.toks = m.toks;
-    if (L.G && L.game === m.game && $('.table')) return receive(m); L.game = m.game; const toks = []; toks[m.live.me] = L.toks || []; closeModal();
-    L.G = { state: m.state, defs: L.defs, toks: toks, mats: m.mats, live: m.live, link: { send: m2 => !!L && L.send(m2), leave: leave } }; document.title = 'Goldfish'; openTable(L.G, () => leave('pause')); return;
+    if (L.G && L.game === m.game && $('.table')) return receive(m); L.game = m.game; const toks = []; if (m.live.me >= 0) toks[m.live.me] = L.toks || []; closeModal();
+    L.G = { state: m.state, defs: L.defs, toks: toks, mats: m.mats, info: L.info, live: m.live, link: { send: m2 => !!L && L.send(m2), leave: leave } }; document.title = 'Goldfish'; openTable(L.G, () => leave('pause')); return;
   }
-  if (m.k === 'no') return toast(m.text); if (m.k === 'bye') { if (!m.stay) keep(null); stop().then(() => { home('friends'); modal('<h2>You left the table</h2><p>' + esc(m.text) + '</p><button class="go" data-do="close">OK</button>'); }); }
+  if (m.k === 'no') return toast(m.text); if (m.k === 'bye') { const code = L.code, L_in = !!L.info; if (!m.stay && !L.watch) keep(null); stop().then(async () => { await home('friends'); modal('<h2>' + (L_in ? 'You left the table' : 'Couldn\u2019t join') + '</h2><p>' + esc(m.text) + (m.watch ? ' You can watch it instead.' : '') + '</p><div class="row">' + (m.watch ? '<button class="go" data-do="see">Watch</button><button data-do="close">No thanks</button>' : '<button class="go" data-do="close">OK</button>') + '</div>', { see: () => { closeModal(); watchAt(code); } }); }); }
 }
-/** Away from the table. how: 'pause' to come back later, 'out' to give up, 'close' to end it for everyone, 'lobby' to choose decks again. */
-async function leave(how) {
-  if (!L) return home(); if (how === 'lobby') return L.send({ k: 'lobby' }); if (how === 'out') { L.send({ k: 'leave' }); keep(null); await new Promise(ok => setTimeout(ok, 250)); } if (how === 'close') { await stop(true); await forget(); } else await stop(); home('friends');
+/** Away from the table. how: 'pause' to come back later, 'out' to give up, 'close' to end it for everyone, 'lobby' to choose decks again. won: who the host says has won. */
+async function leave(how, won) {
+  if (!L) return home(); if (won != null) { L.send({ k: 'won', seat: won }); await new Promise(ok => setTimeout(ok, 60)); } if (how === 'lobby') return L.send({ k: 'lobby' }); if (how === 'out') { L.send({ k: 'leave' }); if (!L.watch) keep(null); await new Promise(ok => setTimeout(ok, 250)); } if (how === 'close') { await stop(true); await forget(); } else await stop(); home('friends');
 }
-async function stop(close) { const x = L; if (!x) return; voiceOff(); closeTable(); const end = x.end(close); if (L === x) L = null; bar(); await end; }
+async function stop(close) { const x = L; if (!x) return; voiceOff(); chatOff(); closeTable(); const end = x.end(close); if (L === x) L = null; bar(); await end; }
 addEventListener('beforeunload', e => { if (L && L.host && L.info && L.info.seats.filter(x => x.on).length > 1) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------- saying how the connection is ---------- */
@@ -94,16 +121,20 @@ function bar() { let b = $('#net'); const t = L && L.met && L.state !== 'up' ? s
 
 /* ---------- the lobby ---------- */
 function waitScreen(t) { setScene('home'); frame('<section class="box first"><h2 id="wait">' + esc(t) + '</h2><p class="soft">Code ' + esc(L.code) + '</p><button data-do="pause">Cancel</button></section>'); }
-function frame(body) { app.onsubmit = e => e.preventDefault(); app.oninput = null; app.onclick = click; app.onchange = change; app.innerHTML = '<div class="home lobby"><header><h1>gold<i>fish</i></h1><b>Your table</b></header><main>' + body + '</main></div>'; }
+function frame(body) { app.onsubmit = e => e.preventDefault(); app.oninput = null; app.onclick = click; app.onchange = change; app.innerHTML = '<div class="home lobby"><header><h1>gold<i>fish</i></h1><b>' + esc(L.info ? L.info.seats[0].name + '\u2019s table' : 'Finding the table') + '</b></header><main>' + body + '</main></div>'; }
 const label = x => x.name + (x.cmd.length ? ' (' + x.cmd.map(n => n.split(' // ')[0]).join(' + ') + ')' : ''), art = u => (/^https:\/\//.test(u || '') ? '<img src="' + esc(u.replace('/normal/', '/art_crop/')) + '" alt="">' : '');
+const tickbox = (id, on, name, why) => '<label class="tick opt"><input type="checkbox" ' + id + (on ? ' checked' : '') + '><span>' + name + '<small>' + why + '</small></span></label>';
 function lobby() {
-  const I = L.info, me = I.seats[I.me], host_ = I.me === 0, idle = I.seats.filter(x => !x.deck), alone = I.seats.length < 2, was = document.activeElement && document.activeElement.id;
-  const seat = (x, p) => '<li class="seat' + (x.on ? '' : ' away') + '"><div class="art">' + (x.deck ? art(x.deck.img) : '') + '</div><div><b>' + esc(x.name) + (p === I.me ? ' <span class="soft">you</span>' : p ? '' : ' <span class="soft">host</span>') + micOf(p) + '</b><small>' + (!x.on ? 'Disconnected' : x.deck ? esc(x.deck.name) + (x.deck.cmd.length ? '<br>' + esc(x.deck.cmd.map(n => n.split(' // ')[0]).join(' + ')) : '') : p === I.me && L.busy ? 'Loading your deck\u2026' : 'Choosing a deck\u2026') + '</small></div>' + (host_ && p ? '<button class="plain" data-do="kick" data-p="' + p + '" aria-label="Remove ' + esc(x.name) + '">Remove</button>' : '') + '</li>';
-  frame('<div class="cols"><section><div class="tools"><h2>At the table</h2></div><ul class="seats">' + I.seats.map(seat).join('') + (I.seats.length < MAX ? '<li class="seat open">' + (MAX - I.seats.length) + ' open ' + (MAX - I.seats.length === 1 ? 'seat' : 'seats') + '</li>' : '') + '</ul><section class="box chat"><h2>Voice chat</h2>' + voiceBox() + '<p class="soft">Talk while you play, with your microphone. Headphones stop echoes.</p></section></section><aside><section class="box"><h2>Invite friends</h2><div class="link"><input id="url" readonly aria-label="Link to this table" value="' + esc(linkTo(L.code)) + '"><button data-do="copy">Copy link</button></div><p class="soft">Or they can type the code <b class="code">' + esc(L.code) + '</b> on their Friends tab.</p></section>' +
-    '<section class="box"><h2>Your deck</h2><select id="ld" aria-label="Your deck"' + (L.busy ? ' disabled' : '') + '><option value="">Choose a deck\u2026</option>' + library().map(s => '<optgroup label="' + esc(s.name) + '">' + s.decks.filter(d => d.n > 6).map(d => '<option value="' + esc(d.id) + '"' + (me.deck && me.deck.id === d.id ? ' selected' : '') + '>' + esc(label(d)) + '</option>').join('') + '</optgroup>').join('') + '</select></section>' +
+  const I = L.info, me = I.seats[I.me], host_ = I.me === 0, idle = I.seats.filter(x => !x.deck), alone = I.seats.length < 2, was = document.activeElement && document.activeElement.id, free = Math.max(0, I.max - I.seats.length);
+  const seat = (x, p) => '<li class="seat' + (x.on ? '' : ' away') + '"><div class="art">' + (x.deck ? art(x.deck.img) : '') + '</div><div><b>' + avatar(x.name, x.photo) + esc(x.name) + (p === I.me ? ' <span class="soft">you</span>' : p ? '' : ' <span class="soft">host</span>') + micOf(p) + '</b><small>' + (!x.on ? 'Disconnected' : x.deck ? esc(x.deck.name) + (x.deck.cmd.length ? '<br>' + esc(x.deck.cmd.map(n => n.split(' // ')[0]).join(' + ')) : '') : p === I.me && L.busy ? 'Loading your deck\u2026' : 'Choosing a deck\u2026') + '</small></div>' + (host_ && p ? '<button class="plain" data-do="kick" data-p="' + p + '" aria-label="Remove ' + esc(x.name) + '">Remove</button>' : '') + '</li>';
+  frame('<div class="cols"><section><div class="tools"><h2>At the table</h2>' + (host_ ? '<fieldset class="np"><legend>Seats</legend><div>' + Array.from({ length: MAX - 1 }, (x, k) => k + 2).map(k => '<label><input type="radio" name="lm" value="' + k + '"' + (k === I.max ? ' checked' : '') + (k < I.seats.length ? ' disabled' : '') + '><span>' + k + '</span></label>').join('') + '</div></fieldset>' : '') + '</div><ul class="seats">' + I.seats.map(seat).join('') + (free ? '<li class="seat open"><span>' + free + ' open ' + (free === 1 ? 'seat' : 'seats') + (I.list ? '. Anyone signed in can join.' : '. Only people you invite can join.') + '</span>' + (me ? '' : '<button class="go" data-do="sit">Take a seat</button>') + '</li>' : '') + '</ul>' +
+    (I.fans.length ? '<section class="box fans"><h2>Watching</h2><ul>' + I.fans.map(x => '<li>' + avatar(x.name, x.photo) + '<span>' + esc(x.name) + '</span>' + (me ? '<button class="plain" data-do="eject" data-n="' + esc(x.name) + '">Remove</button>' : '') + '</li>').join('') + '</ul></section>' : '') +
+    '<section class="box chat"><h2>Chat</h2>' + chatBox() + voiceBox() + '<p class="soft">Headphones stop echoes in voice chat.</p></section></section><aside><section class="box"><h2>Invite friends</h2><div class="link"><input id="url" readonly aria-label="Link to this table" value="' + esc(linkTo(L.code)) + '"><button data-do="copy">Copy link</button></div><p class="soft">Or they can type the code <b class="code">' + esc(L.code) + '</b> on their Friends tab.</p></section>' +
+    (me ? '<section class="box"><h2>Your deck</h2><select id="ld" aria-label="Your deck"' + (L.busy ? ' disabled' : '') + '><option value="">Choose a deck\u2026</option>' + library().map(s => '<optgroup label="' + esc(s.name) + '">' + s.decks.filter(d => d.n > 6).map(d => '<option value="' + esc(d.id) + '"' + (me.deck && me.deck.id === d.id ? ' selected' : '') + '>' + esc(label(d)) + '</option>').join('') + '</optgroup>').join('') + '</select></section>' : '') +
     (host_ ? '<section class="box"><h2>Game</h2><div class="two"><label>Format<select id="lf">' + Object.entries(FORMATS).map(([k, f]) => '<option value="' + k + '"' + (k === I.fmt ? ' selected' : '') + '>' + f.name + '</option>').join('') + '</select></label><label>Starting life<input id="ll" type="number" min="1" value="' + (+I.life) + '"></label></div></section>' : '') +
-    '<div class="row act_">' + (host_ ? '<button class="go" data-do="start"' + (alone || idle.length ? ' disabled' : '') + '>Start the game</button>' : '') + '<button data-do="away">' + (host_ ? 'Close the table' : 'Leave') + '</button></div><p class="soft">' + (alone ? 'You need at least one friend here to start.' : idle.length ? 'Waiting for ' + esc(idle.map(x => x.name).join(' and ')) + ' to choose a deck.' : host_ ? 'Everyone\u2019s ready.' : 'Waiting for ' + esc(I.seats[0].name) + ' to start.') + '</p></aside></div>');
-  app.querySelectorAll('img').forEach(i => { i.onerror = () => i.remove(); }); if (was && $('#' + was)) $('#' + was).focus();
+    (me ? '<section class="box"><h2>Who can see this table</h2>' + tickbox('id="ls"', I.list, 'Show it to everyone signed in', 'Off, only people with the link or code can find it.') + tickbox('id="lw"', !I.lock, 'Let people watch', 'They can see the table, chat and talk.') + tickbox('data-opt="peek"', opt.peek, 'Let people watching see my hand', 'Off, your hand is hidden from them. You can change it during the game.') + '</section>' : '') +
+    '<div class="row act_">' + (host_ ? '<button class="go" data-do="start"' + (alone || idle.length ? ' disabled' : '') + '>' + (alone || idle.length ? 'Start the game' : 'Start with ' + I.seats.length + ' players') + '</button>' : '') + '<button data-do="away">' + (host_ ? 'Close the table' : 'Leave') + '</button></div><p class="soft">' + (alone ? (host_ ? 'You need at least one other player to start.' : 'Waiting for more players.') : idle.length ? 'Waiting for ' + esc(idle.map(x => x.name).join(' and ')) + ' to choose a deck.' : host_ ? 'Everyone\u2019s ready.' + (free ? ' You don\u2019t have to fill every seat.' : '') : 'Waiting for ' + esc(I.seats[0].name) + ' to start.') + '</p></aside></div>');
+  app.querySelectorAll('.art img').forEach(i => { i.onerror = () => i.remove(); }); if (was && $('#' + was)) { const i = $('#' + was); i.focus(); if (was === 'ci') i.setSelectionRange(999, 999); } chatDown();
 }
 async function choose(id) {
   const d = library().flatMap(s => s.decks).find(x => x.id === id), at = L; if (!d) { L.send({ k: 'deck', deck: null }); return localStorage.removeItem('gf_livedeck'); }
@@ -111,9 +142,9 @@ async function choose(id) {
   try { const x = await open(d); if (L !== at) return; L.busy = false; L.send({ k: 'deck', deck: { id: d.id, name: x.name, commanders: x.commanders, main: x.main, tokens: x.tokens, cards: x.cards } }); localStorage.setItem('gf_livedeck', id); if (x.missing && x.missing.length) toast(x.missing.length + (x.missing.length === 1 ? ' card' : ' cards') + ' in ' + x.name + ' couldn\u2019t be found.'); }
   catch (e) { if (L === at) { L.busy = false; if (L.info && !L.info.going) lobby(); toast('Couldn\u2019t load that deck. Try again.'); } }
 }
-function lastDeck() { const id = localStorage.getItem('gf_livedeck'), x = L.info ? L.info.seats[L.info.me] : L.room.room.seats[0]; if (id && !x.deck && !(L.room && L.room.room.g) && library().some(s => s.decks.some(d => d.id === id))) choose(id); }
-function change(e) { const t = e.target; if (t.id === 'ld') choose(t.value); if (t.id === 'lf') L.send({ k: 'setup', fmt: t.value, life: FORMATS[t.value].life }); if (t.id === 'll') L.send({ k: 'setup', life: +t.value || 40 }); }
+function lastDeck() { if (L.watch) return; const id = localStorage.getItem('gf_livedeck'), x = L.info ? L.info.seats[L.info.me] : L.room.room.seats[0]; if (id && !x.deck && !(L.room && L.room.room.g) && library().some(s => s.decks.some(d => d.id === id))) choose(id); }
+function change(e) { const t = e.target; if (optionChanged(t)) return; if (t.id === 'ls') L.send({ k: 'door', list: t.checked }); if (t.id === 'lw') L.send({ k: 'door', lock: !t.checked }); if (t.name === 'lm') L.send({ k: 'setup', max: +t.value }); if (t.id === 'ld') choose(t.value); if (t.id === 'lf') L.send({ k: 'setup', fmt: t.value, life: FORMATS[t.value].life }); if (t.id === 'll') L.send({ k: 'setup', life: +t.value || 40 }); }
 function click(e) {
   const b = e.target.closest('[data-do]'); if (!b || !L) return;
-  ({ copy: async () => { try { await navigator.clipboard.writeText($('#url').value); } catch (x) { $('#url').select(); if (!document.execCommand('copy')) return toast('Couldn\u2019t copy. Select the link and copy it.'); } toast('Link copied'); }, start: () => L.send({ k: 'start' }), kick: () => L.send({ k: 'kick', seat: +b.dataset.p }), away: () => leave(L.host ? 'close' : 'out'), pause: () => leave('pause') })[b.dataset.do]();
+  ({ copy: async () => { try { await navigator.clipboard.writeText($('#url').value); } catch (x) { $('#url').select(); if (!document.execCommand('copy')) return toast('Couldn\u2019t copy. Select the link and copy it.'); } toast('Link copied'); }, start: () => L.send({ k: 'start' }), kick: () => L.send({ k: 'kick', seat: +b.dataset.p }), eject: () => L.send({ k: 'eject', name: b.dataset.n }), sit: () => leaveFirst(() => L && L.send({ k: 'sit' })), away: () => leave(L.host ? 'close' : 'out'), pause: () => leave('pause') })[b.dataset.do]();
 }

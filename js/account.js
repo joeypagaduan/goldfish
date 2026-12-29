@@ -4,10 +4,14 @@ import * as D from './decks.js';
 import { reloadOpts } from './settings.js';
 import { FIREBASE } from './config.js';
 
-const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck', 'gf_fav', 'gf_folders'], PER_PERSON = KEYS.concat('gf_live');
+const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck', 'gf_fav', 'gf_folders'], PER_PERSON = KEYS.concat('gf_live', 'gf_photo');
 let A = null, S = null, auth = null, db = null, prof = null, kept = '', index = null; // prof: what's stored online about you; null until it has been read
 /** Who's signed in: { uid, name, email }, or null. */
 export let me = null;
+/** The online side, for other files: the database, who you are, and what's stored about you. Null when there's no reaching it. */
+export const cloud = () => (me && db && S ? { S: S, db: db, uid: me.uid, prof: prof } : null);
+/** Your username or photo is known: from online, or because you just changed it. */
+export function learned(x) { Object.assign(prof || {}, x); if (x.name) localStorage.setItem('gf_name', x.name); if (x.photo !== undefined) { if (x.photo) localStorage.setItem('gf_photo', x.photo); else localStorage.removeItem('gf_photo'); } }
 
 /* ---------- signing in ---------- */
 let loading = null;
@@ -33,13 +37,13 @@ export async function enter() {
   if (was && was !== u.uid) PER_PERSON.forEach(k => localStorage.removeItem(k)); D.useStore('goldfish-' + u.uid);
   if (!localStorage.getItem('gf_moved')) { const x = await D.fromBefore().catch(() => null); if (x) await D.adopt(x); localStorage.setItem('gf_moved', '1'); } // whatever this browser had before there were accounts goes to the first one
   localStorage.setItem('gf_uid', u.uid); index = (await D.getKv('index')) || null; try { await soon(refresh(), 9000); } catch (e) { /* offline: this browser's copy will do */ }
-  if (!localStorage.getItem('gf_name') && me.name) localStorage.setItem('gf_name', me.name.split(' ')[0].slice(0, 24)); reloadOpts(); keepPrefs().catch(() => {});
+  reloadOpts(); keepPrefs().catch(() => {});
 }
 /** Reads what's online, then swaps whatever is newer in either direction. */
 async function refresh() {
-  const x = await S.getDoc(at()), p = x.exists() ? x.data() : {}; prof = { archidekt: p.archidekt || '', asked: p.asked ? p.asked.toMillis() : 0, own: p.own || {} };
+  const x = await S.getDoc(at()), p = x.exists() ? x.data() : {}; prof = { archidekt: p.archidekt || '', asked: p.asked ? p.asked.toMillis() : 0, own: p.own || {}, name: p.name || '', photo: p.photo || '' };
   if (p.prefs && !kept) { try { Object.entries(JSON.parse(p.prefs)).forEach(([k, v]) => { if (KEYS.includes(k)) { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } }); } catch (e) { /* not readable: this browser's settings stay */ } kept = prefs(); reloadOpts(); }
-  await swap();
+  learned({ name: prof.name, photo: prof.photo }); await swap();
 }
 const prefs = () => JSON.stringify(Object.fromEntries(KEYS.map(k => [k, localStorage.getItem(k)])));
 /** Settings are saved online a little after they change. */
@@ -82,7 +86,7 @@ export async function follow(name) {
 }
 /** Deletes everything stored online and in this browser, and the sign-in itself. */
 export async function erase() {
-  const uid = me.uid, l = await S.getDocs(S.collection(db, 'users', uid, 'archidekt')), own = Object.keys((prof || {}).own || {}); prof = null; // nothing is saved from here on
-  await S.setDoc(at(), {}); await Promise.all(l.docs.map(d => S.deleteDoc(d.ref)).concat(own.map(id => S.deleteDoc(at('own', id))))); await S.deleteDoc(at());
+  const uid = me.uid, [l, games] = await Promise.all(['archidekt', 'games'].map(x => S.getDocs(S.collection(db, 'users', uid, x)))), own = Object.keys((prof || {}).own || {}), name = (prof || {}).name; prof = null; // nothing is saved from here on
+  await S.setDoc(at(), {}); await Promise.all(l.docs.concat(games.docs).map(d => S.deleteDoc(d.ref)).concat(S.deleteDoc(S.doc(db, 'tables', uid)), name ? S.deleteDoc(S.doc(db, 'names', name.toLowerCase().replace(/[ ._'\-]/g, ''))).catch(() => {}) : [], own.map(id => S.deleteDoc(at('own', id))))); await S.deleteDoc(at());
   PER_PERSON.concat('gf_uid').forEach(k => localStorage.removeItem(k)); await D.eraseStore(); try { await A.deleteUser(auth.currentUser); } catch (e) { await A.signOut(auth); }
 }

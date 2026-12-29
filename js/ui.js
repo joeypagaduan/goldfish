@@ -1,6 +1,8 @@
 // Small pieces every screen uses.
 export const $ = (q, el) => (el || document).querySelector(q);
 export const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/** Someone's photo, or the first letter of their name. */
+export const avatar = (name, photo, cls) => '<span class="face ' + (cls || '') + '" aria-hidden="true">' + (/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo || '') ? '<img src="' + photo + '" alt="">' : esc((String(name || '').match(/[\p{L}\p{N}]/u) || ['?'])[0].toUpperCase())) + '</span>';
 let tt;
 export function toast(text, label, fn) {
   const t = $('#toast'); t.textContent = text; clearTimeout(tt);
