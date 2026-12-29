@@ -23,6 +23,7 @@ import { cues, play as sound } from './sound.js';
 import { setScene, duck } from './music.js';
 import { tales } from './tale.js';
 import { stageAt, stageOff, stageTales, stageDoing, stageMoved } from './stage.js';
+import { shown as shownFor } from './lands.js';
 import { snapshot, glide, fly, deal, pop, riffle, bump, dragGhost, spotlight, showing } from './motion.js';
 
 const app = $('#app');
@@ -244,7 +245,7 @@ function move(ids, to, extra) {
 }
 /** Playing a card: lands are put down; spells are cast, and permanents resolve right away unless you use the stack for everything. */
 function play(i, face, hint) {
-  const c = card(i), d = def(c), x = (d.faces || [])[face || 0] || d; if (aiming()) return; if (/^(exile|graveyard)$/.test(c.z)) closeModal(); // cast from the list of what's in there
+  const c = card(i), d = def(c), x = (d.faces || [])[face || 0] || d; if (aiming()) return; if (c.z === 'command' && c.o !== me) return toast(f(c).name + ' is ' + st().seats[c.o].name + '\u2019s commander.'); if (/^(exile|graveyard)$/.test(c.z)) closeModal(); // cast from the list of what's in there
   const s = st(), seat = whose(c), way = shared() && c.z === 'graveyard' ? reuse(d) : null, land = () => act({ t: 'move', ids: [i], to: 'battlefield', face: face, seat: seat }), all = ways(d, face), l = c.adv ? all.slice(0, 1) : all.filter(w => !!w.copy === (c.z === 'battlefield')); // after its adventure, only the rest of the card is left
   if (rowOf(x) === 2 && l.length < 2) return land();
   askWay(x.name.split(' // ')[0], l, w => (rowOf(x) === 2 && !w.half ? land() : askKick(w.half == null ? x.name.split(' // ')[0] : faceOf(d, w).name, w.text, kick => {
@@ -274,13 +275,14 @@ function pick_(i, on, click, mark) { const w = document.createElement('div'), e 
 /* ---------- choices a card asks for once something has happened ---------- */
 let chT = 0; const later = new Set();
 /** The next thing to choose: whether a commander goes back to the command zone, cards to find in your library, or the creature type of a card that just entered. */
-const choice = () => { const s = st(), z = Object.values(s.cards).find(c => c.back && isHuman(s.seats[c.o]) && !s.seats[c.o].lost); if (z) return { p: z.o, z: z.i }; if (s.todo) return isHuman(s.seats[s.todo.p]) && (!G.live || s.todo.p === me) ? { p: s.todo.p, t: s.todo } : null; for (let p = 0; p < s.seats.length; p++) if (isHuman(s.seats[p]) && !s.seats[p].lost) { const q = (s.seats[p].find || [])[0]; if (q) return { p, q }; const i = s.seats[p].battlefield.find(j => !card(j).kind && !later.has(j) && asksKind(def(card(j)), card(j))); if (i) return { p, i }; } return null; };
+const choice = () => { const s = st(), z = Object.values(s.cards).find(c => c.back && isHuman(s.seats[c.o]) && !s.seats[c.o].lost); if (z) return { p: z.o, z: z.i }; const w = Object.values(s.cards).find(c => c.door && c.z === 'battlefield' && isHuman(s.seats[c.c]) && !s.seats[c.c].lost); if (w) return { p: w.c, w: w.i }; if (s.todo) return isHuman(s.seats[s.todo.p]) && (!G.live || s.todo.p === me) ? { p: s.todo.p, t: s.todo } : null; for (let p = 0; p < s.seats.length; p++) if (isHuman(s.seats[p]) && !s.seats[p].lost) { const q = (s.seats[p].find || [])[0]; if (q) return { p, q }; const i = s.seats[p].battlefield.find(j => !card(j).kind && !later.has(j) && asksKind(def(card(j)), card(j))); if (i) return { p, i }; } return null; };
 function choosing() {
   clearTimeout(chT); const m = $('.dlg [data-find]'); if (m && !st().seats.some(x => (x.find || []).some(q => String(q.k) === m.dataset.find))) closeModal(); // taken back
   const o = $('.dlg [data-todo]'); if (o && !(st().todo && String(st().todo.k) === o.dataset.todo)) closeModal();
   const h = $('.dlg [data-home]'); if (h && !(card(h.dataset.home) || {}).back) closeModal();
+  const dr = $('.dlg [data-door]'); if (dr && !(card(dr.dataset.door) || {}).door) closeModal();
   if (!$('.table') || watching() || reveal || !choice()) return; if (modalOpen() || aiming() || showing() || drag || !$('#menu').hidden) { chT = setTimeout(choosing, 300); return; }
-  const c = choice(); if (c.z) goHome(c.p, c.z); else if (c.t) { focus(c.p); if (/^(order|tell|sift)$/.test(c.t.what)) { looking(c.t.what !== 'sift' ? 'look' : c.t.to === 'bottom' ? 'scry' : 'surveil', c.t.ids.length, false, true); decide(c.t); } else decide(c.t); } else if (c.q) lift('search', 0, true, () => search(c.p, c.q)); else typeOf_(c.i, () => later.add(c.i));
+  const c = choice(); if (c.z) goHome(c.p, c.z); else if (c.w) atDoor(c.p, c.w); else if (c.t) { focus(c.p); if (/^(order|tell|sift)$/.test(c.t.what)) { looking(c.t.what !== 'sift' ? 'look' : c.t.to === 'bottom' ? 'scry' : 'surveil', c.t.ids.length, false, true); decide(c.t); } else decide(c.t); } else if (c.q) lift('search', 0, true, () => search(c.p, c.q)); else typeOf_(c.i, () => later.add(c.i));
 }
 /** The choice in the middle of a spell or ability of a shared deck: s.todo. */
 function decide(t) {
@@ -330,6 +332,12 @@ function goHome(p, i) {
   const c = card(i), name = f(c).name, tax = (st().seats[p].tax[i] || 0) * 2, where = c.z === 'exile' ? 'exile' : 'the graveyard', act_ = a => { closeModal(); if ((card(i) || {}).back) act(Object.assign({ ids: [i], seat: p }, a)); }; sound('alert');
   const m = modal('<h2 data-home="' + esc(i) + '">Put ' + esc(name) + ' in the command zone?</h2><div class="homing"><div class="pic_" data-nomenu></div><p class="soft">Your commander went to ' + where + '. From the command zone you can cast it again' + (tax ? ', for {' + tax + '} more' : '') + '.</p></div><div class="row"><button class="go" data-do="home" autofocus>Command zone</button><button data-do="stay">Leave it in ' + where + '</button></div>', { home: () => act_({ t: 'move', to: 'command' }), stay: () => act_({ t: 'stay' }) }, { stay: true });
   const e = cardEl(i, true); delete e.dataset.i; $('.pic_', m).append(e);
+}
+/** A land that enters untapped for some life, or for a card shown from your hand. */
+function atDoor(p, i) {
+  const c = card(i), w = c.door, name = f(c).name, id = w.show && shownFor(st(), c, w.show, G.defs), by = id ? f(card(id)).name : '', say = yes => { closeModal(); if ((card(i) || {}).door) act({ t: 'door', ids: [i], yes, seat: p }); }; sound('alert');
+  const m = modal('<h2 data-door="' + esc(i) + '">' + esc(name) + (w.pay ? ': pay ' + w.pay + ' life?' : ': show a card?') + '</h2><div class="homing"><div class="pic_" data-nomenu></div><p class="soft">' + (w.pay ? 'Pay ' + w.pay + ' life and it enters untapped. You have ' + st().seats[p].life + ' life.' : 'Show ' + esc(by || 'the card') + ' from your hand and it enters untapped.') + '</p></div><div class="row"><button class="go" data-do="yes" autofocus>' + (w.pay ? 'Pay ' + w.pay + ' life' : 'Show it') + '</button><button data-do="no">Enter tapped</button></div>', { yes: () => say(true), no: () => say(false) }, { stay: true });
+  const e = cardEl(i, true); delete e.dataset.i; e.classList.remove('tapped'); $('.pic_', m).append(e);
 }
 const typeOf_ = (i, no) => askKind(f(card(i)).name, kindsIn(st(), card(i).c, G.defs), k => act({ t: 'kind', ids: [i], kind: k, seat: card(i).c }), no);
 /** Finding cards in your library: the ones that fit, or every card when the app can't tell. */
@@ -750,7 +758,7 @@ function clickCard(i, e) {
   if (e.shiftKey || e.ctrlKey || e.metaKey) { if (sel.has(i)) sel.delete(i); else sel.add(i); return marks(); }
   if (c.z === 'battlefield') { const t = targets(i); act({ t: 'tap', ids: t, seat: whose(c) }); }
   else if (c.z === 'hand' && st().started) play(i);
-  else if (c.z === 'command') { if (!G.live || c.o === me) play(i); }
+  else if (c.z === 'command') play(i);
   else if ((c.z === 'graveyard' || c.z === 'exile') && !modalOpen()) view(c.o, c.z);
 }
 
@@ -805,6 +813,7 @@ function drop(e) {
     return act({ t: 'move', ids: ids, to: to, seat: p, row: row === natural ? null : row, before: before });
   }
   if (to === 'hand' && c.z === 'hand') return act({ t: 'handOrder', id: ids[0], before: before, seat: me });
+  if (c.z === 'command' && c.o !== me) return toast(f(c).name + ' is ' + st().seats[c.o].name + '\u2019s commander.');
   if (to !== c.z) { if (to === 'command' && !ids.every(i => card(i).cmd)) return toast('Only commanders go there by dragging. Right-click for more.'); move(ids, to); }
 }
 document.addEventListener('pointercancel', () => { endDrag(); settle(); });

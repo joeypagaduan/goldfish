@@ -201,7 +201,7 @@ function trigger(s, defs, p) {
 /* ---------- a turn ---------- */
 function landDrop(s, defs, p) {
   const got = new Set(pile(s, p, 'battlefield').flatMap(c => [...((know(c, defs).mana || {}).colors || '')])), bf = pile(s, p, 'battlefield').filter(c => know(c, defs).land).length, need = pile(s, p, 'hand').concat(pile(s, p, 'command')).flatMap(c => know(c, defs).cost.match(/[WUBRG]/g) || []);
-  let best = null; pile(s, p, 'hand').forEach(c => { const d = defs[c.d] || NONE, back = !read(d).land && !!d.faces && read(d, 1).land, r = back ? read(d, 1) : read(d); if (!r.land || (back && bf > 4) || (!bf && d.name === 'Dimir Aqueduct')) return; const v = [...((r.mana || {}).colors || (r.fetch ? 'WUBRG' : ''))].filter(z => !got.has(z) && need.includes(z)).length * 3 + (r.tapped ? (bf < 2 || bf > 5 ? 1 : -1) : 1) - (back ? 6 : 0); if (!best || v > best.v) best = { v: v, act: { t: 'move', seat: p, ids: [c.i], to: 'battlefield', land: true, tapped: r.tapped, face: back ? 1 : 0 } }; });
+  let best = null; pile(s, p, 'hand').forEach(c => { const d = defs[c.d] || NONE, back = !read(d).land && !!d.faces && read(d, 1).land, r = back ? read(d, 1) : read(d); if (!r.land || (back && bf > 4) || (!bf && d.name === 'Dimir Aqueduct')) return; const v = [...((r.mana || {}).colors || (r.fetch ? 'WUBRG' : ''))].filter(z => !got.has(z) && need.includes(z)).length * 3 + (r.tapped ? (bf < 2 || bf > 5 ? 1 : -1) : 1) - (back ? 6 : 0); if (!best || v > best.v) best = { v: v, act: { t: 'move', seat: p, ids: [c.i], to: 'battlefield', land: true, face: back ? 1 : 0 } }; });
   return best && best.act;
 }
 function mainPlay(s, defs, p) {

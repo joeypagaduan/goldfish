@@ -21,7 +21,7 @@ export function eventOf(t) {
   if ((m = t.match(/^(.+?) becomes? tapped$/))) return l(about('tap', m[1], o)); if ((m = t.match(/^one or more (?:([a-z]+) )?cards leave your graveyard$/))) { const on = m[1] ? reading(m[1]) : { any: [], not: [], all: true }; return on && [{ w: 'ungrave', on, sub: '', mine: true, many: true }]; }
   if ((m = t.match(/^you attack(?: with (one|two|three) or more creatures)?$/))) return [{ w: 'swing', n: { two: 2, three: 3 }[m[1]] || 1 }];
   if ((m = t.match(/^(.+?) deals? (?:combat )?damage to (a player|an opponent|one of your opponents|a player or planeswalker|one or more players)$/))) return l(about('hits', m[1], o));
-  if ((m = t.match(/^(.+?) enters?(?: the battlefield)?( untapped)?( under your control)?(?: or (attacks|dies|leaves the battlefield))?$/))) { const a = about('enter', m[1], Object.assign({ up: !!m[2] }, o)); if (a && m[3]) a.mine = true; return m[4] ? l(a, about({ a: 'attack', d: 'die', l: 'leave' }[m[4][0]], m[1])) : l(a); }
+  if ((m = t.match(/^(.+?) enters?(?: the battlefield)?( untapped| tapped)?( under your control)?(?: or (attacks|dies|leaves the battlefield))?$/))) { const a = about('enter', m[1], Object.assign({ up: m[2] === ' untapped', low: m[2] === ' tapped' }, o)); if (a && m[3]) a.mine = true; return m[4] ? l(a, about({ a: 'attack', d: 'die', l: 'leave' }[m[4][0]], m[1])) : l(a); }
   if ((m = t.match(/^(.+?) attacks?( alone)?( you(?: or a planeswalker you control)?| a player| one of your opponents)?$/))) return l(about('attack', m[1], Object.assign({ alone: !!m[2], me: /^ you/.test(m[3] || '') }, o)));
   if ((m = t.match(/^(.+?) (attacks?|blocks?) or (blocks?|dies|becomes? blocked)(?: (?:by )?an? creature)?$/))) { const k = z => (/^att/.test(z) ? 'attack' : /^bl/.test(z) ? 'block' : /^d/.test(z) ? 'die' : 'blocked'); return l(about(k(m[2]), m[1]), about(k(m[3]), m[1])); }
   if ((m = t.match(/^(.+?) blocks?(?: a creature)?$/))) return l(about('block', m[1], o)); if ((m = t.match(/^(.+?) becomes? blocked(?: by a creature)?$/))) return l(about('blocked', m[1], o));
@@ -96,7 +96,7 @@ function met(q, p, s, defs, c) {
 function fitting(e, h, me, s, defs) {
   if (e.w !== h.w || (e.when && !holds(e.when, h, me, s, defs))) return false; if (h.step) return e.whose === 'any' || (e.whose === 'you') === (h.seat === me.c); if (e.w === 'lore') return h.c.i === me.i && e.at.includes(h.n);
   if (e.w === 'gain' || e.w === 'drew') return (h.seat === me.c) === !e.foe && (!e.nth || e.nth === h.nth); if (e.w === 'swing') return h.seat === me.c && h.n >= e.n;
-  if (e.up && h.c.tapped) return false; if (e.alone && !h.alone) return false; if (e.me && h.to !== me.c) return false; if (e.by && (e.by === 'you' ? h.seat !== me.c : e.by === 'an opponent' ? h.seat === me.c : false)) return false;
+  if ((e.up && h.c.tapped) || (e.low && !h.c.tapped)) return false; if (e.alone && !h.alone) return false; if (e.me && h.to !== me.c) return false; if (e.by && (e.by === 'you' ? h.seat !== me.c : e.by === 'an opponent' ? h.seat === me.c : false)) return false;
   if (e.w === 'cast' && ((e.nth && e.nth !== h.nth) || (h.c.down && !e.self))) return false; return suits(e, me, h.c, s, defs);
 }
 /**

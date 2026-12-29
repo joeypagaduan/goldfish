@@ -75,6 +75,7 @@ export function effects(text) {
     if ((m = t.match(new RegExp('^(each (?:opponent|other player)|target (?:opponent|player)) discards ' + N + ' cards?')))) return add('discard', { n: num(m[2]), one: /^target/.test(m[1]) });
     // the player's own things; one sentence can hold several
     if ((m = t.match(new RegExp('(?:each opponent loses|deals) ' + N + ' (?:life|damage to each opponent)')))) add('drain', { n: num(m[1]), dmg: /damage/.test(m[0]) });
+    if ((m = t.match(/gain life equal to the (damage dealt|life lost) this way/)) && out.length) add('gain', { n: 0, way: m[1] === 'life lost' ? 'lost' : 'dmg' });
     if ((m = t.match(new RegExp('(?:^|,? and |then |, )(?:you )?gain ' + N + ' life')))) add('gain', { n: num(m[1]) });
     if ((m = t.match(new RegExp('(?:^|and |then |, )you lose ' + N + ' life')))) add('gain', { n: m[1] === 'x' ? 'x' : -num(m[1]), minus: m[1] === 'x' });
     if ((m = t.match(new RegExp('(?:^|,? and |then |, )(?:you |target player |each player )?(?:may )?draws? ' + N + ' (?:additional )?cards?')))) add('draw', { n: num(m[1]) });

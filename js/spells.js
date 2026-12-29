@@ -170,6 +170,8 @@ export function parse(text, x, o) {
     const both = c.match(/^you and (@\d+|each opponent) each (.+)$/); if (both) c = 'you ' + both[2] + ' and ' + both[1] + ' ' + both[2].replace(/^(\w+)/, '$1s');
     const go = marches(c, o && o.that); if (go) return fx.push(go);
     if (/^(if|otherwise|when|whenever|unless|at|until|for each|you may|as long as|the next time)\b/.test(c)) return left.push(whole);
+    // life for what an earlier part of the same card did
+    const way = c.match(/^(?:you )?gains? (?:x )?life(?:, where x is| equal to) the (?:total )?(?:amount of )?(damage dealt|life lost) this way$/); if (way) { if (!fx.some(f => /^(drain|dmg|wipe)$/.test(f.k))) return left.push(whole); return fx.push({ k: 'gain', n: 0, way: way[1] === 'life lost' ? 'lost' : 'dmg', who: {} }); }
     // numbers worked out from the board
     let count = null; c = c.replace(/\b(draws?) (?:a|1) cards? for each (.+)$/, '$1 x cards, where x is the number of $2').replace(/\b(gains?|loses?) 1 life for each (.+)$/, '$1 x life, where x is the number of $2').replace(/^(creates?) (?:a|1) ([^,]*?\btoken\b[^,]*?) for each ([^,]+)$/, '$1 x $2, where x is the number of $3').replace(/\b(draws?) cards equal to (.+)$/, '$1 x cards, where x is $2').replace(/\b(gains?|loses?) life equal to (.+)$/, '$1 x life, where x is $2').replace(/\bdeals damage equal to (.+?) to (@\d+|each .+)$/, 'deals x damage to $2, where x is $1');
     const w = x == null || / where x is /.test(c) ? c.match(/^(.*?),? where (?:x|\d+) is (.+)$/) : null; if (w) { count = tally(w[2], it); if (!count) return left.push(whole); c = w[1].replace(/\bx\b/g, LATER); }
