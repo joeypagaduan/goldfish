@@ -11,6 +11,7 @@ export function reading(phrase) {
   const eat = (re, fn) => { t = t.replace(re, (...m) => { fn(m); return ' '; }); };
   eat(/ (an opponent controls|your opponents control|you don.t control|that player controls|defending player controls) /g, () => { on.foe = true; });
   if (/ you control /.test(t)) { on.mine = true; t = t.replace(/ you control /g, ' '); }
+  eat(/ that (?:aren't|isn't) of type ([a-z'-]+) /, m => { on.unkind = m[1]; }); eat(/ of type ([a-z'-]+) /, m => { on.kind = m[1]; });
   eat(/ with (power|toughness|mana value) (\d+)(?: or (greater|less))? /, m => { on.stat = [m[1], +m[2], m[3] ? m[3] === 'greater' : null]; });
   eat(/ with flying /, () => { on.fly = true; }); eat(/ without flying /, () => { on.fly = false; });
   eat(/ non-?(\w+),? /g, m => { on.not.push(m[1]); }); eat(/ non-?(\w+),? /g, m => { on.not.push(m[1]); });
@@ -20,11 +21,14 @@ export function reading(phrase) {
   t.split(/[ ,]+|\bor\b|\band\/or\b|\band\b/).filter(Boolean).forEach(w => { const s = w.replace(/s$/, ''); if (TYPES.includes(s)) on.any.push(s); else if (s === 'permanent' || s === 'spell') on.all = true; else if (/^(another|other|token)$/.test(s)) on[s === 'token' ? 'token' : 'other'] = true; else on.bad = true; });
   return on.bad || !(on.any.length || on.all) ? null : on;
 }
+/** Is it this creature type? every: it's all of them, like a changeling. */
+export const ofKind = (x, kind) => !!x.every || x.type.toLowerCase().split(/[^a-z'-]+/).includes(kind);
 /** Does a card match? x: { type, colors, cmc, p, q, fly, tapped, fighting, token } */
 export function fits(on, x) {
   const ty = x.type.toLowerCase();
   if (on.any.length && !on.any.some(t => ty.includes(t))) return false;
   if (on.also && !ty.includes(on.also)) return false;
+  if ((on.kind && !ofKind(x, on.kind)) || (on.unkind && ofKind(x, on.unkind))) return false;
   if (on.not.some(t => (COLOR[t] ? x.cost.includes(COLOR[t]) : t === 'token' ? x.token : ty.includes(t)))) return false;
   if (on.color && !x.cost.includes(on.color)) return false;
   if (on.fly != null && on.fly !== x.fly) return false;
@@ -32,6 +36,21 @@ export function fits(on, x) {
   if (on.is === 'tapped' ? !x.tapped : on.is && !x.fighting) return false;
   if (on.stat) { const v = on.stat[0] === 'power' ? x.p : on.stat[0] === 'toughness' ? x.q : x.cmc; if (on.stat[2] == null ? v !== on.stat[1] : on.stat[2] ? v < on.stat[1] : v > on.stat[1]) return false; }
   return true;
+}
+
+/** "up to 2 basic land cards with mana value 3 or less", after "search your library for", as something cards can be checked against, or null. */
+export function sought(t) {
+  const m = t.match(/^(?:(up to )?(an?|\d+) )?(.*?) ?cards?(?: named ([^.]+)| with (mana value|power|toughness) (\d+)( or less| or greater)?)?$/); if (!m) return null; const base = /^basic /.test(m[3]) ? ['basic'] : [];
+  const any = m[3].split(/,? (?:and\/)?or |, /).filter(Boolean).map(w => [...new Set(base.concat(w.replace(/^an? /, '').split(' ').map(x => (/^(plains|cyclops|pegasus)$/.test(x) ? x : x.replace(/s$/, '')))))]); if (any.flat().some(w => /^(that|with|same|different|chosen|equal)$/.test(w))) return null;
+  return { n: /^\d/.test(m[2] || '') ? +m[2] : 1, any, name: m[4] || '', stat: m[5] ? [m[5], +m[6], m[7] ? /greater/.test(m[7]) : null] : null };
+}
+/** Is this card what a search is for? */
+export function matches(w, d) {
+  return (d.faces || [d]).slice(0, 1).some(f => {
+    const ty = String(f.type || '').toLowerCase().split(' // ')[0], words = ty.split(/[^a-z'-]+/), cost = String(f.cost || ''); if (w.name && String(d.name).toLowerCase() !== w.name) return false;
+    if (w.stat) { const v = w.stat[0] === 'mana value' ? d.cmc || 0 : +f[w.stat[0] === 'power' ? 'p' : 'q']; if (Number.isNaN(v) || (w.stat[0] !== 'mana value' && f.p == null) || (w.stat[2] == null ? v !== w.stat[1] : w.stat[2] ? v < w.stat[1] : v > w.stat[1])) return false; }
+    return !w.any.length || w.any.some(l => l.every(x => (COLOR[x] ? cost.includes(COLOR[x]) : x === 'permanent' ? !/instant|sorcery/.test(ty) : /^non-?/.test(x) && x !== 'non' ? !words.includes(x.replace(/^non-?/, '')) : words.includes(x) || (/^(creature|kindred)/.test(ty) && /changeling/i.test(f.text || '') && !/^(basic|land|artifact|enchantment|instant|sorcery|legendary|planeswalker|aura|equipment|vehicle|saga|room|spacecraft|battle|snow)$/.test(x)))));
+  });
 }
 
 /** One stretch of text ("destroy target creature. you gain 3 life.") as a list of effects. */

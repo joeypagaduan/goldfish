@@ -12,6 +12,8 @@ Playtest Magic decks from Archidekt in a browser. Made for a computer screen. Pl
 
 The app doesn't enforce Magic's rules. In combat it reads power, toughness and printed keywords (flying, trample and so on) and works out the damage, which you can change. When you cast a spell or use an ability, it asks for modes, X and targets, and does the effects whose wording it fully understands. Anything else it lists for you to do by hand.
 
+Your own cards go further: kicker, adventures and omens, squad, offspring, echo, encore, unearth, eternalize, chosen creature types, and library searches. The app keeps track of what was chosen, but paying is up to you, and lasting bonuses such as "creatures you control get +1/+1" still have to be added by hand.
+
 Opponents read common card wordings: mana, removal, counterspells, board wipes, card draw, ramp, tokens, +1/+1 counters, auras, equipment, planeswalkers, and triggers on entering, attacking, casting and each turn. Text they don't recognize is ignored, and spells they can't read at all stay in their hand. They judge your cards by size, cost and amount of text.
 
 ## Files
@@ -20,7 +22,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/answers.js` whether a player could respond right now, so the game only stops when they can
 - `js/spells.js` reads the player's own spells and abilities: targets, modes, X, and which effects are certain; `js/aim.js` choosing targets, and the arrows
 - `js/triggers.js` triggers on every player's cards, sagas included: which ones a move sets off, and what each does
-- `js/keywords.js` keywords that are really triggers, such as myriad and mobilize
+- `js/keywords.js` keywords that are really triggers, such as myriad, mobilize, squad and echo
 - `js/rules.js` cards that double or stop triggers, give abilities, or multiply tokens and counters
 - `js/tokens.js` finds the token a card describes, or makes one
 - `js/dice.js` counters drawn as dice, and thrown dice and coins

@@ -1,6 +1,6 @@
 // Choosing what a spell or ability is aimed at, and the arrows that show it.
 import { $, esc, toast, modal, closeModal } from './ui.js';
-import { legal, modesOf } from './spells.js';
+import { legal, modesOf, kicks } from './spells.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 let now = null, T = null, lines = () => [], raf = 0, mouse = { x: 0, y: 0 };
@@ -69,7 +69,19 @@ function draw(a) {
 /* ---------- questions before the targets. Each goes straight on when there's nothing to ask ---------- */
 export function askWay(name, l, go) {
   if (l.length < 2) return go(l[0]);
-  modal('<h2>' + esc(name) + '</h2><div class="modes">' + l.map((w, k) => '<button data-do="way" data-k="' + k + '"><b>' + esc(w.label) + ' ' + esc(w.cost.replace(/[{}]/g, '')) + '</b><span>' + esc(w.text.split('\n').filter(x => !/^overload/.test(x)).join(' ').replace(/~/g, 'this')) + '</span></button>').join('') + '</div><button class="plain" data-do="close">Cancel</button>', { way: b => { closeModal(); go(l[+b.dataset.k]); } });
+  modal('<h2>' + esc(name) + '</h2><div class="modes">' + l.map((w, k) => '<button data-do="way" data-k="' + k + '"><b>' + esc(w.label) + ' ' + esc(w.cost.replace(/[{}]/g, '')) + '</b><span>' + w.text.split('\n').filter(x => x.trim() && !/^(overload|kicker|multikicker)/.test(x)).map(x => esc(x.trim().replace(/~/g, 'this').replace(/(^|\. |: )[a-z]/g, z => z.toUpperCase()).replace(/\{[^}]+\}/g, z => z.toUpperCase()))).join('<br>') + '</span></button>').join('') + '</div><button class="plain" data-do="close">Cancel</button>', { way: b => { closeModal(); go(l[+b.dataset.k]); } });
+}
+/** Kicker, squad and offspring: what's paid on top. Gives { n: times kicked, with: [costs], squad, offspring }, or null for none. */
+export function askKick(name, text, go) {
+  const l = kicks(text), bare = c => c.toUpperCase().replace(/[{}]/g, ''), all = c => { const k = { n: 0, with: [], squad: 0, offspring: 0 }; l.forEach((o, j) => { if (!c[j]) return; if (o.w === 'kicker') { k.n += c[j]; k.with.push(o.cost); } else k[o.w] = c[j]; }); return c.some(Boolean) ? k : null; }; if (!l.length) return go(null);
+  if (l.length === 1 && !l[0].many) return modal('<h2>' + esc(name) + '</h2><div class="modes"><button data-do="y"><b>' + (l[0].w === 'kicker' ? 'Kick it' : 'With offspring') + ', for ' + esc(bare(l[0].cost)) + ' more</b></button><button data-do="n"><b>' + (l[0].w === 'kicker' ? 'Without the kicker' : 'Without offspring') + '</b></button></div><button class="plain" data-do="close">Cancel</button>', { y: () => { closeModal(); go(all([1])); }, n: () => { closeModal(); go(null); } });
+  const m = modal('<h2>' + esc(name) + '</h2><p class="soft">' + (l.some(o => o.many) ? 'How many times do you pay for it?' : 'Which kickers do you pay?') + '</p><form class="shares">' + l.map((o, k) => '<div><span>' + (o.w === 'squad' ? 'Squad ' : 'Kicker ') + esc(bare(o.cost)) + '</span>' + step(0, k) + '</div>').join('') + '</form><div class="row"><button class="go" data-do="ok">Continue</button><button data-do="close">Cancel</button></div>', { up: b => nudge(m, b, 1), dn: b => nudge(m, b, -1), ok });
+  const f = [...m.querySelectorAll('input')]; f.forEach((i, k) => { i.max = l[k].many ? 20 : 1; i.oninput = () => { if (+i.value > +i.max) i.value = i.max; }; }); f[0].focus(); f[0].select(); function ok() { const v = f.map(i => Math.max(0, Math.min(+i.max, Math.floor(+i.value) || 0))); closeModal(); go(all(v)); } $('form', m).onsubmit = e => { e.preventDefault(); ok(); };
+}
+/** A creature type: one of those in your deck, or any other typed in. later: it can also be put off. */
+export function askKind(name, list, go, later) {
+  const m = modal('<h2>Choose a creature type</h2><p class="soft">' + esc(name) + '</p><div class="kinds">' + list.slice(0, 14).map(k => '<button data-do="k" data-k="' + esc(k) + '">' + esc(k) + '</button>').join('') + '</div><form class="row"><input id="kd" maxlength="20" placeholder="Another type" autocomplete="off" autofocus aria-label="Another creature type"><button class="go">Choose</button></form><p class="soft" id="kw" role="alert"></p><button class="plain" data-do="no">' + (later ? 'Not now' : 'Cancel') + '</button>', { k: b => { closeModal(); go(b.dataset.k); }, no: () => { closeModal(); if (later) later(); } }, { stay: !!later });
+  $('form', m).onsubmit = e => { e.preventDefault(); const v = $('#kd', m).value.trim(); if (!/^[A-Za-z][A-Za-z'-]+$/.test(v)) { $('#kw', m).textContent = 'Type one creature type, like Goblin.'; return; } closeModal(); go(v[0].toUpperCase() + v.slice(1).toLowerCase()); };
 }
 /** Gives the text of the chosen modes, with the lines that always happen. */
 export function askModes(name, text, go) {

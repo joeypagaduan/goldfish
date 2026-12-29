@@ -58,6 +58,8 @@ const FEATURES = [
   ['Aim your spells', 'Choose what a spell or ability targets, see the arrow, and set X. Common effects then happen for you, and the game tells you what\u2019s left to do.'],
   ['Triggers', 'The game spots when your cards trigger, such as entering, attacking, blocking, dying, or the start of a step. Simple ones happen by themselves, and it asks you about the rest.'],
   ['Sagas, tokens and copies', 'Sagas gain lore counters, play their chapters and leave when they finish. Tokens are made for you, including myriad and mobilize, and cards that double or stop triggers are followed.'],
+  ['More ways to cast', 'Kicker, squad and offspring ask what you pay on top. Adventures and omens are cast from the same card, and a card on an adventure waits in exile until you cast the rest. Encore, unearth and eternalize are on the right-click menu of a card in your graveyard.'],
+  ['Creature types and searching', 'Cards such as Roaming Throne ask for a creature type and use it. When a spell or trigger searches your library, you pick from the cards that fit, and it shuffles for you.'],
   ['Goad and forced attacks', 'Goad a creature, or choose who it has to attack. Opponents follow it, even when it\u2019s a bad attack for them.'],
   ['Big card moments', 'Every card played takes the middle of the screen before it lands on its player\u2019s board.'],
   ['Music and sound', 'Original tunes in the style of 80s, 90s and 2000s role-playing games, with a battle theme when your life runs low. Cards, spells, combat and dice have their own sounds. Set the volumes or turn either one off, in Settings or beside the game, or mute it all with the speaker button.'],

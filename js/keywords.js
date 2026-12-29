@@ -20,9 +20,12 @@ const KEY = {
   fabricate: n => ({ ev: self('enter'), text: 'choose one \u2014\n\u2022 put ' + n + ' +1/+1 counters on ~.\n\u2022 create ' + n + ' 1/1 colorless servo artifact creature token' + s(n) + '.', modes: true }),
   'living weapon': () => ({ ev: self('enter'), text: 'create a 0/0 black phyrexian germ creature token, then attach ~ to it.' }),
   'job select': () => ({ ev: self('enter'), text: 'create a 1/1 colorless hero creature token, then attach ~ to it.' }),
+  squad: () => ({ ev: [{ w: 'enter', self: true, when: 'squad' }], text: 'create x tokens that are copies of ~, where x is the number of times its squad cost was paid.' }),
+  offspring: () => ({ ev: [{ w: 'enter', self: true, when: 'offspring' }], text: 'create a token that\'s a copy of ~, except it\'s 1/1.' }),
+  echo: cost => ({ ev: [{ w: 'upkeep', whose: 'you', when: 'echo' }], text: 'sacrifice ~.', may: true, unless: 'pay ' + String(cost).toUpperCase() }),
   vanishing: n => (n ? [{ ev: self('enter'), text: 'put ' + n + ' time counters on ~.' }] : []).concat({ ev: [{ w: 'upkeep', whose: 'you', when: 'time' }], text: 'vanish' })
 };
-const RE = new RegExp('^(' + Object.keys(KEY).join('|') + ')(?: (\\d+|x))?$'), num = { mobilize: 1, annihilator: 1, afflict: 1, afterlife: 1, fabricate: 1 };
+const RE = new RegExp('^(' + Object.keys(KEY).join('|') + ')(?: (\\d+|x|(?:\\{[^}]+\\})+))?$'), num = { mobilize: 1, annihilator: 1, afflict: 1, afterlife: 1, fabricate: 1, echo: 1, squad: 1, offspring: 1 };
 /** The abilities behind one keyword such as "mobilize 2", or [] when it's not one of these. */
 export function keyed(word) {
   const m = String(word).trim().match(RE); if (!m || (num[m[1]] && !m[2])) return []; return [].concat(KEY[m[1]](m[2])).map(a => Object.assign({ label: m[0].trim(), may: false, cost: '', once: false, modes: false }, a));

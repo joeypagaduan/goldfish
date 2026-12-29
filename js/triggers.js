@@ -10,7 +10,7 @@ import { subject, suits, inPlay, muted, again, never } from './rules.js';
 const about = (w, who, more) => { const s = subject(who); return s && Object.assign({ w }, s, more); };
 /** One event in words, as a list of things to watch for, or null when it isn't one the game can see. */
 export function eventOf(t) {
-  t = t.replace(/^(?:when|whenever|at) /, '').trim(); let m; const two = t.match(/^(.+?) and (?:when|whenever|at) (.+)$/); if (two) { const l = [eventOf(two[1]), eventOf(two[2])].filter(Boolean).flat(); return l.length ? l : null; }
+  t = t.replace(/^(?:when|whenever|at) /, '').trim(); let m; if (/ of the chosen type\b/.test(t)) { const e = eventOf(t.replace(/ of the chosen type\b/g, '')); return e && e.map(x => (x.on ? Object.assign(x, { chosen: true }) : x)); } const two = t.match(/^(.+?) and (?:when|whenever|at) (.+)$/); if (two) { const l = [eventOf(two[1]), eventOf(two[2])].filter(Boolean).flat(); return l.length ? l : null; }
   const l = (...x) => (x.every(Boolean) ? x : null); let once = false; t = t.replace(/ for the first time each turn$/, () => { once = true; return ''; }); const o = { once };
   if ((m = t.match(/^the beginning of (?:(your|each|each player's|each opponent's|the) )?(upkeep|draw step|end step|combat|(?:first |second |precombat |postcombat )?main phase)( on your turn)?$/))) return [{ w: { upkeep: 'upkeep', 'draw step': 'draw', 'end step': 'end', combat: 'combat' }[m[2]] || (/second|post/.test(m[2]) ? 'main2' : 'main1'), whose: m[3] || m[1] === 'your' ? 'you' : /opponent/.test(m[1] || '') ? 'foe' : 'any' }];
   if (t === 'you cast ~') return [{ w: 'cast', self: true }]; if (t === 'you gain life') return [{ w: 'gain', once }]; if ((m = t.match(/^(you draw|an opponent draws) (?:a|(?:your|their) (second|third)) card(?: each turn)?$/))) return [{ w: 'drew', foe: m[1] !== 'you draw', nth: { second: 2, third: 3 }[m[2]] }];
@@ -37,7 +37,8 @@ function readLine(raw, n, more) {
   text = text.replace(/\s*(?:this ability triggers|do this) only once each turn\.?/, () => { o.once = true; return ''; }); if (ev && ev.some(e => e.once)) o.once = true;
   const p = text.match(/^(?:you may )(pay [^.]+|sacrifice [^.]+|discard [^.]+)\. if you do, (.+)$/); if (p) { o.may = true; o.cost = p[1]; text = p[2]; } else if (/^you may /.test(text)) { o.may = true; text = text.replace(/^you may (?!pay|sacrifice|discard|cast|play)/, ''); }
   const me = !!ev && !chap && ev.every(e => e.self && !e.on && !e.host), it = me ? '~' : '%'; // % is the card it happened to
-  if (ev && !chap && ev.every(e => e.self || e.host || e.on)) { text = text.replace(/^it (?=gets |deals )/, me ? '~ ' : 'it ').replace(/^(return|untap|tap|exile|sacrifice) it\b/, '$1 ' + it); if (!/target/.test(text)) text = text.replace(/ on it\b/, ' on ' + it).replace(/\bcopy of it\b/, 'copy of ' + it); if (me) text = text.replace(/\bits power\b/g, "~'s power").replace(/^create a number of (tapped )?(.+? tokens) equal to (.+)$/, 'create x $1$2, where x is $3'); if (!me) text = text.replace(/^it (?=gets )/, '% ').replace(/\bthat (creature|permanent|artifact|enchantment|land|token)\b(?!'s)/g, '%'); }
+  if (ev && !chap && ev.every(e => e.self || e.host || e.on)) { text = text.replace(/^it (?=gets |deals )/, me ? '~ ' : 'it ').replace(/^(return|untap|tap|exile|sacrifice|put) it\b/, '$1 ' + it); if (!/target/.test(text)) text = text.replace(/ on it\b/, ' on ' + it).replace(/\bcopy of it\b/, 'copy of ' + it); if (me) text = text.replace(/\bits power\b/g, "~'s power").replace(/^create a number of (tapped )?(.+? tokens) equal to (.+)$/, 'create x $1$2, where x is $3'); if (!me) text = text.replace(/^it (?=gets )/, '% ').replace(/\bthat (creature|permanent|artifact|enchantment|land|token)\b(?!'s)/g, '%'); }
+  const un = text.match(/^sacrifice (?:it|~) unless you ([^.]+?)\.?$/); if (un && ev && ev.every(e => e.self || !e.on)) { o.may = true; o.unless = un[1]; text = 'sacrifice ~.'; }
   return Object.assign(o, { text });
 }
 /** Every triggered ability printed on a card's face: { n, ev: what sets it off or null, text: what it does, label, may, cost, once, modes }. */
@@ -58,15 +59,15 @@ function given(l, c, s, defs) {
 /** What happened between two states, as [{ w, c: the card it happened to, seat, to }]. */
 const SAGA = (c, defs) => !c.down && /\bSaga\b/.test(String((faceOf(defs[c.d] || {}, c) || {}).type || ''));
 function happenings(a, b, acts, defs) {
-  const out = [], T = new Set(acts.map(x => x.t)), add = (w, x) => out.push(Object.assign({ w }, x)), at = (s, c) => s.cards[c.i];
-  Object.values(b.cards).forEach(c => { if (c.z === 'battlefield' && (at(a, c) || { z: '' }).z !== 'battlefield') add('enter', { c }); });
+  const out = [], T = new Set(acts.map(x => x.t)), add = (w, x) => out.push(Object.assign({ w }, x)), at = (s, c) => s.cards[c.i], stayed = c => { const o = a.cards[c.i], n = b.cards[c.i]; return !!o && !!n && o.z === 'battlefield' && n.z === 'battlefield' && o.nth === n.nth; };
+  Object.values(b.cards).forEach(c => { if (c.z === 'battlefield' && !stayed(c)) add('enter', { c }); });
   const old = new Set((a.dead || []).map(x => x.k)); (b.dead || []).forEach(x => { if (old.has(x.k)) return; add('die', { c: x.c, seat: x.c.c }); if (x.sac) add('sac', { c: x.c, seat: x.c.c, to: x.c.c }); });
-  Object.values(a.cards).forEach(c => { if (c.z === 'battlefield' && (at(b, c) || { z: '' }).z !== 'battlefield') add('leave', { c }); });
+  Object.values(a.cards).forEach(c => { if (c.z === 'battlefield' && !stayed(c)) add('leave', { c }); });
   Object.values(b.cards).forEach(c => {
-    const o = at(a, c), field = !!o && o.z === 'battlefield'; if (c.z === 'battlefield' && SAGA(c, defs)) for (let k = ((field && o.face === c.face && o.counters.lore) || 0) + 1; k <= (c.counters.lore || 0); k++) add('lore', { c, n: k });
+    const o = at(a, c), field = stayed(c); if (c.z === 'battlefield' && SAGA(c, defs)) for (let k = ((field && o.face === c.face && o.counters.lore) || 0) + 1; k <= (c.counters.lore || 0); k++) add('lore', { c, n: k });
     if (o && c.z === 'battlefield' && field && c.tapped && !o.tapped) add('tap', { c }); if (o && o.z === 'hand' && c.z === 'graveyard') add('discard', { c, seat: c.o, to: c.o }); if (o && o.z === 'graveyard' && c.z !== 'graveyard') add('ungrave', { c });
   });
-  acts.filter(x => x.t === 'cast').forEach(x => { const c = a.cards[x.id]; if (c && !/^(stack|battlefield)$/.test(c.z)) { const p = x.seat != null ? x.seat : c.o; add('cast', { c: Object.assign({}, c, { c: p, face: x.face || 0 }), seat: p, nth: ((b.turn.casts || {})[p] || 0) }); } });
+  acts.filter(x => x.t === 'cast').forEach(x => { const c = a.cards[x.id]; if (c && (x.copy || !/^(stack|battlefield)$/.test(c.z))) { const p = x.seat != null ? x.seat : c.o; add('cast', { c: Object.assign({}, c, { c: p, face: x.face || 0 }, x.half != null ? { half: x.half } : {}, x.kick ? { kick: x.kick } : {}), seat: p, nth: ((b.turn.casts || {})[p] || 0) }); } });
   if (T.has('attack') && b.combat) { b.combat.atk.forEach(x => add('attack', { c: b.cards[x.id], to: x.to, alone: b.combat.atk.length === 1 })); add('swing', { seat: b.combat.seat, n: b.combat.atk.length }); }
   // an opponent's blocks are settled at once; the player's when they go on to damage
   if (b.combat && (T.has('blocked') || T.has('told'))) b.combat.atk.forEach(x => { const l = x.by.filter(i => isHuman(b.seats[b.cards[i].c]) === T.has('told')); l.forEach(i => add('block', { c: b.cards[i] })); if (l.length) add('blocked', { c: b.cards[x.id], to: x.to }); });
@@ -79,12 +80,14 @@ function happenings(a, b, acts, defs) {
 }
 /** The extra conditions some keywords have. */
 function holds(when, h, me, s, defs) {
-  const st = c => stats(c, defs[c.d] || {}); if (when === 'time') return (me.counters.time || 0) > 0; if (/^no /.test(when)) return !(h.c.counters || {})[when.slice(3)];
+  const st = c => stats(c, defs[c.d] || {}); if (when === 'time') return (me.counters.time || 0) > 0; if (when === 'squad' || when === 'offspring') return !!(me.kick && me.kick[when]);
+  if (when === 'echo') { const u = s.seats[me.c].ups; return !u || me.since >= u[0]; } /* new since your last upkeep */ if (/^no /.test(when)) return !(h.c.counters || {})[when.slice(3)];
   if (when === 'bigger') return st(h.c).p > st(me).p || st(h.c).q > st(me).q; if (when === 'led') return !!s.combat && s.combat.atk.some(x => x.id !== me.i && s.cards[x.id] && st(s.cards[x.id]).p > st(me).p); if (when === 'top') return s.seats.every(x => x.lost || x.life <= s.seats[h.to].life); return true;
 }
 /** Is an "if ..." true right now for seat p? Null when the app can't tell. */
-function met(q, p, s, defs) {
-  let m; const N = { a: 1, an: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }, T = s.turn, field = s.seats[p].battlefield.map(i => s.cards[i]);
+function met(q, p, s, defs, c) {
+  let m; if ((m = q.match(/^(?:it|he|she|they|~) was kicked(?: with its (\{.+\}) kicker)?$/))) return !!c.kick && (m[1] ? (c.kick.with || []).includes(m[1]) : c.kick.n > 0);
+  const N = { a: 1, an: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }, T = s.turn, field = s.seats[p].battlefield.map(i => s.cards[i]);
   if (/^you attacked this turn$/.test(q)) return !!T.fought && T.seat === p; if ((m = q.match(/^you gained (?:(\d+) or more )?life this turn$/))) return ((T.gained || {})[p] || 0) >= (+m[1] || 1); if (/^a creature died this turn$/.test(q)) return !!T.died;
   if ((m = q.match(/^you control (no|an?|two|three|four|five|six|seven|eight|nine|ten)(?: or more)? (.+)$/)) && !/ (with|named|and|than|other|another) |other than/.test(' ' + m[2] + ' ')) { const o = subject(m[2].replace(/s$/, '') + ' you control'); if (!o) return null; const n = field.filter(c => suits(o, { i: '', c: p }, c, s, defs)).length; return m[1] === 'no' ? !n : n >= N[m[1]]; }
   return null;
@@ -101,8 +104,8 @@ function fitting(e, h, me, s, defs) {
  */
 export function fired(a, b, acts, defs) {
   const out = [], stopped = []; if (!b.started) return { list: out, stopped }; const ev = happenings(a, b, acts, defs); if (!ev.length) return { list: out, stopped }; const done = b.turn.once || [], L = inPlay(b, defs), were = a.seats.some((x, p) => x.battlefield.some(i => !b.seats[p].battlefield.includes(i))) ? inPlay(a, defs) : L, add = (c, t, h, cast) => {
-    const key = c.i + ':' + t.n, same = x => x.i + ':' + x.n === key; if (t.once && (done.includes(key) || out.some(same) || (b.trig || []).some(same))) return; const q = t.text.match(/^if ([^,]+), /), yes = q ? met(q[1], c.c, b, defs) : null; if (yes === false) return; const rule = /^(die|leave|sac)$/.test(h.w) ? were : L, no = cast ? '' : never(rule, h, c, b, defs); if (no) return stopped.push([no, faceOf(defs[c.d], c).name]);
-    const x = Object.assign({ i: c.i, d: c.d, face: c.face || 0, seat: c.c, n: t.n }, h.to != null ? { to: h.to } : {}, h.c && h.c.i !== c.i ? { at: h.c.i } : {}, t.lent ? { ab: t } : {}, yes ? { met: true } : {}, h.c && h.c.i === c.i && /^(die|leave|sac)$/.test(h.w) ? { last: { p: stats(c, defs[c.d]).p, n: (c.counters || {})['+1/+1'] || 0 } } : {}); out.push(x); if (!cast) again(rule, h, c, b, defs).forEach(by => out.push(Object.assign({}, x, { by })));
+    const key = c.i + ':' + t.n, same = x => x.i + ':' + x.n === key; if (t.once && (done.includes(key) || out.some(same) || (b.trig || []).some(same))) return; const q = t.text.match(/^if ([^,]+), /), yes = q ? met(q[1], c.c, b, defs, c) : null; if (yes === false) return; const rule = /^(die|leave|sac)$/.test(h.w) ? were : L, no = cast ? '' : never(rule, h, c, b, defs); if (no) return stopped.push([no, faceOf(defs[c.d], c).name]);
+    const x = Object.assign({ i: c.i, d: c.d, face: c.face || 0, seat: c.c, n: t.n }, h.to != null ? { to: h.to } : {}, h.c && h.c.i !== c.i ? { at: h.c.i } : {}, t.lent ? { ab: t } : {}, c.kind ? { kind: c.kind } : {}, yes ? { met: true } : {}, h.c && h.c.i === c.i && /^(die|leave|sac)$/.test(h.w) ? { last: { p: stats(c, defs[c.d]).p, n: (c.counters || {})['+1/+1'] || 0 } } : {}); out.push(x); if (!cast) again(rule, h, c, b, defs).forEach(by => out.push(Object.assign({}, x, { by })));
   };
   // cards that just left still see everything that left with them
   const here = new Map(); b.seats.forEach(x => x.battlefield.forEach(i => here.set(i, { c: b.cards[i] }))); a.seats.forEach(x => x.battlefield.forEach(i => { const o = a.cards[i], c = b.cards[i], h = o.att && b.cards[o.att]; if (!c || c.z !== 'battlefield') here.set(i, { c: o, gone: true }); else if (o.att && c.att !== o.att && (!h || h.z !== 'battlefield')) here.set(i, { c: Object.assign({}, c, { att: o.att }) }); }));
@@ -118,6 +121,6 @@ export const abilityOf = (x, defs) => x.ab || triggers(defs[x.d], x.face).find(y
 export const finished = (s, defs) => s.seats.flatMap((x, p) => (x.lost || (s.quiet && isHuman(x)) ? [] : x.battlefield)).map(i => s.cards[i]).filter(c => { if (!c.counters.lore || !SAGA(c, defs)) return false; const n = chapters(defs[c.d], c.face); return n > 0 && c.counters.lore >= n && !(s.trig || []).concat(s.hung || []).some(t => t.i === c.i); });
 /** What a waiting trigger does. simple: nothing to choose and nothing the app can't do itself. */
 export function outcome(x, defs, token, chosen) {
-  const t = abilityOf(x, defs); if (!t) return null; let text = chosen != null ? chosen : t.text; if (x.met) text = text.replace(/^if [^,]+, /, ''); if (x.to == null) text = text.replace(/\battacks that player\b/, 'attacks target player'); else text = text.replace(/\b(the )?defending player\b/g, 'that player'); if (x.at == null) text = text.replace(/%/g, 'that card');
+  const t = abilityOf(x, defs); if (!t) return null; let text = chosen != null ? chosen : t.text; if (x.met) text = text.replace(/^if [^,]+, /, ''); if (x.kind) text = text.replace(/ of (?:the chosen|that) type\b/g, ' of type ' + x.kind); if (x.to == null) text = text.replace(/\battacks that player\b/, 'attacks target player'); else text = text.replace(/\b(the )?defending player\b/g, 'that player'); if (x.at == null) text = text.replace(/%/g, 'that card');
   const r = parse(text, null, { ability: true, self: x.i, it: x.at, that: x.to, token }); if (x.last) r.fx.forEach(f => { if (f.count) f.count.last = x.last; }); return Object.assign({ t, r, text, simple: !t.may && !t.cost && !t.modes && !r.slots.length && !r.left.length && r.fx.length > 0 });
 }

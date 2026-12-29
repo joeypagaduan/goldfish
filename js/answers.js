@@ -10,7 +10,7 @@ const low = (text, name) => { let t = String(text || '').toLowerCase().replace(/
 export function halves(d) {
   if (d.faces) return d.faces.map(x => ({ type: x.type, cost: x.cost, text: low(x.text, x.name) }));
   const types = String(d.type || '').split(' // '); if (types.length < 2 && !/ \/\/ /.test(d.name || '')) return [{ type: d.type || '', cost: d.cost || '', text: low(d.text, d.name) }];
-  return String(d.text || '').split('\n\n').map((t, k) => { const [head, ...rest] = t.split('\n'); return { type: types[k] || types[0], cost: (head.match(/\{.*\}/) || [''])[0], text: low(rest.join('\n'), head.replace(/\s*\{.*$/, '')) }; });
+  return String(d.text || '').split(/\n\n+/).map((t, k) => { const [head, ...rest] = t.split('\n'); return { type: types[k] || types[0], cost: (head.match(/\{.*\}/) || [''])[0], text: low(rest.join('\n'), head.replace(/\s*\{.*$/, '')) }; });
 }
 
 /* ---------- mana ---------- */
@@ -86,11 +86,12 @@ export function answer(s, defs, p, top, fight) {
   if (top && /(^|\n|, )split second/.test(low(D(top).text))) return '';
   const flashy = says.some(t => /as though (it|they) had flash|(spells?|cards?)[^.]* ha(s|ve) flash/.test(t)), cheap = says.some(t => /costs? [^.]*less to cast/.test(t)), free = says.some(t => /without paying (its|their) mana cost/.test(t)), elsewhere = says.some(t => /you may (cast|play) [^.]*(from|top of|exiled)/.test(t));
   const chief = own.some(c => c.cmd);
-  const cast = (c, zone) => halves(D(c)).some(h => {
+  const cast = (c, zone) => halves(D(c)).some((h, k) => {
+    if (k && !D(c).faces && (c.adv || (/^[^/]*Creature/.test(D(c).type) && !/Adventure|Omen/.test(h.type)))) return false; // its adventure is over; the rest of it can still be cast
     if (/Land/.test(h.type) || !(/\bInstant\b/.test(h.type) || /^(?:[a-z ,]*, ?)?flash\b/m.test(h.text) || /cast ~[^.]* as though it had flash/.test(h.text) || flashy) || misses(D(c), h, top, defs)) return false;
     let cost = h.cost;
     if (zone === 'graveyard') { const again = h.text.match(/^(flashback|escape|harmonize|mayhem)\s*(?:\u2014\s*)?((?:\{[^}]+\})*)/m); if (again) { if (!again[2]) return true; cost = again[2]; } else if (!/^(jump-start|retrace)/m.test(h.text) && !/cast ~ from your graveyard/.test(h.text) && !elsewhere) return false; }
-    if (zone === 'exile') { const told = h.text.match(/^foretell\s*((?:\{[^}]+\})+)/m); if (told) cost = told[1]; else if (!elsewhere) return false; }
+    if (zone === 'exile') { const told = h.text.match(/^foretell\s*((?:\{[^}]+\})+)/m); if (told) cost = told[1]; else if (!elsewhere && !c.adv) return false; }
     if (free || /rather than pay|^evoke\s*\u2014/m.test(h.text) || (/without paying (its|~'s) mana cost/.test(h.text) && (chief || !/if you control a commander/.test(h.text)))) return true;
     const other = h.text.match(/^(?:evoke|surge|spectacle|prowl|cleave|miracle|sneak|warp|dash|emerge)\s*((?:\{[^}]+\})+)/m); if (other && pays(money, other[1])) return true;
     return !!(cost || D(c).cmc === 0) && pays(money, cost, zone === 'command' ? (S.tax[c.i] || 0) * 2 : 0, cheap || /costs? [^.]*less|^(convoke|delve|improvise|affinity|emerge)|, (convoke|delve|improvise)/m.test(h.text));

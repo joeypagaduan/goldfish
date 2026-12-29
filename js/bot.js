@@ -191,6 +191,7 @@ function answer(s, defs, p, x) {
 /** The next trigger this opponent has waiting, as an action. The same one happens at most eight times a turn, so nothing runs away. */
 function trigger(s, defs, p) {
   const x = (s.trig || []).find(y => y.seat === p && !(s.stack.length > y.sl)); if (!x) return null; const f = s.turn.fires || {}, t = abilityOf(x, defs), saga = !!t && (t.ev || []).some(e => e.w === 'lore'), tired = (f[x.i + ':' + x.n] || 0) >= 8 || (!saga && Object.values(f).reduce((a, b) => a + b, 0) > 80), fx = tired ? null : answer(s, defs, p, x);
+  if (t && t.unless) return { t: 'pass', seat: p, ks: [x.k] }; // they pay for it
   if (!fx && !saga) return { t: 'pass', seat: p, ks: [x.k] };
   return { t: 'fire', seat: p, k: x.k, key: 'f' + x.k, id: x.i, d2: x.d, face: x.face, fx: fx || [], once: !!t.once, left: fx ? [] : ['Chapter not played out: ' + t.text.replace(/~/g, 'this').replace(/\n/g, ' ')] };
 }

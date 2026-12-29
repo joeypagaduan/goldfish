@@ -8,7 +8,7 @@ import { botSeat, think, touches } from './bot.js';
 export const MAX = 5, FANS = 8; // players at a table, and people watching
 /** Stands in for a face-down card that isn't yours. */
 export const DOWN = { id: '~down', name: 'Face-down card', type: 'Creature', text: '', cost: '', p: '2', q: '2', cmc: 0 };
-const OWN = /^(draw|shuffle|mulligan|keep|arrange|mana|sortHand|handOrder|discard|fire|pass|await|out|cast|use|told)$/, TURN = /^(nextTurn|phase|attack|blocked|damage|endCombat)$/;
+const OWN = /^(draw|shuffle|mulligan|keep|arrange|mana|sortHand|handOrder|discard|fire|pass|await|out|cast|use|told|kind|found|rise)$/, TURN = /^(nextTurn|phase|attack|blocked|damage|endCombat)$/;
 const ANY = /^(move|mill|tap|untapAll|must|freeze|life|cmdDamage|seatCounter|tax|counter|mod|clearMod|flip|down|attach|detach|control|token|copy|hurt|sac|roll|block)$/;
 const clip = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const num = v => v == null || (typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e6);

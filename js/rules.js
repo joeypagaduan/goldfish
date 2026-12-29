@@ -1,5 +1,5 @@
 // Cards that change what other cards do: trigger again, don't trigger, lose their abilities, get new ones, or make more tokens and counters.
-import { reading, fits } from './read.js';
+import { reading, fits, ofKind } from './read.js';
 import { facts, faceOf } from './engine.js';
 import { ways } from './spells.js';
 import { keyed } from './keywords.js';
@@ -7,16 +7,18 @@ import { tokenOf } from './tokens.js';
 
 /** Who some words are about: { self, host, on, sub, mine, foe, other, many }, or null. "another goblin you control" is on: permanents, sub: goblin. */
 export function subject(t) {
-  t = t.trim(); let m; if (/^(~|this [a-z]+)$/.test(t)) return { self: true }; if (/^(equipped|enchanted) (creature|permanent|land|artifact)$/.test(t)) return { host: true };
+  t = t.trim(); let m; if (/ of the chosen type\b/.test(t)) { const o = subject(t.replace(/ of the chosen type\b/, '')); return o && Object.assign(o, { chosen: true }); }
+  if (/^(~|this [a-z]+)$/.test(t)) return { self: true }; if (/^(equipped|enchanted) (creature|permanent|land|artifact)$/.test(t)) return { host: true };
   if ((m = t.match(/^~ or (.+)$/))) { const o = subject(m[1]); return o && Object.assign(o, { self: true }); }
   const many = /^one or more /.test(t); t = t.replace(/^(one or more|an?|another|each|all) /, z => (/another/.test(z) ? 'other ' : '')); const other = /^other /.test(t); t = t.replace(/^other /, '');
   let on = reading(t), sub = ''; if (!on && (m = t.match(/^((?:nontoken |legendary |nonlegendary )*)([a-z]+?)s?( creatures?| permanents?)?((?: you control| an opponent controls| your opponents control)?(?: with .+)?)$/))) { sub = m[2]; on = reading((m[1].match(/non\w+ /g) || []).join('') + (/creature/.test(m[3] || '') ? 'creature' : 'permanent') + m[4]); if (/\blegendary/.test(m[1])) sub = sub === 'creature' || sub === 'permanent' ? 'legendary' : sub; }
   return on ? { on, sub, mine: !!on.mine, foe: !!on.foe, other, many } : null;
 }
+const NOT_KIND = /^(aura|equipment|vehicle|legendary|snow|basic|treasure|food|clue|blood|map|gold|saga|shrine|room|class|case|curse|spacecraft|background|forest|island|plains|swamp|mountain|town|gate|desert|cave|token|modified|colorless|multicolored)$/;
 /** Is c what e describes, seen from the card me? */
 export function suits(e, me, c, s, defs) {
   if (e.self && c.i === me.i) return true; if (e.host) return me.att === c.i; if (!e.on || (c.i === me.i && (e.other || e.self)) || (e.mine && c.c !== me.c) || (e.foe && c.c === me.c)) return false;
-  const f = facts(s, c, defs[c.d] || {}), w = f.type.toLowerCase(); return fits(e.on, f) && (!e.sub || (e.sub === 'historic' ? /legendary|artifact|saga/.test(w) : e.sub === 'colorless' ? !/[WUBRG]/.test(f.cost) : w.includes(e.sub) || (/ves$/.test(e.sub + 's') && w.includes(e.sub.replace(/ve$/, 'f')))));
+  const f = facts(s, c, defs[c.d] || {}), w = f.type.toLowerCase(); return fits(e.on, f) && (!e.chosen || (!!me.kind && ofKind(f, me.kind))) && (!e.sub || (e.sub === 'historic' ? /legendary|artifact|saga/.test(w) : e.sub === 'colorless' ? !/[WUBRG]/.test(f.cost) : w.includes(e.sub) || (f.every && !NOT_KIND.test(e.sub)) || (/ves$/.test(e.sub + 's') && w.includes(e.sub.replace(/ve$/, 'f')))));
 }
 const memo = new WeakMap();
 /** What a card's face changes: [{ k: 'again' | 'never' | 'mute' | 'give' | 'tokens' | 'counters', ... }]. */
