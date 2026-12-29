@@ -149,12 +149,12 @@ export function openRoom(R, send, changed, roll, later = soon) {
 
   /* ---------- what each player sees ---------- */
   /** p is -1 for people watching: they see a hand only when its player shows it to everyone, or lets watchers see it. */
-  const shown_ = (p, i) => glimpsed(glance, p, i) || (p >= 0 && !!R.g.todo && R.g.todo.p === p && (R.g.todo.ids || []).includes(i)); // the cards a spell is showing them
-  const sees = (p, q) => p === q || R.open.includes(q) || (p < 0 && !!R.seats[q].peek), secret = (c, p) => (c.z === 'library' && (R.g.shared ? !shown_(p, c.i) : c.o !== p)) || (c.z === 'hand' && !sees(p, c.o));
+  const shown_ = (p, i) => glimpsed(glance, p, i) || (p >= 0 && !!R.g.todo && R.g.todo.p === p && (R.g.todo.ids || []).includes(i)), asked_ = (p, i) => p >= 0 && !!R.g.todo && R.g.todo.p === p && (R.g.todo.ids || []).includes(i); // the cards a spell is showing them
+  const sees = (p, q) => p === q || R.open.includes(q) || (p < 0 && !!R.seats[q].peek), secret = (c, p) => (c.z === 'library' && (R.g.shared ? !shown_(p, c.i) : c.o !== p)) || (c.z === 'hand' && !sees(p, c.o) && !asked_(p, c.i));
   /** The game as one player may see it: no one else's hand, no library but their own, and no luck to look ahead at. */
   function view(p) {
     const g = R.g, cards = {}; Object.values(g.cards).forEach(c => { if (secret(c, p)) return; cards[c.i] = c.down && c.o !== p ? Object.assign({}, c, { d: DOWN.id, face: 0 }) : c; });
-    return Object.assign({}, g, { hung: (g.hung || []).map(h => Object.assign({}, h, { fx: h.fx.map(f => { const x = Object.assign({}, f); delete x.ids; return x; }) })), rng: 0, dead: [], todo: g.todo && g.todo.p !== p ? Object.assign({}, g.todo, { ids: undefined }) : g.todo, cards: cards, seats: g.seats.map((x, k) => (k === p && !g.shared ? x : Object.assign({}, x, k === p ? {} : { friend: true }, { knows: undefined, library: x.library.map(i => (g.shared && shown_(p, i) ? i : null)), hand: sees(p, k) ? x.hand : x.hand.map(() => null) }))) });
+    return Object.assign({}, g, { hung: (g.hung || []).map(h => Object.assign({}, h, { fx: h.fx.map(f => { const x = Object.assign({}, f); delete x.ids; return x; }) })), rng: 0, dead: [], bare: undefined, todo: g.todo && g.todo.p !== p ? Object.assign({}, g.todo, { ids: undefined, ok: undefined }) : g.todo, cards: cards, seats: g.seats.map((x, k) => (k === p && !g.shared ? x : Object.assign({}, x, k === p ? {} : { friend: true }, { knows: undefined, library: x.library.map(i => (g.shared && shown_(p, i) ? i : null)), hand: sees(p, k) ? x.hand : x.hand.map(i => (asked_(p, i) ? i : null)) }))) });
   }
   /** Sends everyone their view. was, acts: what just happened, for the animations. */
   function show(was, acts, tale) { if (R.g) { settle(); R.seats.forEach((x, p) => { if (on(p)) state(p, was, acts, null, tale); }); fans.forEach((f, t) => state(-1, was, acts, t, tale)); } changed(); lag = R.g && R.g.started && slow().length ? lag || Date.now() : 0; pilot(); }
@@ -190,9 +190,9 @@ export function openRoom(R, send, changed, roll, later = soon) {
   /* ---------- who is looking at hidden cards right now: everyone hears that it's happening, and never which cards ---------- */
   const eyes = new Map(), tellEyes = () => everyone({ k: 'doing', list: [...eyes].map(([t, d]) => Object.assign({ p: seatOf(t) }, d)).filter(d => d.p >= 0) }), noEyes = t => { if (t == null) { glance.clear(); seen_.clear(); } else if (glance.delete(t) && R.g && here.has(t) && seatOf(t) >= 0) state(seatOf(t)); if (t == null ? eyes.size : eyes.has(t)) { if (t == null) eyes.clear(); else eyes.delete(t); tellEyes(); } };
   function peeks(p, m) {
-    const t = R.seats[p].token; if (!m.what) return noEyes(t); if (!R.g || R.g.seats[p].lost || !/^(search|look|scry|surveil)$/.test(m.what) || !calmly('eyes ' + t)) return;
+    const t = R.seats[p].token; if (!m.what) return noEyes(t); if (m.todo && !(R.g && R.g.todo && R.g.todo.p === p)) return; if (!R.g || R.g.seats[p].lost || !/^(search|look|scry|surveil)$/.test(m.what) || !calmly('eyes ' + t)) return;
     const f = (R.g.seats[p].find || [])[0], n = Number.isInteger(m.n) ? Math.max(1, Math.min(m.n, R.g.seats[p].library.length)) : 1; eyes.set(t, Object.assign({ what: m.what, n: m.what === 'search' ? 0 : n }, m.what === 'search' && m.find && f ? { by: String(f.by) } : {})); tellEyes();
-    if (R.g.shared) { const l = m.what === 'search' ? true : new Set(R.g.seats[p].library.slice(0, n)); glance.set(t, l); seen_.set(t, l); state(p); }
+    if (R.g.shared && !m.todo) { const l = m.what === 'search' ? true : new Set(R.g.seats[p].library.slice(0, n)); glance.set(t, l); seen_.set(t, l); state(p); }
   }
 
   /** Anyone in the game, or watching it, may look at any player's deck list. */

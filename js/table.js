@@ -12,7 +12,8 @@ import { temper, driven, goaded } from './icons.js';
 import { answer, noBlocks, mostX } from './answers.js';
 import { ways, xOf, parse, aimed, auraOf, startsWith, abilities, legal, kicked, asksType, withType } from './spells.js';
 import { connect, aiming, source, endOf, pickTargets, choose, next as nextTarget, skipTargets, cancelAim, show as lightUp, askWay, askKick, askKind, askModes, askX, askShares } from './aim.js';
-import { script, usesOf, cycling, droppable, drawsNext, LANDS } from './pool.js';
+import { again as reuse } from './snack.js';
+import { script, usesOf, usesFx, cycling, droppable, drawsNext, LANDS } from './pool.js';
 import { triggers, outcome, abilityOf } from './triggers.js';
 import { tokenOf } from './tokens.js';
 import { showLists } from './decklists.js';
@@ -89,7 +90,7 @@ function frontOf(id) { const d = G && G.defs[id]; if (!d) return null; const x =
 const others_ = l => l.filter(x => st().seats[x.p] && (watching() || x.p !== me)), storied = l => stageTales(others_(l || []));
 export function lookers(l) { if (G && $('.table')) stageDoing(others_(l)); }
 /** Tells the table you're looking at hidden cards, or that you're done. Only that you are, never which. */
-function looking(what, n, find) { if (G && G.live && !watching()) G.link.send({ k: 'look', what: what, n: n, find: !!find }); }
+function looking(what, n, find, todo) { if (G && G.live && !watching()) G.link.send({ k: 'look', what: what, n: n, find: !!find, todo: !!todo }); }
 function tell(a, auto) {
   if (watching()) return false;
   if (!auto) chain = 0; const acts = [].concat(a), text = JSON.stringify(acts), defs = {}; Object.keys(G.defs).forEach(i => { if (!known.has(i) && text.includes(JSON.stringify(i))) { defs[i] = G.defs[i]; known.add(i); } });
@@ -244,7 +245,7 @@ function move(ids, to, extra) {
 /** Playing a card: lands are put down; spells are cast, and permanents resolve right away unless you use the stack for everything. */
 function play(i, face, hint) {
   const c = card(i), d = def(c), x = (d.faces || [])[face || 0] || d; if (aiming()) return; if (/^(exile|graveyard)$/.test(c.z)) closeModal(); // cast from the list of what's in there
-  const s = st(), seat = whose(c), land = () => act({ t: 'move', ids: [i], to: 'battlefield', face: face, seat: seat }), all = ways(d, face), l = c.adv ? all.slice(0, 1) : all.filter(w => !!w.copy === (c.z === 'battlefield')); // after its adventure, only the rest of the card is left
+  const s = st(), seat = whose(c), way = shared() && c.z === 'graveyard' ? reuse(d) : null, land = () => act({ t: 'move', ids: [i], to: 'battlefield', face: face, seat: seat }), all = ways(d, face), l = c.adv ? all.slice(0, 1) : all.filter(w => !!w.copy === (c.z === 'battlefield')); // after its adventure, only the rest of the card is left
   if (rowOf(x) === 2 && l.length < 2) return land();
   askWay(x.name.split(' // ')[0], l, w => (rowOf(x) === 2 && !w.half ? land() : askKick(w.half == null ? x.name.split(' // ')[0] : faceOf(d, w).name, w.text, kick => {
     const y = w.half == null ? x : faceOf(d, w), name = y.name, dug = c.z === 'library', more = Object.assign(w.half == null ? {} : { half: w.half }, w.copy ? { copy: true } : {}, kick ? { kick } : {}), go = extra => { cast(i, y, Object.assign({ t: 'cast', id: i, face: face, seat: seat }, more, extra)); if (dug && !modalOpen()) toast('That came from your library.', 'Shuffle', () => act({ t: 'shuffle', seat: seat })); }, tax = c.z === 'command' ? (s.seats[seat].tax[i] || 0) * 2 : 0;
@@ -255,11 +256,21 @@ function play(i, face, hint) {
     });
     const type = then => (asksType(w.text) ? askKind(name, kindsIn(st(), seat, G.defs), k => then(withType(w.text, k.toLowerCase()))) : then(w.text));
     type(said => askModes(name, kicked(said, kick), text => X(text)((v, q) => {
-      const r = shared() ? script(d, parse(text, v, { token: tokenBy(d) })) : parse(text, v, { token: tokenBy(d) }), base = Object.assign({ fx: [], left: r.left }, v != null ? { x: v } : {}, q && q.life ? { life: v } : {});
-      settleTargets(i, seat, name, r, hint, (fx, aims) => go(!fx || (!r.fx.length && !aims.length) ? (v != null ? { x: v } : {}) : Object.assign(base, { fx: fx, aims: aims })));
+      const r = shared() ? script(d, parse(text, v, { token: tokenBy(d) }), { text, dug: !!way, token: tokenBy(d) }) : parse(text, v, { token: tokenBy(d) }), base = Object.assign({ fx: [], left: r.left }, v != null ? { x: v } : {}, q && q.life ? { life: v } : {}), way_ = way || {}, crew_ = creaturesOf(seat);
+      if (way_.sac && !crew_.length) return toast(name + ': you need a creature to sacrifice.'); if (s.seats[seat].hand.filter(z => z !== i).length < (way_.toss || 0) + (r.more || 0)) return toast(name + ': you don\u2019t have enough cards to discard.');
+      const paid = extra => askGive(name, 'Discard', s.seats[seat].hand.filter(z => z !== i), (way_.toss || 0) + (r.more || 0), toss => askGive(name, 'Sacrifice', crew_, way_.sac || 0, sac => go(toss.length || sac.length ? Object.assign({ costs: { toss, sac } }, extra) : extra)));
+      settleTargets(i, seat, name, r, hint, (fx, aims) => paid(!fx || (!r.fx.length && !aims.length) ? (v != null ? { x: v } : {}) : Object.assign(base, { fx: fx, aims: aims })));
     })));
   })));
 }
+/** Cards given up to pay for a spell. Goes straight on when there's nothing to give, or nothing to choose between. */
+function askGive(name, verb, l, n, then) {
+  if (!n) return then([]); if (l.length === n) return then(l.slice()); const got = [], what_ = verb === 'Discard' ? (n === 1 ? 'a card' : n + ' cards') : n === 1 ? 'a creature' : n + ' creatures';
+  const m = modal('<h2>' + esc(name) + ': ' + verb.toLowerCase() + ' ' + what_ + '</h2><p class="soft">This is part of what it costs.</p><div class="grid" data-nomenu></div><div class="row"><button class="go" data-do="ok">Cast it</button><button data-do="close">Cancel</button></div>', { ok: () => { closeModal(); then(got); } });
+  const draw = () => { $('.grid', m).replaceChildren(...l.map(i => { const at = got.indexOf(i); return pick_(i, at >= 0, () => { if (at >= 0) got.splice(at, 1); else { if (got.length >= n) got.pop(); got.push(i); } draw(); }, at < 0 ? '' : verb); })); $('.go', m).disabled = got.length !== n; }; draw();
+}
+/** A card to click in a dialog, with a word under it. */
+function pick_(i, on, click, mark) { const w = document.createElement('div'), e = cardEl(i, true); w.className = 'look'; delete e.dataset.i; e.title = f(card(i)).name; e.onmouseenter = () => preview(i); if (click) { e.tabIndex = 0; e.onclick = click; e.onkeydown = ev => { if (ev.key === 'Enter') click(); }; } e.classList.toggle('sel', !!on); w.append(e); w.insertAdjacentHTML('beforeend', '<span class="spot">' + esc(mark || '') + '</span>'); return w; }
 /* ---------- choices a card asks for once something has happened ---------- */
 let chT = 0; const later = new Set();
 /** The next thing to choose: whether a commander goes back to the command zone, cards to find in your library, or the creature type of a card that just entered. */
@@ -269,25 +280,38 @@ function choosing() {
   const o = $('.dlg [data-todo]'); if (o && !(st().todo && String(st().todo.k) === o.dataset.todo)) closeModal();
   const h = $('.dlg [data-home]'); if (h && !(card(h.dataset.home) || {}).back) closeModal();
   if (!$('.table') || watching() || reveal || !choice()) return; if (modalOpen() || aiming() || showing() || drag || !$('#menu').hidden) { chT = setTimeout(choosing, 300); return; }
-  const c = choice(); if (c.z) goHome(c.p, c.z); else if (c.t) { focus(c.p); if (c.t.ids) lift('look', c.t.ids.length, false, () => decide(c.t)); else decide(c.t); } else if (c.q) lift('search', 0, true, () => search(c.p, c.q)); else typeOf_(c.i, () => later.add(c.i));
+  const c = choice(); if (c.z) goHome(c.p, c.z); else if (c.t) { focus(c.p); if (/^(order|tell|sift)$/.test(c.t.what)) { looking(c.t.what !== 'sift' ? 'look' : c.t.to === 'bottom' ? 'scry' : 'surveil', c.t.ids.length, false, true); decide(c.t); } else decide(c.t); } else if (c.q) lift('search', 0, true, () => search(c.p, c.q)); else typeOf_(c.i, () => later.add(c.i));
 }
 /** The choice in the middle of a spell or ability of a shared deck: s.todo. */
 function decide(t) {
   if (!st().todo || st().todo.k !== t.k || modalOpen()) return; const from = t.i && card(t.i), name = from ? f(from).name : faceOf(G.defs[t.d] || NONE, { face: t.face }).name || 'A card', hand = my().hand.filter(i => card(i)), next = drawsNext(st()), who = next === me ? 'You draw' : st().seats[next].name + ' draws', cards_ = n => (n === 1 ? 'a card' : n + ' cards');
-  const send = a => { closeModal(); act(Object.assign({ t: 'decide', k: t.k, seat: t.p }, a)); }, pic = (i, on, click, mark) => { const w = document.createElement('div'), e = cardEl(i, true); w.className = 'look'; delete e.dataset.i; e.title = f(card(i)).name; e.onmouseenter = () => preview(i); if (click) { e.tabIndex = 0; e.onclick = click; e.onkeydown = ev => { if (ev.key === 'Enter') click(); }; } e.classList.toggle('sel', !!on); w.append(e); w.insertAdjacentHTML('beforeend', '<span class="spot">' + esc(mark || '') + '</span>'); return w; };
+  const send = a => { closeModal(); act(Object.assign({ t: 'decide', k: t.k, seat: t.p }, a)); }, pic = pick_;
   const open = (title, text, body, does, close) => { const m = modal('<h2 data-todo="' + t.k + '">' + esc(name) + ': ' + title + '</h2><p class="soft">' + esc(text) + '</p>' + body, does, { stay: true, onclose: close }); sound('alert'); return m; }, grid = '<div class="grid" data-nomenu></div>', done = '<div class="row"><button class="go" data-do="ok">Done</button></div>';
+  if (t.what === 'sift') { // scry or surveil: which cards leave, and the order of those that stay
+    const low = t.to === 'bottom', n = t.ids.length, ids = t.ids.slice(), off = new Set(), spots = ['On top', '2nd from the top', '3rd from the top'], stay = () => ids.filter(i => !off.has(i)), swap = (i, d) => { const l = stay(), k = l.indexOf(i), j = l[k + d]; if (!j) return; const a = ids.indexOf(i), b = ids.indexOf(j); [ids[a], ids[b]] = [ids[b], ids[a]]; draw(); };
+    const m = open((low ? 'scry ' : 'surveil ') + n, 'Click a card to ' + (low ? 'put it on the bottom' : 'put it into the graveyard') + '. ' + (n > 1 ? 'Use the arrows to order the rest. ' : '') + who + ' next.', grid + done, { l: b => swap(b.dataset.i, -1), r: b => swap(b.dataset.i, 1), ok: () => send({ ids: stay(), off: ids.filter(i => off.has(i)) }) }, () => looking(''));
+    const draw = () => $('.grid', m).replaceChildren(...stay().concat(ids.filter(i => off.has(i))).map(i => { const k = stay().indexOf(i), gone = off.has(i), w = pic(i, gone, () => { if (gone) off.delete(i); else off.add(i); draw(); }, gone ? (low ? 'Bottom of the library' : 'Graveyard') : spots[k]); if (n > 1) w.insertAdjacentHTML('beforeend', '<div class="row"><button data-do="l" data-i="' + i + '" aria-label="Move left"' + (k > 0 ? '' : ' disabled') + '>←</button><button data-do="r" data-i="' + i + '" aria-label="Move right"' + (!gone && stay()[k + 1] ? '' : ' disabled') + '>→</button></div>'); return w; })); return draw();
+  }
+  if (t.what === 'wake') {
+    const got = t.ids.slice().sort((a, b) => (/Add \{.\}\{/.test(def(card(b)).text) ? 1 : 0) - (/Add \{.\}\{/.test(def(card(a)).text) ? 1 : 0)).slice(0, t.n), m = open('untap up to ' + t.n + ' lands', 'Click a land to choose it or leave it.', grid + done, { ok: () => send({ ids: got }) });
+    const draw = () => $('.grid', m).replaceChildren(...t.ids.map(i => { const at = got.indexOf(i); return pic(i, at >= 0, () => { if (at >= 0) got.splice(at, 1); else { if (got.length >= t.n) got.shift(); got.push(i); } draw(); }, at < 0 ? '' : 'Untap'); })); return draw();
+  }
+  if (t.what === 'home') { const m = open('return a land to your hand', 'Click the land to take back.', grid, {}); $('.grid', m).append(...t.ids.map(i => pic(i, false, () => send({ ids: [i] }), card(i).tapped ? 'Tapped' : ''))); return; }
+  if (t.what === 'pluck' || t.what === 'peek') { // their hand, with what may be taken from it
+    const ok = t.ok || [], m = open((you(t.foe) ? 'your' : st().seats[t.foe].name + '’s') + ' hand', ok.length ? 'Choose an instant or sorcery for them to discard.' : t.what === 'pluck' ? 'There is no instant or sorcery to discard.' : 'This is what’s left of it.', grid + (ok.length ? '' : done), { ok: () => send({ ids: [] }) }); $('.grid', m).append(...t.ids.filter(i => card(i)).map(i => pic(i, false, ok.includes(i) ? () => send({ ids: [i] }) : null, ok.includes(i) ? 'Discard' : ''))); return;
+  }
   if (t.ids) { // the top cards, to put in order
     const ids = t.ids.slice(), spots = t.what === 'tell' ? ['Your hand', 'Top of the library', 'Bottom of the library'] : ['On top', '2nd from the top', '3rd from the top'], swap = (k, d) => { if (ids[k + d]) { [ids[k], ids[k + d]] = [ids[k + d], ids[k]]; draw(); } };
     const m = open(t.what === 'tell' ? 'one to hand, one on top, one on the bottom' : 'put them back in any order', 'Use the arrows to swap cards. ' + who + ' next.', grid + done, { l: b => swap(+b.dataset.k, -1), r: b => swap(+b.dataset.k, 1), ok: () => send({ ids }) }, () => looking(''));
     const draw = () => $('.grid', m).replaceChildren(...ids.map((i, k) => { const w = pic(i, false, null, spots[k]); w.insertAdjacentHTML('beforeend', '<div class="row"><button data-do="l" data-k="' + k + '" aria-label="Move left"' + (k ? '' : ' disabled') + '>←</button><button data-do="r" data-k="' + k + '" aria-label="Move right"' + (ids[k + 1] ? '' : ' disabled') + '>→</button></div>'); return w; })); return draw();
   }
   if (t.what === 'back' || t.what === 'toss') {
-    const got = [], back = t.what === 'back', m = open(back ? 'put ' + cards_(t.n) + ' on top' : 'discard ' + cards_(t.n), back ? 'Click them in order: the first one ends up on top. ' + who + ' next.' : 'You didn’t attack this turn.', grid + done, { ok: () => send({ ids: got }) });
+    const got = [], back = t.what === 'back', m = open(back ? 'put ' + cards_(t.n) + ' on top' : 'discard ' + cards_(t.n), back ? 'Click them in order: the first one ends up on top. ' + who + ' next.' : name === 'Chart a Course' ? 'You didn’t attack this turn.' : t.n === 1 ? 'Click the card to discard.' : 'Click the cards to discard.', grid + done, { ok: () => send({ ids: got }) });
     const draw = () => { $('.grid', m).replaceChildren(...hand.map(i => { const at = got.indexOf(i); return pic(i, at >= 0, () => { if (at >= 0) got.splice(at, 1); else { if (got.length >= t.n) got.pop(); got.push(i); } draw(); }, at < 0 ? '' : back ? (at ? '2nd from the top' : 'On top') : 'Discard'); })); $('.go', m).disabled = got.length !== t.n; }; return draw();
   }
   if (t.what === 'name') {
-    const n = new Map(); Object.values(st().cards).concat(Object.values(G.defs).map(d => ({ d: d.id }))).forEach(c => { const d = G.defs[c.d]; if (d && !/Token/.test(d.type) && !n.has(d.name)) n.set(d.name, d); }); const l = [...n.values()].sort((a, b) => a.name.localeCompare(b.name));
-    open('name a card', 'The top card is milled. If it has that name, you draw two cards, and otherwise one.', '<div class="named">' + l.map(d => '<button data-do="nm" data-def="' + esc(d.id) + '">' + esc(d.name) + '</button>').join('') + '</div>', { nm: b => send({ name: G.defs[b.dataset.def].name }) }); return;
+    const n = new Map(); Object.values(st().cards).concat(Object.values(G.defs).map(d => ({ d: d.id }))).forEach(c => { const d = G.defs[c.d]; if (d && !/Token/.test(d.type) && !(t.foe != null && /\bLand\b/.test(d.type)) && !n.has(d.name)) n.set(d.name, d); }); const l = [...n.values()].sort((a, b) => a.name.localeCompare(b.name));
+    open('name a ' + (t.foe != null ? 'nonland ' : '') + 'card', t.foe != null ? (you(t.foe) ? 'You show your hand and discard' : st().seats[t.foe].name + ' shows their hand and discards') + ' every card with that name.' : 'The top card is milled. If it has that name, you draw two cards, and otherwise one.', '<div class="named">' + l.map(d => '<button data-do="nm" data-def="' + esc(d.id) + '">' + esc(d.name) + '</button>').join('') + '</div>', { nm: b => send({ name: G.defs[b.dataset.def].name }) }); return;
   }
   if (t.what === 'drop') {
     const l = hand.filter(i => droppable(def(card(i)))), hosts = st().seats.flatMap(x => x.battlefield).filter(i => isCreature(card(i), def(card(i)))); let aura = null;
@@ -299,8 +323,8 @@ function decide(t) {
     const draw = () => { $('.from', m).innerHTML = t.words.map(x => '<button data-do="fr" data-v="' + x + '" aria-pressed="' + (x === w) + '">' + x + '</button>').join(''); $('.to', m).innerHTML = LANDS.filter(x => x !== w).map(x => '<button data-do="to" data-v="' + x + '">' + x + '</button>').join(''); }; draw();
   }
 }
-/** Uses an ability of one of Dandân's lands: the app does all of it except paying the mana. */
-const useLand = i => { const c = card(i), u = usesOf(def(c)); act({ t: 'use', id: i, seat: c.c, fx: u.fx.map(x => Object.assign({ to: c.c }, x)), aims: [], left: [], tap: true, sac: true }); };
+/** Uses an ability of a shared deck's land, or a Clue: the app does all of it except paying the mana. */
+const useLand = i => { const c = card(i), u = usesOf(def(c)); act({ t: 'use', id: i, seat: c.c, fx: usesFx(u, c.c, st()), aims: [], left: [], tap: !!u.tap, sac: !!u.sac }); };
 /** A commander went to the graveyard or exile: its owner says whether it goes to the command zone. The question waits for an answer. */
 function goHome(p, i) {
   const c = card(i), name = f(c).name, tax = (st().seats[p].tax[i] || 0) * 2, where = c.z === 'exile' ? 'exile' : 'the graveyard', act_ = a => { closeModal(); if ((card(i) || {}).back) act(Object.assign({ ids: [i], seat: p }, a)); }; sound('alert');
@@ -808,12 +832,12 @@ function cardMenu(i, x, y) {
   if (!st().started || aiming()) return; const cr = ids.filter(q => card(q).z === 'battlefield' && isCreature(card(q), def(card(q))));
   menu(x, y, [
     bf && isHuman(st().seats[c.c]) && ['Target\u2026', 'Q', () => abilityMenu(i)],
-    shared() && bf && !c.down && !c.tapped && isHuman(st().seats[c.c]) && usesOf(d) && [(usesOf(d).cost ? usesOf(d).cost.replace(/[{}]/g, '') + ', sacrifice: ' : 'Sacrifice: ') + usesOf(d).says, '', () => useLand(i)],
+    shared() && bf && !c.down && !(c.tapped && usesOf(d) && usesOf(d).tap) && isHuman(st().seats[c.c]) && usesOf(d) && [cap([usesOf(d).cost.replace(/[{}]/g, ''), usesOf(d).sac ? 'sacrifice' : 'tap'].filter(Boolean).join(', ')) + ': ' + usesOf(d).says, '', () => useLand(i)],
     shared() && c.z === 'hand' && cycling(d) && ['Cycle (' + cycling(d).replace(/[{}]/g, '') + ')', '', () => act({ t: 'cycle', id: i, seat: c.o })],
     bf && ['Sacrifice', '', () => act({ t: 'sac', ids: ids, seat: c.c })],
     bf && isHuman(st().seats[c.c]) && !c.down && triggers(d, c.face).length > 0 && ['Trigger' + (triggers(d, c.face).length > 1 ? '\u2026' : ''), '', () => byHand(i)],
     bf && [c.tapped ? 'Untap' + n : 'Tap' + n, 'T', () => act({ t: 'tap', ids: ids, val: !c.tapped, seat: s })],
-    !bf && c.z !== 'stack' && [rowOf(f(c)) === 2 ? 'Play' : 'Cast', '', () => play(i)],
+    !bf && c.z !== 'stack' && [rowOf(f(c)) === 2 ? 'Play' : shared() && c.z === 'graveyard' && reuse(d) ? reuse(d).how + ' (' + [reuse(d).cost.replace(/[{}]/g, ''), reuse(d).toss && 'discard a card', reuse(d).sac && 'sacrifice a creature'].filter(Boolean).join(', ') + ')' : 'Cast', '', () => play(i)],
     !bf && c.z !== 'stack' && d.faces && ['Play ' + d.faces[1].name, '', () => play(i, 1)],
     !bf && c.z !== 'stack' && isPermanent(f(c)) && ['Put onto the battlefield' + n, 'B', () => move(ids, 'battlefield')],
     !bf && c.z !== 'stack' && ['Put onto the battlefield tapped' + n, '', () => move(ids, 'battlefield', { tapped: true })],

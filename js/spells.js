@@ -187,6 +187,7 @@ export function aimed(s, p, r, picks, shares) {
   const out = [], seatOf = w => (/^p\d/.test(w) ? +w.slice(1) : s.cards[w] ? s.cards[w].c : null);
   r.fx.forEach(f0 => {
     const f = Object.assign({}, f0), at = f.at, w = f.who; delete f.at; delete f.who; const cp = f.count && f.count.power != null ? (picks[f.count.power] || [])[0] : null; if (f.count && f.count.power != null) { if (!cp) return; f.count = Object.assign({}, f.count, { of: cp }); }
+    if (f.bulk != null) { f.ids = (picks[f.bulk] || []).slice(); delete f.bulk; } // every card chosen, in one step
     if (f.pl != null) { const q = (picks[f.pl] || [])[0]; delete f.pl; if (!q || !/^p\d/.test(q)) return; f.to = +q.slice(1); }
     if (at != null) return (picks[at] || []).forEach((q, j) => { const g = Object.assign({}, f), pl = /^p\d/.test(q); if (g.split) { g.n = shares ? shares[j] : 0; delete g.split; } if (pl) { if (g.k !== 'dmg') return; g.k = 'drain'; g.dmg = true; g.to = +q.slice(1); } else g.tgt = q; out.push(g); });
     if (!w || w.foes) return out.push(f); if (w.seat != null) return out.push(Object.assign(f, { to: w.seat })); if (w.all) return s.seats.forEach((x, k) => { if (!x.lost) out.push(Object.assign({}, f, { to: k })); });

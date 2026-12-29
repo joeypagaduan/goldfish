@@ -5,7 +5,8 @@ import { read, fits, playable, effects } from './read.js';
 import { abilityOf, outcome } from './triggers.js';
 import { aimed, legal } from './spells.js';
 import { tokenOf } from './tokens.js';
-import { ours, choose, mainMove, react as poolReact, reply, rescue, meddle, want } from './pool.js';
+import { ours, choose, mainMove, react as poolReact, reply, rescue, meddle } from './pool.js';
+import { chaff } from './snack.js';
 
 /** An opponent's seat for newGame. deck: { name, commanders, main, cards }. */
 export function botSeat(deck, aggro, inter, commander) {
@@ -89,7 +90,7 @@ function ready(s, defs, p, src, list, o) {
 }
 /** The cards an opponent would miss least from its hand. */
 function spare(s, defs, p, n, not) {
-  if (s.shared) return pile(s, p, 'hand').filter(c => c.i !== not).sort((a, b) => want(s, defs, p, a) - want(s, defs, p, b)).slice(0, n).map(c => c.i); const lands = pile(s, p, 'battlefield').filter(c => isLand(c, defs[c.d] || NONE)).length;
+  if (s.shared) return chaff(s, defs, p).filter(c => c.i !== not).slice(0, n).map(c => c.i); const lands = pile(s, p, 'battlefield').filter(c => isLand(c, defs[c.d] || NONE)).length;
   return pile(s, p, 'hand').filter(c => c.i !== not).map(c => { const d = defs[c.d] || NONE; return { i: c.i, v: !playable(d) ? 0 : isLand(c, d) ? (lands < 5 ? 9 : 1) : 3 + Math.min(d.cmc || 0, lands + 1) }; }).sort((a, b) => a.v - b.v).slice(0, n).map(x => x.i);
 }
 const tgtOf = fx => (fx.find(f => f.tgt && f.k !== 'raise') || {}).tgt;
@@ -200,7 +201,7 @@ function trigger(s, defs, p) {
 /* ---------- a turn ---------- */
 function landDrop(s, defs, p) {
   const got = new Set(pile(s, p, 'battlefield').flatMap(c => [...((know(c, defs).mana || {}).colors || '')])), bf = pile(s, p, 'battlefield').filter(c => know(c, defs).land).length, need = pile(s, p, 'hand').concat(pile(s, p, 'command')).flatMap(c => know(c, defs).cost.match(/[WUBRG]/g) || []);
-  let best = null; pile(s, p, 'hand').forEach(c => { const d = defs[c.d] || NONE, back = !read(d).land && !!d.faces && read(d, 1).land, r = back ? read(d, 1) : read(d); if (!r.land || (back && bf > 4)) return; const v = [...((r.mana || {}).colors || (r.fetch ? 'WUBRG' : ''))].filter(z => !got.has(z) && need.includes(z)).length * 3 + (r.tapped ? (bf < 2 || bf > 5 ? 1 : -1) : 1) - (back ? 6 : 0); if (!best || v > best.v) best = { v: v, act: { t: 'move', seat: p, ids: [c.i], to: 'battlefield', land: true, tapped: r.tapped, face: back ? 1 : 0 } }; });
+  let best = null; pile(s, p, 'hand').forEach(c => { const d = defs[c.d] || NONE, back = !read(d).land && !!d.faces && read(d, 1).land, r = back ? read(d, 1) : read(d); if (!r.land || (back && bf > 4) || (!bf && d.name === 'Dimir Aqueduct')) return; const v = [...((r.mana || {}).colors || (r.fetch ? 'WUBRG' : ''))].filter(z => !got.has(z) && need.includes(z)).length * 3 + (r.tapped ? (bf < 2 || bf > 5 ? 1 : -1) : 1) - (back ? 6 : 0); if (!best || v > best.v) best = { v: v, act: { t: 'move', seat: p, ids: [c.i], to: 'battlefield', land: true, tapped: r.tapped, face: back ? 1 : 0 } }; });
   return best && best.act;
 }
 function mainPlay(s, defs, p) {
