@@ -2,6 +2,7 @@
 // People watching (fans) get the same news with every hand hidden, unless its player shows it.
 // No screen or network code. Messages come in through handle(), and go out through send(token, message).
 // Computer opponents play from here too: bot.js decides, and pilot() does it after a pause.
+import { tidySleeve } from './backs.js';
 import { newGame, reduce, nextUp } from './engine.js';
 import { choose } from './pool.js';
 import { botSeat, think, touches } from './bot.js';
@@ -158,6 +159,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
   }
   /** Sends everyone their view. was, acts: what just happened, for the animations. */
   function show(was, acts, tale) { if (R.g) { settle(); R.seats.forEach((x, p) => { if (on(p)) state(p, was, acts, null, tale); }); fans.forEach((f, t) => state(-1, was, acts, t, tale)); } changed(); lag = R.g && R.g.started && slow().length ? lag || Date.now() : 0; pilot(); }
+  let dressed = 1; // goes up when someone changes their sleeves, so everyone is told once
   function state(p, was, acts, token, tale) {
     const x = p < 0 ? { token: token } : R.seats[p], s = view(p), a = current(), fresh = !told.has(x.token), deck_ = p < 0 ? null : deckAt(x); if (fresh) told.set(x.token, new Set()); const has = told.get(x.token), defs = {};
     const text = JSON.stringify(s), want = fresh && deck_ ? Object.keys(deck_.cards).concat(DOWN.id) : []; (function walk(v) { if (typeof v === 'string') { if (!has.has(v) && R.defs[v]) want.push(v); } else if (v && typeof v === 'object') Object.values(v).forEach(walk); })({ c: s.cards, t: s.trig, h: s.hung, s: s.seats, x: (tale || []).map(y => y.parts.map(q => q.d)) });
@@ -167,7 +169,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
     const seen = (acts || []).map(y => { const o = {}; ['t', 'seat', 'id', 'ids', 'sides', 'd', 'down', 'val'].forEach(k => { if (y[k] != null && !(y.t === 'arrange' && k === 'ids')) o[k] = y[k]; }); if (/^(handOrder|sortHand|keep)$/.test(y.t)) { delete o.id; delete o.ids; } if (Array.isArray(o.ids)) o.ids = o.ids.filter(i => s.cards[i]); if (o.id && !s.cards[o.id] && !(was && was.cards[o.id] && !secret(was.cards[o.id], p))) delete o.id; return o; });
     let top = past.length - 1; while (top >= 0 && past[top].sys) top--;
     send(x.token, Object.assign({ k: 'state', game: R.game, state: JSON.parse(text), defs: defs, mats: R.seats.map(y => y.mat), acts: seen, tales: tale || [], from: from, gone: gone,
-      live: { me: p, game: R.game, watch: p < 0, host: p === 0, code: R.code, on: R.seats.map((y, k) => near(k)), what: a ? a.what : '', key: a ? a.key : '', by: a ? a.by : null, need: a ? a.who.filter(q => !R.oks.includes(q)) : [], slow: R.g.started ? busyNow() : [], hold: R.hold, open: R.open, over: !!R.done, undo: p >= 0 && top >= 0 && past[top].p === p, alive: playing().length } }, fresh ? { toks: deck_ ? deck_.tokens : [] } : {}));
+      live: { me: p, game: R.game, watch: p < 0, host: p === 0, code: R.code, on: R.seats.map((y, k) => near(k)), what: a ? a.what : '', key: a ? a.key : '', by: a ? a.by : null, need: a ? a.who.filter(q => !R.oks.includes(q)) : [], slow: R.g.started ? busyNow() : [], hold: R.hold, open: R.open, over: !!R.done, undo: p >= 0 && top >= 0 && past[top].p === p, alive: playing().length } }, fresh ? { toks: deck_ ? deck_.tokens : [] } : {}, dressed === has.slv ? {} : { sleeves: R.seats.map(y => tidySleeve(y.sleeve)) })); has.slv = dressed;
   }
   function lobby() { const w = [...fans.values()].map(f => ({ name: f.name, photo: f.photo })), l = R.seats.map((x, p) => ({ name: x.name, photo: x.photo || '', on: near(p), busy: !!x.busy && near(p), bot: x.bot || null, deck: x.deck && { id: x.deck.id, name: x.deck.name, n: x.deck.main.length + x.deck.commanders.length, cmd: x.deck.commanders.map(i => x.deck.cards[i].name), img: ((x.deck.cards[x.deck.commanders[0]] || {}).img || '') } })); const tell = (t, p) => send(t, { k: 'room', ask: R.ask ? seatOf(R.ask) : null, code: R.code, me: p, fmt: R.fmt, life: R.life, max: R.max, list: R.list, lock: R.lock, fans: w, seats: l, going: !!R.g }); R.seats.forEach((x, p) => { if (on(p)) tell(x.token, p); }); fans.forEach((f, t) => tell(t, -1)); changed(); }
 
@@ -264,7 +266,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
       force: () => { const a = current(); if (!a || (a.by !== p && !(sim(a.by) && (!a.who.includes(p) || R.oks.includes(p)))) || m.key !== a.key) return; if (R.hold !== p) R.hold = null; R.oks = a.who.slice(); R.g = Object.assign({}, R.g, { trig: (R.g.trig || []).filter(t => t.seat === p || sim(t.seat)) }); show(); progress(); },
       skip: () => { if (!R.g || !R.g.started || near(R.g.turn.seat) || R.g.seats[p].lost) return; const q = R.g.turn.seat; R.ending = false; for (let k = 0; R.g.stack.length && k < 40; k++) if (!apply([{ t: 'resolve', seat: q }], p, true)) break; if (R.g.combat) apply([{ t: 'endCombat', seat: q }], p, true); apply([turnTo()], p, true); progress(); },
       show: () => { if (!R.g) return; const was = R.open; R.open = R.open.filter(q => q !== p).concat(m.on ? p : []); if (was.length !== R.open.length) { R.g = structuredClone(R.g); R.g.log.push({ n: R.g.turn.n, p: p, m: 1, text: m.on ? 'Is showing their hand to everyone' : 'Hid their hand again' }); show(); } },
-      prefs: () => { const was = !!x.peek; x.prefs = { stopAtUpkeep: !!m.stopAtUpkeep, manualDraw: !!m.manualDraw }; x.peek = !!m.peek; x.every = !!m.every; if ([0, 1, 2].includes(m.pace)) x.pace = m.pace; if (R.g && x.peek !== was) show(); else changed(); }, mat: () => { x.mat = clip(m.n, 20); if (R.g) show(); else lobby(); },
+      prefs: () => { const was = !!x.peek; x.prefs = { stopAtUpkeep: !!m.stopAtUpkeep, manualDraw: !!m.manualDraw }; x.peek = !!m.peek; x.every = !!m.every; if ([0, 1, 2].includes(m.pace)) x.pace = m.pace; if (R.g && x.peek !== was) show(); else changed(); }, sleeve: () => { const y = tidySleeve(m); if (JSON.stringify(y) === JSON.stringify(tidySleeve(x.sleeve))) return; x.sleeve = y; dressed++; if (R.g) show(); else changed(); }, mat: () => { x.mat = clip(m.n, 20); if (R.g) show(); else lobby(); },
       // choosing another deck, so the host knows to wait
       busy: () => { if (R.g || !!x.busy === !!m.on) return; x.busy = !!m.on; lobby(); },
       deck: () => { if (R.g) return no(p, 'The game has started, so decks can\u2019t change until the next one.'); const d = m.deck && deckOf(m.deck); if (m.deck && !d) return no(p, 'That deck is empty or couldn\u2019t be read.'); x.deck = d; x.busy = false; lobby(); },

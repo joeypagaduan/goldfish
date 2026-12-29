@@ -111,7 +111,7 @@ function heard(m) {
   if (m.k === 'state') {
     Object.assign(L.defs, m.defs); if (m.toks) L.toks = m.toks;
     if (L.G && L.game === m.game && $('.table')) return receive(m); L.game = m.game; const toks = []; if (m.live.me >= 0) toks[m.live.me] = L.toks || []; closeModal(); if ($('.table') && !L.G) { putAway(); if (!$('#coach')) toast('Your table is starting. Your practice game is saved.'); }
-    L.G = { state: m.state, defs: L.defs, toks: toks, mats: m.mats, info: L.info, live: m.live, link: { send: m2 => !!L && L.send(m2), leave: leave } }; document.title = 'Goldfish'; openTable(L.G, () => leave('pause')); return;
+    L.G = { state: m.state, defs: L.defs, toks: toks, mats: m.mats, sleeves: m.sleeves || [], info: L.info, live: m.live, link: { send: m2 => !!L && L.send(m2), leave: leave } }; document.title = 'Goldfish'; openTable(L.G, () => leave('pause')); return;
   }
   if (m.k === 'no') return toast(m.text); if (m.k === 'bye') { const code = L.code, L_in = !!L.info; if (!m.stay && !L.watch) keep(null); stop().then(async () => { await home('tables'); modal('<h2>' + (L_in ? 'You left the table' : 'Couldn\u2019t join') + '</h2><p>' + esc(m.text) + (m.watch ? ' You can watch it instead.' : '') + '</p><div class="row">' + (m.watch ? '<button class="go" data-do="see">Watch</button><button data-do="close">No thanks</button>' : '<button class="go" data-do="close">OK</button>') + '</div>', { see: () => { closeModal(); watchAt(code); } }); }); }
 }

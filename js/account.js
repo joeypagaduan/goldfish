@@ -4,7 +4,7 @@ import * as D from './decks.js';
 import { reloadOpts } from './settings.js';
 import { FIREBASE } from './config.js';
 
-const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck', 'gf_fav', 'gf_folders', 'gf_hands', 'gf_toured', 'gf_read'], PER_PERSON = KEYS.concat('gf_live', 'gf_photo', 'gf_livebot');
+const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck', 'gf_fav', 'gf_folders', 'gf_hands', 'gf_toured', 'gf_read', 'gf_sleeve'], PER_PERSON = KEYS.concat('gf_live', 'gf_photo', 'gf_livebot');
 let app = null, A = null, S = null, auth = null, db = null, prof = null, kept = '', index = null; // prof: what's stored online about you; null until it has been read
 /** Who's signed in: { uid, name, email }, or null. */
 export let me = null;
@@ -48,7 +48,9 @@ async function refresh() {
   if (p.prefs && !kept) { try { Object.entries(JSON.parse(p.prefs)).forEach(([k, v]) => { if (KEYS.includes(k)) { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } }); } catch (e) { /* not readable: this browser's settings stay */ } kept = prefs(); reloadOpts(); }
   learned({ name: prof.name, photo: prof.photo }); await swap();
 }
-const prefs = () => JSON.stringify(Object.fromEntries(KEYS.map(k => [k, localStorage.getItem(k)])));
+const pack = l => JSON.stringify(Object.fromEntries(l.map(k => [k, localStorage.getItem(k)])));
+/** The rules allow 100,000 characters. A sleeve that no longer fits stays in this browser, so everything else is still saved. */
+const prefs = () => { const t = pack(KEYS); return t.length < 99000 ? t : pack(KEYS.filter(k => k !== 'gf_sleeve')); };
 /** Settings are saved online a little after they change. */
 async function keepPrefs() { if (!me || !prof) return; const now = prefs(); if (now === kept) return; await S.setDoc(at(), { prefs: now }, { merge: true }); kept = now; }
 if (typeof document !== 'undefined') { setInterval(() => keepPrefs().catch(() => {}), 15000); document.addEventListener('visibilitychange', () => { if (document.hidden) keepPrefs().catch(() => {}); }); }

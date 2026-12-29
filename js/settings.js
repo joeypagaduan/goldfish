@@ -1,4 +1,5 @@
 // Settings: game options, what the app does, sharing it, and about it.
+import { sleevePage, sleeveDo } from './sleeves.js';
 import { $, esc, toast, modal, closeModal } from './ui.js';
 import { play, setVolume } from './sound.js';
 import { TUNES, setMusic, sample } from './music.js';
@@ -60,6 +61,7 @@ const FEATURES = [
   ['Practice opening hands', 'Draw hand after hand, and keep or mulligan. Goldfish counts your lands and how often you keep, next to the real odds.'],
   ['A tutorial', 'A short practice game that points out how everything works. Take it again any time, in Settings.'],
   ['Counters and titles', 'Poison, energy, experience and rad counters, the Ring, the monarch and the initiative are icons beside each player\u2019s life: click to add, or use the minus. The monarch draws at the end of their turn and loses the crown to combat damage by itself, rad counters mill, and the Ring does what it does. Make tokens can hand tokens and counters to any player, or to every opponent at once.'],
+  ['Sleeves', 'Put your own sleeves on your cards: the art of any Magic card, a picture of your own, or a plain color. Move and zoom it until it fits. Everyone at the table sees them.'],
   ['Lands tap themselves', 'Cast a spell and the app taps for it, keeping the lands that leave the rest of your hand the most options. Floating mana and lands you tapped yourself go first, nothing is sacrificed, and it asks before using a land that hurts you. Undo takes it all back, and Options turns it off.'],
   ['Lands that enter tapped', 'Lands come in tapped or untapped by what\u2019s on the table, and other cards that change it count too. Paying life or showing a card for one is your choice.'],
   ['One deck for everyone', 'Play Dand\u00e2n and other shared decks: everyone draws from the same library and uses the same graveyard, against friends or the computer. Every card of the Dand\u00e2n and Sneaky Snacker decks works by itself, for you and for the computer.'],
@@ -119,6 +121,7 @@ const FAQ = [
 ];
 const PAGES = {
   Options: () => '<label>Triggers on your cards<select id="trig">' + ['Off', 'Ask me about each one', 'Do the simple ones for me'].map((n, k) => '<option value="' + k + '"' + (k === opt.trig ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label><label>Opponent speed<select id="pace">' + ['Slow', 'Normal', 'Fast'].map((n, k) => '<option value="' + k + '"' + (k === opt.pace ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label><label>Show played cards big<select id="show">' + ['Off', 'Spells only', 'Spells and lands'].map((n, k) => '<option value="' + k + '"' + (k === opt.show ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label><label>Enlarge the card I point at<select id="zoom">' + ['Off', 'While I hold Z', 'Always'].map((n, k) => '<option value="' + k + '"' + (k === opt.zoom ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' + TICKS.map(([k, n, why]) => '<label class="tick opt"><input type="checkbox" data-opt="' + k + '"' + (opt[k] ? ' checked' : '') + '><span>' + n + '<small>' + why + '</small></span></label>').join(''),
+  Sleeves: () => sleevePage(),
   Sound: () => mixer() + '<p class="soft">Main turns everything up or down. FX is cards, combat and dice. Background is the music. Voices is your friends, in voice chat. Use the switches to turn FX or music off.</p><h3>Microphone and speakers</h3>' + deviceBox() + '<label class="tick opt"><input type="checkbox" data-opt="bgLive"' + (opt.bgLive ? ' checked' : '') + '><span>Music when playing with friends<small>Off to start with, so you can hear each other.</small></span></label><label>Music at the table<select id="tune"><option value="mix">A mix of all three</option>' + Object.entries(TUNES).filter(x => x[1].scene === 'table').map(([k, t]) => '<option value="' + k + '"' + (k === opt.tune ? ' selected' : '') + '>' + t.name + ' (' + t.era + ')</option>').join('') + '</select></label>',
   Features: () => '<dl>' + FEATURES.map(([n, t]) => '<dt>' + n + '</dt><dd>' + t + '</dd>').join('') + '</dl>',
   FAQ: () => '<div class="faq">' + FAQ.map(([q, a]) => '<details><summary>' + q + '</summary><p>' + a + '</p></details>').join('') + '</div>',
@@ -128,18 +131,20 @@ const PAGES = {
 /** One page of settings, for the home screen. */
 export const settingsPage = n => PAGES[n]();
 /** What the buttons and choices on those pages do. root holds the page. */
-export const pageDo = root => ({
+export const pageDo = root => Object.assign(sleeveDo(() => { if (root.classList.contains('settings')) openSettings(again_, 'Sleeves'); else { const s = $('.page', root); if (s) s.innerHTML = '<h2>Sleeves</h2>' + PAGES.Sleeves(); } }), {
   copy: async () => { try { await navigator.clipboard.writeText(APP_URL); } catch (e) { $('#url', root).select(); if (!document.execCommand('copy')) return toast('Couldn\u2019t copy. Select the link and copy it.'); } toast('Link copied'); },
   send: () => navigator.share({ title: 'Goldfish', text: 'Playtest your Magic decks against opponents that play back.', url: APP_URL }).catch(e => { if (e.name !== 'AbortError') toast('Couldn\u2019t share. Copy the link instead.'); }),
 });
 /** Keeps a changed option. False when t isn't one. */
 export function optionChanged(t) { if (t.dataset.vol) { keepOpts(); if (!/^(bg|talk)$/.test(t.dataset.vol)) play('life'); return true; } if (t.dataset.switch) { opt[switchOf(t.dataset.switch)] = t.checked; if (t.checked) opt.hush = false; keepOpts(); showVolumes(); if (t.checked && t.dataset.switch === 'fx') play('life'); return true; } if (t.id === 'tune') opt.tune = t.value; else if (/^(pace|zoom|show|trig)$/.test(t.id)) opt[t.id] = +t.value; else if (t.dataset.opt) opt[t.dataset.opt] = t.checked; else return false; keepOpts(); if (t.dataset.opt === 'bgLive') showVolumes(); if (t.id === 'tune' && !opt.hush) sample(opt.tune); return true; }
 /** Opens settings over a game. changed() runs after an option changes. */
+let again_ = null;
 export function openSettings(changed, page) {
+  again_ = changed;
   const go = n => { m.querySelectorAll('[data-page]').forEach(b => { if (b.dataset.page === n) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); const s = $('.page', m); s.innerHTML = '<h2>' + n + '</h2>' + PAGES[n](); s.scrollTop = 0; };
   const m = modal('<nav aria-label="Settings">' + Object.keys(PAGES).map(n => '<button class="plain" data-do="page" data-page="' + n + '">' + n + '</button>').join('') + '<button data-do="close">Done</button></nav><section class="page"></section>', {
     page: b => go(b.dataset.page),
-    copy: () => pageDo(m).copy(), send: () => pageDo(m).send(),
+    copy: () => pageDo(m).copy(), send: () => pageDo(m).send(), slno: () => pageDo(m).slno(), slcol: b => pageDo(m).slcol(b), slart: () => pageDo(m).slart(), slup: () => pageDo(m).slup(),
   });
   m.classList.add('settings'); m.setAttribute('aria-label', 'Settings'); go(page || 'Options'); $('[aria-current]', m).focus();
   m.onfocusin = e => { if (e.target.id === 'url') e.target.select(); };

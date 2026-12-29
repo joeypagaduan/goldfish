@@ -149,3 +149,7 @@ test('no game starts until someone clicks Start game and the host confirms', () 
 test('one player can open a table and play alone', () => {
   const o = table(['Ana']), g = () => o.R.g; assert.ok(g().started); assert.equal(g().seats.length, 1); assert.equal(o.R.done, null, 'being alone isn\u2019t winning'); const i = cast(o, 0, 'abear'); assert.equal(g().cards[i].z, 'battlefield', 'nobody else to wait for'); const n = g().turn.n; o.act(0, { t: 'nextTurn' }); assert.equal(g().turn.n, n + 1); assert.equal(g().turn.seat, 0); assert.match(o.room.join('t9', 'Dee'), /already started/); assert.equal(o.room.watch('w', 'Wes'), -1); assert.equal(o.box.host.over, undefined); o.say(0, { k: 'lobby' }); assert.equal(g(), null); assert.equal(o.room.join('t9', 'Dee'), 1);
 });
+test('sleeves reach everyone once, and only safe ones', () => {
+  const o = table(['Ana', 'Bob']), sent = () => o.out.filter(([t, m]) => m.sleeves).length, n = sent(); o.say(1, { k: 'sleeve', v: '#a62a2a', by: 'me' }); assert.deepEqual(o.box.host.state.sleeves.map(x => x.v), ['', '#a62a2a']); assert.equal(sent(), n + 2); o.say(1, { k: 'sleeve', v: '#a62a2a', by: 'me' }); o.act(0, { t: 'life', seat: 0, d: -1 }); assert.equal(sent(), n + 2);
+  o.say(1, { k: 'sleeve', v: 'url(https://example.com/x)' }); assert.equal(o.R.seats[1].sleeve.v, ''); assert.equal(o.see(0).sleeves[1].v, ''); o.say(0, { k: 'sleeve', v: 'data:image/jpeg;base64,/9j/' }); o.room.watch('w1', 'Fay', {}); assert.equal(o.box.w1.state.sleeves[0].v, 'data:image/jpeg;base64,/9j/');
+});
