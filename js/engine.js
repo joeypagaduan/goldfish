@@ -351,7 +351,7 @@ export const facts = (s, c, def) => { const f = face(def || {}, c), x = stats(c,
 export function wiped(s, p, fx, defs) {
   return s.seats.flatMap(x => x.battlefield).map(i => s.cards[i]).filter(c => (!fx.on.foe || c.c !== p) && fits(fx.on, facts(s, c, defs[c.d])) && (fx.by === 'dmg' || fx.by === 'shrink' ? isCreature(c, defs[c.d]) && stats(c, defs[c.d]).q - (c.dmg || 0) <= fx.n : true) && (fx.by === 'exile' || fx.by === 'bounce' || fx.by === 'shrink' || !sturdy(c, defs)));
 }
-function pay(s, a) { (a.tap || []).forEach(i => { if (s.cards[i]) s.cards[i].tapped = true; }); (a.use || []).forEach(i => { if (s.cards[i]) perish(s, s.cards[i], null, true); }); }
+function pay(s, a) { const p = a.seat != null ? a.seat : s.turn.seat, m = s.seats[p].mana; (a.tap || []).forEach(i => { const c = s.cards[i]; if (c && c.z === 'battlefield' && c.c === p) c.tapped = true; }); Object.entries(a.mana || {}).forEach(([k, n]) => { if (m[k]) { m[k] -= n; if (!(m[k] > 0)) delete m[k]; } }); if (a.hurt > 0) { s.seats[p].life -= a.hurt; log(s, p, 'Took ' + a.hurt + ' from tapping lands (life ' + s.seats[p].life + ')'); } (a.use || []).forEach(i => { if (s.cards[i]) perish(s, s.cards[i], null, true); }); }
 /** Something a player has to do by hand; the table shows it to them. */
 function ask(s, p, text) { log(s, p, text); s.log[s.log.length - 1].seq = s.nextId++; }
 /** One effect of a card. bot.js picks targets for opponents; spells.js reads what a player's card does. */

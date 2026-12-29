@@ -12,7 +12,7 @@ Playtest Magic decks from Archidekt in a browser. Made for a computer screen. Pl
 
 The app doesn't enforce Magic's rules. In combat it reads power, toughness and printed keywords (flying, trample and so on) and works out the damage, which you can change. When you cast a spell or use an ability, it asks for modes, X and targets, and does the effects whose wording it fully understands. Anything else it lists for you to do by hand.
 
-Your own cards go further: kicker, adventures and omens, squad, offspring, echo, encore, unearth, eternalize, chosen creature types, and library searches. The app keeps track of what was chosen, but paying is up to you, and lasting bonuses such as "creatures you control get +1/+1" still have to be added by hand.
+Your own cards go further: kicker, adventures and omens, squad, offspring, echo, encore, unearth, eternalize, chosen creature types, and library searches. The app keeps track of what was chosen, but paying for anything other than spells is up to you, and lasting bonuses such as "creatures you control get +1/+1" still have to be added by hand.
 
 Opponents read common card wordings: mana, removal, counterspells, board wipes, card draw, ramp, tokens, +1/+1 counters, auras, equipment, planeswalkers, and triggers on entering, attacking, casting and each turn. Text they don't recognize is ignored, and spells they can't read at all stay in their hand. They judge your cards by size, cost and amount of text.
 
@@ -29,6 +29,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/keywords.js` keywords that are really triggers, such as myriad, mobilize, squad and echo
 - `js/rules.js` cards that double or stop triggers, give abilities, or multiply tokens and counters
 - `js/lands.js` whether something enters tapped: its own text, the board, and other cards that change it
+- `js/tap.js` which lands to tap for a spell: it tries the ways to pay and keeps the one that leaves the most castable. Costs it can't be sure of (convoke, "costs less" with conditions) are left to the player
 - `js/marks.js` counters and titles players have (poison, rad, the Ring, monarch and so on): icons and words. What they do is in `js/engine.js`
 - `js/tokens.js` finds the token a card describes, or makes one
 - `js/dice.js` counters drawn as dice, and thrown dice and coins

@@ -24,6 +24,7 @@ import { setScene, duck } from './music.js';
 import { tales } from './tale.js';
 import { stageAt, stageOff, stageTales, stageDoing, stageMoved } from './stage.js';
 import { shown as shownFor } from './lands.js';
+import { payment } from './tap.js';
 import { MARKS, RING, icon, markName, held as holding, giving, bearer } from './marks.js';
 import { snapshot, glide, fly, deal, pop, riffle, bump, dragGhost, spotlight, showing } from './motion.js';
 
@@ -143,7 +144,7 @@ function liveNote(auto) {
 }
 /* ---------- doing things ---------- */
 /** auto: an opponent's move. Undo goes back to your own last decision, not through each of theirs. */
-function act(a, auto) { actAt = Date.now();
+function act(a, auto) { actAt = Date.now(); if (!auto) noteTaps([].concat(a));
   if (G.live) return tell(a, auto);
   // answering a trigger with a card of yours: the trigger waits, with its target chosen, until you're done
   if (!auto && coming && coming.ask && coming.act.t === 'fire' && /^(cast|use)$/.test([].concat(a)[0].t)) a = [Object.assign({}, coming.act, { t: 'hang', all: true })].concat(a);
@@ -250,7 +251,7 @@ function play(i, face, hint) {
   const s = st(), seat = whose(c), way = shared() && c.z === 'graveyard' ? reuse(d) : null, land = () => act({ t: 'move', ids: [i], to: 'battlefield', face: face, seat: seat }), all = ways(d, face), l = c.adv ? all.slice(0, 1) : all.filter(w => !!w.copy === (c.z === 'battlefield')); // after its adventure, only the rest of the card is left
   if (rowOf(x) === 2 && l.length < 2) return land();
   askWay(x.name.split(' // ')[0], l, w => (rowOf(x) === 2 && !w.half ? land() : askKick(w.half == null ? x.name.split(' // ')[0] : faceOf(d, w).name, w.text, kick => {
-    const y = w.half == null ? x : faceOf(d, w), name = y.name, dug = c.z === 'library', more = Object.assign(w.half == null ? {} : { half: w.half }, w.copy ? { copy: true } : {}, kick ? { kick } : {}), go = extra => { cast(i, y, Object.assign({ t: 'cast', id: i, face: face, seat: seat }, more, extra)); if (dug && !modalOpen()) toast('That came from your library.', 'Shuffle', () => act({ t: 'shuffle', seat: seat })); }, tax = c.z === 'command' ? (s.seats[seat].tax[i] || 0) * 2 : 0;
+    const y = w.half == null ? x : faceOf(d, w), name = y.name, dug = c.z === 'library', more = Object.assign(w.half == null ? {} : { half: w.half }, w.copy ? { copy: true } : {}, kick ? { kick } : {}), go = extra => { cast(i, y, Object.assign({ t: 'cast', id: i, face: face, seat: seat }, more, extra), { cost: w.cost, text: w.text }); if (dug && !modalOpen()) toast('That came from your library.', 'Shuffle', () => act({ t: 'shuffle', seat: seat })); }, tax = c.z === 'command' ? (s.seats[seat].tax[i] || 0) * 2 : 0;
     const X = text => { const q = xOf(w.cost, text); return then => askX(name, q, q && q.per ? mostX(s, G.defs, seat, w.cost, tax, q.per) : 0, v => then(v, q)); };
     if (isPermanent(y)) return X(w.text)(v => {
       const count = startsWith(w, v, y, { kick, count: q => tally(st(), seat, q, G.defs, null) }), au = auraOf(w), base = Object.assign(v != null ? { x: v } : {}, count ? { enter: { count: count } } : {}); if (!au) return go(base);
@@ -423,7 +424,19 @@ function arrows() {
   s.stack.forEach(i => { const c = card(i); if (s.todo && s.todo.i === i) return; add(els[i], c.c, aimsOf(c)); }); if (coming && coming.ask) add($('.stack.ask .card'), coming.who, bot(coming.act.fx)); if (G.live && G.live.what === 'trig' && hungTop()) { const x = hungTop(); add($('.stack.ask .card'), x.seat, (x.aims || []).length ? aimsOf(x) : bot(x.fx)); } if (flash && Date.now() < flash.until) add(els[flash.src], flash.seat, flash.aims.map(x => (x.p != null ? 'p' + x.p : x.i))); return out;
 }
 const aimsOf = c => (c.aims ? c.aims.map(x => (x.p != null ? 'p' + x.p : x.i)) : (c.fx || []).flatMap(x => (x.tgt && x.k !== 'raise' ? [x.tgt] : x.to != null ? ['p' + x.to] : [])).concat(c.tgt || []).filter((x, k, l) => l.indexOf(x) === k));
-function cast(i, x, cast) {
+/** Lands you've tapped yourself since your last spell: they pay for the next one first. */
+let tapped_ = { n: 0, ids: new Set() };
+const handy = () => { const k = st().clock; if (tapped_.n !== k || tapped_.G !== G) tapped_ = { n: k, G, ids: new Set() }; return tapped_.ids; };
+const noteTaps = l => l.forEach(a => { if (a.t === 'use') return handy().clear(); if (a.t === 'tap') (a.ids || []).forEach(j => { const c = card(j); if (!c || c.c !== me) return; if (c.tapped) handy().delete(j); else handy().add(j); }); });
+/** Taps lands for a spell, unless you'd rather do that yourself or it isn't clear what it costs. */
+function payFor_(i, way, a, then) {
+  const c = card(i); if (!opt.autotap || !c || G.lesson || !/^(hand|command)$/.test(c.z) || a.copy) return then(a); const seat = a.seat, r = payment(st(), seat, i, way, a, G.defs, handy()), go = b => { handy().clear(); then(b); };
+  if (r.odd || r.short) { const some = handy().size || Object.keys(st().seats[seat].mana).length; if (!some) toast(r.odd ? 'This one\u2019s cost can change, so tap lands for it yourself.' : 'You don\u2019t seem to have the mana for this, so nothing was tapped.'); return go(a); }
+  const b = Object.assign({}, a, r.tap.length ? { tap: r.tap } : {}, Object.keys(r.mana).length ? { mana: r.mana } : {}); if (!r.hurt) return go(b);
+  const m = modal('<h2>Take ' + r.hurt + ' damage for mana?</h2><p class="soft">' + esc(f(c).name) + ' can only be paid for by using ' + esc(r.tap.concat([...handy()]).map(j => card(j)).filter(z => z && /damage to you/.test(f(z).text || '')).map(z => f(z).name).join(', ') || 'a land that hurts you') + ' for colored mana.</p><div class="row"><button class="go" data-do="ok" autofocus>Take ' + r.hurt + ' damage</button><button data-do="self">Cast it, I\u2019ll tap myself</button><button class="plain" data-do="close">Don\u2019t cast it</button></div>', { ok: () => { closeModal(); go(Object.assign(b, { hurt: r.hurt })); }, self: () => { closeModal(); go(a); } }); return m;
+}
+function cast(i, x, cast, way) { payFor_(i, way || { cost: x.cost, text: x.text }, cast, a => castNow(i, x, a)); }
+function castNow(i, x, cast) {
   const c = card(i); if (!c) return;
   // a permanent goes straight onto the battlefield, unless an opponent has an answer to it
   const quick = !G.live && !opt.stackAll && !(shared() && st().seats.some((q, p) => p !== c.o && isHuman(q) && !q.lost)) && isPermanent(x) && !counterFor(reduce(st(), cast, G.defs), G.defs, i);
