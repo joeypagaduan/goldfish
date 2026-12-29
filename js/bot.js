@@ -190,7 +190,7 @@ function answer(s, defs, p, x) {
 }
 /** The next trigger this opponent has waiting, as an action. The same one happens at most eight times a turn, so nothing runs away. */
 function trigger(s, defs, p) {
-  const x = (s.trig || []).find(y => y.seat === p); if (!x) return null; const f = s.turn.fires || {}, t = abilityOf(x, defs), saga = !!t && (t.ev || []).some(e => e.w === 'lore'), tired = (f[x.i + ':' + x.n] || 0) >= 8 || (!saga && Object.values(f).reduce((a, b) => a + b, 0) > 80), fx = tired ? null : answer(s, defs, p, x);
+  const x = (s.trig || []).find(y => y.seat === p && !(s.stack.length > y.sl)); if (!x) return null; const f = s.turn.fires || {}, t = abilityOf(x, defs), saga = !!t && (t.ev || []).some(e => e.w === 'lore'), tired = (f[x.i + ':' + x.n] || 0) >= 8 || (!saga && Object.values(f).reduce((a, b) => a + b, 0) > 80), fx = tired ? null : answer(s, defs, p, x);
   if (!fx && !saga) return { t: 'pass', seat: p, ks: [x.k] };
   return { t: 'fire', seat: p, k: x.k, key: 'f' + x.k, id: x.i, d2: x.d, face: x.face, fx: fx || [], once: !!t.once, left: fx ? [] : ['Chapter not played out: ' + t.text.replace(/~/g, 'this').replace(/\n/g, ' ')] };
 }
@@ -239,7 +239,7 @@ function mainPlay(s, defs, p) {
   return null;
 }
 /** Would these effects touch a player, so they should be asked first? */
-function touches(s, defs, p, list) {
+export function touches(s, defs, p, list) {
   const human = k => isHuman(s.seats[k]) && !s.seats[k].lost;
   return list.some(f => (f.k === 'wipe' ? wiped(s, p, f, defs).some(c => human(c.c)) : f.tgt ? s.cards[f.tgt] && f.k !== 'raise' && human(s.cards[f.tgt].c) : /^(edict|discard)$/.test(f.k) || (f.k === 'drain' && f.n > 2) ? (f.to != null ? human(f.to) : s.seats.some((x, k) => human(k))) : false));
 }
@@ -261,6 +261,8 @@ export function think(s, defs, o) {
   const say = (p, act, ms) => ({ who: p, act: act, ms: ms });
   // a commander that was destroyed or exiled by a player goes back where it belongs
   const lost = Object.values(s.cards).find(c => c.cmd && s.seats[c.o].bot && (c.z === 'graveyard' || c.z === 'exile')); if (lost) return say(lost.o, { t: 'move', seat: lost.o, ids: [lost.i], to: 'command' }, 300);
+  // a trigger someone is responding to: it happens once the stack is back where it was
+  const h = (s.hung || []).slice(-1)[0]; if (h && s.stack.length <= h.sl) return Object.assign(say(h.seat, { t: 'land', seat: h.seat, key: 'h' + h.k, id: h.i, d2: h.d, face: h.face, fx: h.fx }, 900), { ask: describe(s, defs, h.fx) });
   for (const p of bots) { const a = trigger(s, defs, p); if (a) return Object.assign(say(p, a, 900), a.fx && touches(s, defs, p, a.fx) ? { ask: describe(s, defs, a.fx) } : {}); }
   if (s.stack.length) {
     const c = s.cards[s.stack[s.stack.length - 1]];

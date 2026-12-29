@@ -251,3 +251,7 @@ body:has(#aimbar) #trg { display: none; }
 .tab-stats table { width: 100%; border-collapse: collapse; font-size: 14.500px; font-variant-numeric: tabular-nums; } .tab-stats th { text-align: left; font-weight: 600; } .tab-stats thead th { color: var(--soft); font-size: 13px; font-weight: 500; padding-bottom: 6px; } .tab-stats :is(td, thead th:not(:first-child)) { text-align: right; padding-left: 14px; white-space: nowrap; } .tab-stats tbody :is(td, th) { padding-top: 8px; padding-bottom: 8px; border-top: 1px solid var(--edge); } .tab-stats small { display: block; color: var(--soft); font-weight: 400; font-size: 13px; }
 .past { list-style: none; margin: 0; padding: 0; } .past li { display: flex; align-items: center; gap: 16px; padding: 11px 0; border-top: 1px solid var(--edge); } .past li > div { flex: 1; min-width: 0; font-weight: 600; } .past li > b { width: 44px; } .past .win { color: #7be08f; } .past .loss { color: var(--soft); } .past .soft { text-align: right; font-size: 13px; }
 @media (max-width: 860px) { .tiles { grid-template-columns: 1fr 1fr; } .grid2 { grid-template-columns: 1fr; } .tables li, .mecard { flex-wrap: wrap; } }
+
+/* a computer opponent in the lobby */
+.opprow.one { grid-template-columns: 1fr; min-width: min(440px, 80vw); } .opprow.one select { width: 100%; } .seat .temper { margin-right: 8px; vertical-align: middle; } .stack.ask p em { font-style: normal; color: var(--soft); }
+.stack.ask { background: #0b1417f2; box-shadow: 0 10px 34px #0009; }

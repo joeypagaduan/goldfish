@@ -2,7 +2,7 @@
 import { $, esc, toast, modal, modalOpen, modalStays, closeModal, menu, closeMenu, avatar } from './ui.js';
 import { logAndChat, chatNow, chatDown } from './chat.js';
 import { newGame, reduce, drawWaiting, combatResult, isHuman, isCreature, has, canBlock, orders, forced, canAttack, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent } from './engine.js';
-import { think, counterFor, weakest } from './bot.js';
+import { think, counterFor, weakest, touches, concerns, describe } from './bot.js';
 import { searchCards } from './cards.js';
 import { setKv } from './decks.js';
 import { micOf, voiceBox } from './voice.js';
@@ -11,7 +11,7 @@ import { temper, driven, goaded } from './icons.js';
 import { answer, noBlocks, mostX } from './answers.js';
 import { ways, xOf, parse, aimed, auraOf, startsWith, abilities, legal } from './spells.js';
 import { connect, aiming, source, endOf, pickTargets, choose, next as nextTarget, skipTargets, cancelAim, show as lightUp, askWay, askModes, askX, askShares } from './aim.js';
-import { triggers, outcome } from './triggers.js';
+import { triggers, outcome, abilityOf } from './triggers.js';
 import { tokenOf } from './tokens.js';
 import { counterDie, throwDie, throwFirst } from './dice.js';
 import { cues, play as sound } from './sound.js';
@@ -78,21 +78,29 @@ const okay = () => { myKey = ''; if (G.live.key && G.live.need.includes(me)) say
 const asked_ = () => !!G.live && !watching() && !!G.live.key && G.live.need.includes(me);
 /** After every change in a live game: say yes for you when there's nothing you could do, or make sure you see the question. */
 function planLive() {
-  const L = G.live, s = st(); coming = null; ending = false; clearTimeout(okT); clearTimeout(slowT); mood(); const p = JSON.stringify({ k: 'prefs', stopAtUpkeep: !!opt.stopAtUpkeep, manualDraw: !!opt.manualDraw, peek: !!opt.peek }); if (p !== sent && say(JSON.parse(p))) sent = p;
+  const L = G.live, s = st(); coming = null; ending = false; clearTimeout(okT); clearTimeout(slowT); mood(); const p = JSON.stringify({ k: 'prefs', stopAtUpkeep: !!opt.stopAtUpkeep, manualDraw: !!opt.manualDraw, peek: !!opt.peek, every: !!opt.every, pace: opt.pace }); if (p !== sent && say(JSON.parse(p))) sent = p;
   if (since.key !== L.key) { since = { key: L.key, at: Date.now() }; } why = ''; let auto = 0;
   if (asked_()) {
     const top = s.stack.length ? card(s.stack[s.stack.length - 1]) : null; if (L.what !== 'end' || opt.ends) why = answer(s, G.defs, me, L.what === 'stack' ? top : null, L.what === 'fight');
-    if (myKey !== L.key && !why && (L.what === 'end' || (opt.auto && (L.what === 'stack' || noBlocks(s, G.defs))))) auto = L.what === 'end' ? 60 : [2.6, 1.7, .6][opt.pace] * (L.what === 'fight' ? 1300 : 900);
+    if (why && opt.mine && s.seats[L.by].bot && (L.what === 'stack' ? !concerns(s, G.defs, top) : L.what === 'trig' ? !touches(s, G.defs, L.by, hungTop().fx) : L.what === 'fight' && !s.combat.atk.some(a => you(a.to)))) why = ''; // computer opponents busy with each other
+    if (myKey !== L.key && !why && (L.what === 'end' || (opt.auto && (/^(stack|trig)$/.test(L.what) || noBlocks(s, G.defs))))) auto = L.what === 'end' ? 60 : [2.6, 1.7, .6][opt.pace] * ({ fight: 1300, trig: 700 }[L.what] || 900);
     if (auto && L.hold == null) okT = setTimeout(function go() { if (!$('.table') || !asked_()) return; if (L.what !== 'end' && (showing() || aiming() || drag || modalOpen())) { okT = setTimeout(go, 300); return; } okay(); }, auto);
     else if (!auto && asked !== L.key) { calm = Date.now() + 450; sound('alert', 350); } if (!auto) asked = L.key;
-  } else if (L.key && you(L.by) && L.need.length) slowT = setTimeout(() => { if ($('.table') && !aiming()) { fight(); fit(); planLive(); } }, Math.max(400, 15500 - (Date.now() - since.at)));
+  } else if (L.key && mayPush() && L.need.length) slowT = setTimeout(() => { if ($('.table') && !aiming()) { fight(); fit(); planLive(); } }, Math.max(400, 15500 - (Date.now() - since.at)));
   liveNote(auto);
 }
-const slowly = () => you(G.live.by) && G.live.need.concat(G.live.slow).length > 0 && Date.now() - since.at > 15000;
+/** Whose place it is to stop waiting: the player it's about, or anyone who has answered a computer opponent. */
+const mayPush = () => !watching() && G.live.by != null && (you(G.live.by) || (!!st().seats[G.live.by].bot && !G.live.need.includes(me) && !st().seats[me].lost));
+const hungTop = () => (st().hung || []).slice(-1)[0], slowly = () => mayPush() && G.live.need.concat(G.live.slow).length > 0 && Date.now() - since.at > 15000;
 /** Who the table is waiting for, on the panel it's about. */
 function liveNote(auto) {
   document.querySelectorAll('.note').forEach(x => x.remove()); const L = G.live, old = $('.stack.ask'); if (old) old.remove(); const me_ = asked_(); if (!L.key) return;
   if (L.what === 'end' && (you(L.by) || watching() || (me_ && !auto))) { const d = document.createElement('div'); d.className = 'stack ask'; d.style.cssText = tint(L.by); d.innerHTML = '<b>' + (you(L.by) ? 'Ending your turn' : esc(st().seats[L.by].name) + ' is ending their turn') + '</b>' + (me_ ? '<div class="row"><button class="go" data-do="lok" title="Space">Go ahead</button></div>' : ''); $('#md').append(d); }
+  if (L.what === 'trig' && hungTop()) {
+    const x = hungTop(), t = abilityOf(x, G.defs), by = st().seats[x.seat], c = card(x.i), d = document.createElement('div'), text = (by.bot && describe(st(), G.defs, x.fx)) || (t ? cap(t.label.replace(/~/g, 'this')) : 'its trigger'), at = (x.aims || []).map(w => (w.p != null ? (you(w.p) ? 'you' : st().seats[w.p].name) : card(w.i) ? f(card(w.i)).name : '')).filter(Boolean).join(', ');
+    d.className = 'stack ask'; d.style.cssText = tint(x.seat); d.innerHTML = '<b>' + (you(x.seat) ? 'Your trigger' : esc(by.name)) + '</b><p>' + esc(nameOf(x)) + ': ' + esc(text) + (at ? ' <em>On ' + esc(at) + '.</em>' : '') + '</p><div class="cards"></div>' + (me_ ? '<div class="row"><button class="go" data-do="lok" title="Space">Let it happen</button><button data-do="lstop">I counter it</button></div>' : '');
+    if (c) $('.cards', d).append(cardEl(x.i, true)); $('#md').append(d); $('#md').classList.add('stacking'); fit();
+  }
   const box = $('.stack.ask') || $('.stack') || $('#ft .bar'), wait = L.hold != null ? [L.hold] : L.need.length ? L.need.filter(p => !you(p)) : L.slow.filter(p => !you(p)); if (!box) return;
   const d = document.createElement('div'); d.className = 'note' + (auto && L.hold == null ? ' auto' : '');
   d.innerHTML = auto && L.hold == null ? '<span>No responses</span><button data-do="lwait">Wait</button><i style="animation-duration:' + auto + 'ms"></i>' : me_ && why ? '<span>You have ' + esc(why) + '</span>' : me_ ? '' : wait.length ? '<span>Waiting for ' + esc(names_(wait)) + '</span>' + (slowly() ? '<button data-do="lforce">Don\u2019t wait</button>' : '') : '';
@@ -102,6 +110,8 @@ function liveNote(auto) {
 /** auto: an opponent's move. Undo goes back to your own last decision, not through each of theirs. */
 function act(a, auto) { actAt = Date.now();
   if (G.live) return tell(a, auto);
+  // answering a trigger with a card of yours: the trigger waits, with its target chosen, until you're done
+  if (!auto && coming && coming.ask && coming.act.t === 'fire' && /^(cast|use)$/.test([].concat(a)[0].t)) a = [Object.assign({}, coming.act, { t: 'hang', all: true })].concat(a);
   const before = st(), hit = [].concat(a).find(x => (x.t === 'cast' && !x.down) || (x.t === 'move' && x.to === 'battlefield' && !x.down && (x.ids || []).length === 1 && /^(hand|command)$/.test((before.cards[x.ids[0]] || {}).z))), next = (!!before.quiet === !opt.trig ? [] : [{ t: 'quiet', val: !opt.trig, seat: 0 }]).concat(a).reduce((x, y) => reduce(x, y, G.defs), before);
   if (next === before) return false;
   if (!auto) { chain = 0; past.push(before); if (past.length > 150) past.shift(); future = []; }
@@ -170,7 +180,7 @@ function asking() {
   d.className = 'stack ask'; d.style.cssText = tint(coming.who); d.innerHTML = '<b>' + esc(st().seats[coming.who].name) + '</b><p>' + esc(f(c).name) + ': ' + esc(coming.ask) + '</p><div class="cards"></div><div class="row"><button class="go" data-do="allow" title="Space">Let it happen</button><button data-do="stop">I stop it</button></div>';
   if (c.i) $('.cards', d).append(cardEl(c.i, true)); $('#md').append(d); $('#md').classList.add('stacking'); fit();
 }
-const allow = no => { const a = coming && coming.ask && coming.act; if (a) { held = false; act(no ? Object.assign({}, a, { fx: [] }) : a); } };
+const allow = no => { const a = coming && coming.ask && coming.act; if (a) { held = false; act(!no ? a : a.t === 'land' ? { t: 'stop', seat: me } : Object.assign({}, a, { fx: [] })); } };
 const hold = v => { held = v; plan(); };
 /** The battle theme starts when your life is a quarter of what it was, and stops once you're back above a third. */
 let tense = false;
@@ -280,7 +290,7 @@ function useAbility(i, a, that) {
 /** Every arrow on the table: spells on the stack, a trigger waiting for your answer, and abilities just used. */
 function arrows() {
   const s = st(), out = [], add = (from, seat, aims) => aims.forEach(w => { const to = endOf(w); if (from && to) out.push({ from: from, to: to, color: mat(seat)[2] }); }), bot = fx => (fx || []).flatMap(x => (x.tgt && x.k !== 'raise' ? [x.tgt] : x.to != null ? ['p' + x.to] : []));
-  s.stack.forEach(i => { const c = card(i); add(els[i], c.c, aimsOf(c)); }); if (coming && coming.ask) add($('.stack.ask .card'), coming.who, bot(coming.act.fx)); if (flash && Date.now() < flash.until) add(els[flash.src], flash.seat, flash.aims.map(x => (x.p != null ? 'p' + x.p : x.i))); return out;
+  s.stack.forEach(i => { const c = card(i); add(els[i], c.c, aimsOf(c)); }); if (coming && coming.ask) add($('.stack.ask .card'), coming.who, bot(coming.act.fx)); if (G.live && G.live.what === 'trig' && hungTop()) { const x = hungTop(); add($('.stack.ask .card'), x.seat, (x.aims || []).length ? aimsOf(x) : bot(x.fx)); } if (flash && Date.now() < flash.until) add(els[flash.src], flash.seat, flash.aims.map(x => (x.p != null ? 'p' + x.p : x.i))); return out;
 }
 const aimsOf = c => (c.aims ? c.aims.map(x => (x.p != null ? 'p' + x.p : x.i)) : (c.fx || []).flatMap(x => (x.tgt && x.k !== 'raise' ? [x.tgt] : x.to != null ? ['p' + x.to] : [])).concat(c.tgt || []).filter((x, k, l) => l.indexOf(x) === k));
 function cast(i, x, cast) {
@@ -368,7 +378,7 @@ function fight() {
   const bar = document.createElement('div'); bar.className = 'bar';
   if (G.live) {
     const L = G.live, mine = you(cb.seat), ask = asked_() && L.what === 'fight', hit = cb.atk.some(a => you(a.to)), ready = mine && L.what === 'fight' && !L.need.length && cb.told && !L.slow.length, can = ask && hit && !cb.told;
-    bar.innerHTML = (mine ? '' : '<b class="alert" style="' + tint(cb.seat) + '">' + esc(s.seats[cb.seat].name) + ' attacks ' + hits.map(nm).join(' and ') + '</b>') + (can ? '<span>' + (pick ? 'Now click the attacker to block' : 'Click your creature, then the attacker it blocks') + '</span>' : '') +
+    bar.innerHTML = (held_ ? '<span>They\u2019re choosing blocks\u2026</span>' : '') + (mine ? '' : '<b class="alert" style="' + tint(cb.seat) + '">' + esc(s.seats[cb.seat].name) + ' attacks ' + hits.map(nm).join(' and ') + '</b>') + (can ? '<span>' + (pick ? 'Now click the attacker to block' : 'Click your creature, then the attacker it blocks') + '</span>' : '') +
       hits.map(p => (ready ? '<label class="dmg">Damage to ' + nm(p) + '<input type="number" min="0" data-dmg="' + p + '" data-was="' + (r.life[p] || 0) + '" value="' + (r.life[p] || 0) + '"></label>' : '<span class="dmg">Damage to ' + nm(p) + ': <b>' + (r.life[p] || 0) + '</b></span>')).join('') + (r.dies.length ? '<span class="dies">Dies: ' + r.dies.map(i => esc(f(card(i)).name)).join(', ') + '</span>' : '') +
       (mine ? '<button class="plain" data-do="nofight" title="For a fog, or if the attack is called off">Call it off</button>' + (ready ? '<button class="go" data-do="damage" title="Space">Deal damage</button>' : '') : ask ? '<button class="go" data-do="lok" title="Space">' + (!hit ? 'OK' : cb.atk.some(a => a.by.some(i => card(i).c === me)) ? 'Done blocking' : 'No blocks') + '</button>' : !cb.told ? '' : '<span>' + esc(s.seats[cb.seat].name) + ' deals the damage</span>'); box.append(lanes, bar); return;
   }
@@ -551,7 +561,7 @@ function click(e) {
   const v = b.dataset.v, p = b.dataset.p != null ? +b.dataset.p : me;
   if (/^(resolve|allow|stop|damage|skip)$/.test(b.dataset.do) && Date.now() < calm) return;
   ({
-    lok: () => { if (Date.now() >= calm) okay(); }, lwait: () => { myKey = G.live.key; planLive(); }, lforce: () => say({ k: 'force', key: G.live.key }), lhold: () => say({ k: 'hold', on: G.live.hold == null }), lskip: () => say({ k: 'skip' }), crowd, peek: () => peek(!opt.peek), none: () => {},
+    lok: () => { if (Date.now() >= calm) okay(); }, lstop: () => { if (Date.now() >= calm && G.live.what === 'trig') say({ k: 'stop', key: G.live.key }); }, lwait: () => { myKey = G.live.key; planLive(); }, lforce: () => say({ k: 'force', key: G.live.key }), lhold: () => say({ k: 'hold', on: G.live.hold == null }), lskip: () => say({ k: 'skip' }), crowd, peek: () => peek(!opt.peek), none: () => {},
     home: () => quit(), leave: leaving, hold: () => hold(!held), foe: () => { const r = b.getBoundingClientRect(); foeMenu(p, r.left, r.bottom + 4); },
     allow: () => allow(), stop: () => allow(true), skip: () => { skip = true; plan(); if (waiting()) toast('This one affects you: answer it first.'); },
     aimat: () => { atk.to = p; render(); }, noattack: function no() { if (atk) atk.m.clear(); if (remind(no)) return render(); act({ t: 'endCombat', seat: me }); }, allin: () => { my().battlefield.forEach(i => { const c = card(i); if (isCreature(c, def(c)) && !c.tapped && (c.since !== st().clock || has(c, def(c), 'haste'))) { const l = forced(st(), G.defs, c); atk.m.set(i, l && !l.includes(atk.to) ? l[0] : atk.to); } }); render(); },

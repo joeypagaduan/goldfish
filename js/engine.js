@@ -307,12 +307,15 @@ function settle(s, defs) {
 /** A player leaves the game, and takes their cards along. */
 function fall(s, p) {
   const x = s.seats[p]; x.lost = true; log(s, p, x.name + ' is out of the game');
-  if (s.combat) { s.combat.atk = s.combat.atk.filter(a => a.to !== p); if (!s.combat.atk.length) { s.combat = null; s.turn.phase = 'main2'; } }
   Object.values(s.cards).forEach(c => { if (c.o === p) { lift(s, c); delete s.cards[c.i]; } else if (c.c === p && c.z === 'battlefield') { lift(s, c); c.c = c.o; s.seats[c.o].battlefield.push(c.i); } });
+  // whatever they were attacking or blocking with is gone too
+  if (s.combat) { s.combat.atk = s.combat.seat === p ? [] : s.combat.atk.filter(a => a.to !== p && s.cards[a.id]); s.combat.atk.forEach(a => { a.by = a.by.filter(i => s.cards[i]); }); if (!s.combat.atk.length) { s.combat = null; s.turn.phase = 'main2'; } }
 }
 /** The next state. defs is only read, for names and card types. Unknown or impossible actions change nothing. */
 export function reduce(state, a, defs) {
   const s = step(state, a, defs); if (s === state) return s;
+  // what a trigger waits above: whatever has left the stack since doesn't count, so a later spell always goes first
+  [s.trig, s.hung].forEach(l => (l || []).forEach(x => { if (x.sl > s.stack.length) x.sl = s.stack.length; }));
   if (!/^(await|quiet)$/.test(a.t)) watch(state, s, a, defs);
   // a saga whose last chapter is done with goes to the graveyard, which can set off something else
   for (let k = 0; k < 6; k++) { const l = s.started ? finished(s, defs) : []; if (!l.length) break; const was = structuredClone(s); l.forEach(c => { log(s, c.c, 'Sacrificed ' + (face(defs[c.d], c).name || 'a saga') + ': its last chapter is done'); perish(s, c, null, true); }); watch(was, s, { t: 'sac' }, defs); }
@@ -321,8 +324,8 @@ export function reduce(state, a, defs) {
 /** Puts the triggers a move set off in line. */
 function watch(a, b, act, defs) {
   const old = new Set((a.dead || []).map(x => x.k)), T = b.turn, up = b.seats.map((x, p) => x.life - a.seats[p].life); if (up.some(n => n > 0)) { T.gained = T.gained || {}; up.forEach((n, p) => { if (n > 0) T.gained[p] = (T.gained[p] || 0) + n; }); } (b.dead || []).forEach(x => { if (!old.has(x.k) && isCreature(x.c, defs[x.c.d])) T.died = (T.died || 0) + 1; });
-  const { list, stopped } = fired(a, b, [act], defs); if (list.length) (b.trig = (b.trig || []).slice(-150)).push(...list.map(x => Object.assign({ k: b.nextId++ }, x)));
-  [...new Set(stopped.map(x => x[0] + ' kept ' + x[1] + ' from triggering'))].forEach(t => log(b, b.turn.seat, t)); if (b.trig) b.trig = b.trig.filter(x => !b.seats[x.seat].lost);
+  const { list, stopped } = fired(a, b, [act], defs); if (list.length) (b.trig = (b.trig || []).slice(-150)).push(...list.map(x => Object.assign({ k: b.nextId++, sl: b.stack.length }, x)));
+  [...new Set(stopped.map(x => x[0] + ' kept ' + x[1] + ' from triggering'))].forEach(t => log(b, b.turn.seat, t)); if (b.trig) b.trig = b.trig.filter(x => !b.seats[x.seat].lost); if (b.hung) b.hung = b.hung.filter(x => !b.seats[x.seat].lost);
 }
 function step(state, a, defs) {
   const s = structuredClone(state);
@@ -482,9 +485,13 @@ function step(state, a, defs) {
     /* triggers wait in s.trig: { k, i, d, face, seat, n, to, at, by, ab }. See triggers.js. Players answer theirs at the table, opponents in bot.js */
     case 'await': (s.trig = s.trig || []).push(...a.list.map(x => Object.assign({ k: s.nextId++ }, x))); break;
     case 'pass': { const l = (s.trig || []).filter(x => !a.ks.includes(x.k)); if (l.length === (s.trig || []).length) return state; s.trig = l; break; }
-    case 'fire': { // one of them happens. Its card may be gone by now
+    case 'fire': case 'hang': { // one of them happens. Its card may be gone by now. hang: it waits in s.hung first, so players can respond. all: it affects others
       const x = (s.trig || []).find(y => y.k === a.k); if (!x) return state; s.trig = s.trig.filter(y => y !== x); const f = s.turn.fires = s.turn.fires || {}, id = x.i + ':' + x.n; f[id] = (f[id] || 0) + 1; if (a.once) (s.turn.once = s.turn.once || []).push(x.i + ':' + x.n); const c = s.cards[x.i] || ghost({ id: x.i, d2: x.d, face: x.face }, x.seat);
-      log(s, x.seat, nm(c) + ' triggered' + ((a.aims || []).length ? ' on ' + aimNames(s, a.aims, nm) : '')); carry(s, x.seat, c, a, defs, nm); break;
+      log(s, x.seat, nm(c) + ' triggered' + ((a.aims || []).length ? ' on ' + aimNames(s, a.aims, nm) : ''));
+      if (a.t === 'hang') (s.hung = s.hung || []).push(Object.assign({}, x, { sl: s.stack.length, fx: a.fx || [], aims: a.aims || [], left: a.left || [], all: !!a.all })); else carry(s, x.seat, c, a, defs, nm); break;
+    }
+    case 'land': case 'stop': { // the trigger that was waiting last happens, or is countered
+      const x = (s.hung || []).pop(); if (!x) return state; const c = s.cards[x.i] || ghost({ id: x.i, d2: x.d, face: x.face }, x.seat); if (a.t === 'stop') log(s, p, 'Countered the trigger from ' + nm(c)); else carry(s, x.seat, c, x, defs, nm); break;
     }
     case 'use': { // a player's ability, with its targets chosen. d: loyalty; tap, sac: parts of the cost the app can pay
       const c = cards[0]; if (!c || c.z !== 'battlefield') return state; const n = nm(c); if (a.tap) c.tapped = true; if (a.d) c.counters.loyalty = Math.max(0, (c.counters.loyalty || 0) + a.d);

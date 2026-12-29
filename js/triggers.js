@@ -115,7 +115,7 @@ export function fired(a, b, acts, defs) {
 }
 export const abilityOf = (x, defs) => x.ab || triggers(defs[x.d], x.face).find(y => y.n === x.n) || null;
 /** Sagas whose last chapter has happened, so they're sacrificed. */
-export const finished = (s, defs) => s.seats.flatMap((x, p) => (x.lost || (s.quiet && isHuman(x)) ? [] : x.battlefield)).map(i => s.cards[i]).filter(c => { if (!c.counters.lore || !SAGA(c, defs)) return false; const n = chapters(defs[c.d], c.face); return n > 0 && c.counters.lore >= n && !(s.trig || []).some(t => t.i === c.i); });
+export const finished = (s, defs) => s.seats.flatMap((x, p) => (x.lost || (s.quiet && isHuman(x)) ? [] : x.battlefield)).map(i => s.cards[i]).filter(c => { if (!c.counters.lore || !SAGA(c, defs)) return false; const n = chapters(defs[c.d], c.face); return n > 0 && c.counters.lore >= n && !(s.trig || []).concat(s.hung || []).some(t => t.i === c.i); });
 /** What a waiting trigger does. simple: nothing to choose and nothing the app can't do itself. */
 export function outcome(x, defs, token, chosen) {
   const t = abilityOf(x, defs); if (!t) return null; let text = chosen != null ? chosen : t.text; if (x.met) text = text.replace(/^if [^,]+, /, ''); if (x.to == null) text = text.replace(/\battacks that player\b/, 'attacks target player'); else text = text.replace(/\b(the )?defending player\b/g, 'that player'); if (x.at == null) text = text.replace(/%/g, 'that card');

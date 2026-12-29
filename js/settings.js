@@ -5,7 +5,7 @@ import { TUNES, setMusic, sample } from './music.js';
 import { APP_VERSION, APP_URL, MAKER } from './config.js';
 
 /** Game options. The table reads these as it plays. */
-const START = { stopAtUpkeep: false, stackAll: false, manualDraw: false, mine: false, auto: true, show: 2, zoom: 1, pace: 1, tune: 'mix', trig: 2, ends: false, peek: false, hush: false, mixer: true, fxOn: true, bgOn: true, bgLive: false };
+const START = { stopAtUpkeep: false, stackAll: false, manualDraw: false, mine: false, auto: true, show: 2, zoom: 1, pace: 1, tune: 'mix', trig: 2, ends: false, every: false, peek: false, hush: false, mixer: true, fxOn: true, bgOn: true, bgLive: false };
 export const opt = Object.assign({}, START, JSON.parse(localStorage.getItem('gf_opts') || '{}'));
 /** Volumes from 0 to 100. Before 0.10 there were four steps, 0 to 3. */
 opt.vol = Object.assign({ main: 100, fx: 70, bg: 70, talk: 100 }, opt.vol || Object.fromEntries([['fx', opt.snd], ['bg', opt.mus]].filter(x => x[1] != null).map(([k, v]) => [k, [0, 45, 70, 100][v]]))); delete opt.snd; delete opt.mus;
@@ -39,9 +39,10 @@ if (typeof document !== 'undefined') {
   document.addEventListener('pointerup', () => { const x = document.activeElement; if (x && x.matches('.side [data-vol], .side [data-switch]')) x.blur(); }); // so the game's keys work again
 }
 
-const TICKS = [['peek', 'Let people watching see my hand', 'For live games. Off, your hand is hidden from spectators. There\u2019s also a button beside your hand.'], ['ends', 'Ask me before each turn ends', 'With friends: when you could still do something, their turn waits for you.'], ['auto', 'Skip when I can\u2019t respond', 'With no answer in your hand or on your board, their spells and attacks are shown and then carry on. If in doubt, the game stops.'], ['mine', 'Only stop me for things that affect me', 'Off, you can also respond when they target each other.'], ['stackAll', 'Use the stack for every spell', 'Off, your permanents resolve right away.'], ['stopAtUpkeep', 'Stop at upkeep each turn', 'For upkeep triggers.'], ['manualDraw', 'Draw by hand every turn', 'Off, cards are drawn for you after turn one.']];
+const TICKS = [['peek', 'Let people watching see my hand', 'For live games. Off, your hand is hidden from spectators. There\u2019s also a button beside your hand.'], ['ends', 'Ask me before each turn ends', 'With friends: when you could still do something, their turn waits for you.'], ['every', 'Ask me about every trigger', 'With friends: off, a trigger only waits for you when it affects someone else. Small ones, such as losing 1 life, happen right away.'], ['auto', 'Skip when I can\u2019t respond', 'With no answer in your hand or on your board, their spells and attacks are shown and then carry on. If in doubt, the game stops.'], ['mine', 'Only stop me for things that affect me', 'Off, you can also respond when they target each other.'], ['stackAll', 'Use the stack for every spell', 'Off, your permanents resolve right away.'], ['stopAtUpkeep', 'Stop at upkeep each turn', 'For upkeep triggers.'], ['manualDraw', 'Draw by hand every turn', 'Off, cards are drawn for you after turn one.']];
 const FEATURES = [
   ['Live games with friends', 'Two to five at a table. Start one and others can see it and take a seat, or send them a link. Hands stay hidden, spells wait for everyone, and if someone drops out their seat is kept.'],
+  ['Fill seats with the computer', 'Two of you and nobody else around? The host can add computer opponents to a table with friends, each with its own deck and style.'],
   ['Watch a game', 'See the games other people are playing, and look on from any side of the table. You can talk and chat with them. Players choose whether spectators may come in, and whether they see a hand.'],
   ['Usernames and photos', 'Pick the name other players see, and add a photo if you like.'],
   ['Chat and reactions', 'Type to everyone at the table, or send a quick reaction. Press Enter to start typing.'],
@@ -53,7 +54,7 @@ const FEATURES = [
   ['One roll to go first', 'A die with everyone\u2019s name on it is thrown at the start of each game.'],
   ['Your own account', 'Sign in with Google, and your decks and settings are there on any computer. Other players can\u2019t see your decks unless you play them.'],
   ['Opponents that play back', 'Up to four, each piloting a real deck with its commander. They attack, block, counter your spells and remove your cards. A shield, scales or a flame by their name shows how boldly they play.'],
-  ['Time to respond', 'The game waits for you on their spells and attacks. Counter it, block it, or let it happen. With nothing to respond with, it carries on for you.'],
+  ['Time to respond', 'The game waits for you on their spells and attacks. Counter it, block it, or let it happen. Triggers that affect you wait too, so you can answer them with a card or counter them. With nothing to respond with, it carries on for you.'],
   ['Aim your spells', 'Choose what a spell or ability targets, see the arrow, and set X. Common effects then happen for you, and the game tells you what\u2019s left to do.'],
   ['Triggers', 'The game spots when your cards trigger, such as entering, attacking, blocking, dying, or the start of a step. Simple ones happen by themselves, and it asks you about the rest.'],
   ['Sagas, tokens and copies', 'Sagas gain lore counters, play their chapters and leave when they finish. Tokens are made for you, including myriad and mobilize, and cards that double or stop triggers are followed.'],
@@ -68,6 +69,7 @@ const FEATURES = [
   ['Shortcuts', 'Nearly everything has a key. Press ? during a game to see them.'],
 ];
 const FAQ = [
+  ['Can I play with friends and the computer?', 'Yes. The host opens a table on the Friends tab and clicks Add a computer opponent for each empty seat. Games with at least one other person count in your stats.'],
   ['Do I need Archidekt?', 'No. Paste a decklist from Moxfield or any other deck site on the Add decks tab, open a file, or add an official precon. If you do use Archidekt, type your username once and your public decks are copied for you.'],
   ['My Archidekt decks aren\u2019t here yet', 'The first copy usually takes less than half an hour. Only public decks can be copied, so check that they aren\u2019t private or unlisted. The Add decks tab says when it last looked.'],
   ['Does Goldfish know the rules?', 'Partly. It handles turns, the stack, combat math, common triggers and many effects. It won\u2019t stop you from making an illegal move, and it tells you what it left for you to do by hand.'],
