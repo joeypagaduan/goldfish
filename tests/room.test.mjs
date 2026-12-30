@@ -31,8 +31,8 @@ test('no one gets another player’s hand, library or face-down cards', () => {
   o.say(0, { k: 'show', on: true }); assert.equal(o.see(1).state.seats[0].hand.length, hand(o, 0)); assert.ok(o.see(1).state.cards[o.see(1).state.seats[0].hand[0]]); o.say(0, { k: 'show', on: false }); assert.equal(o.see(1).state.seats[0].hand[0], null);
 });
 test('a spell waits until everyone else has said yes', () => {
-  const o = table(['Ana', 'Bob', 'Cy']), n = hand(o, 0), i = cast(o, 0, 'azap'); assert.deepEqual(o.see(1).live.need, [1, 2]); ok(o, 1); assert.equal(o.R.g.stack.length, 1); o.say(1, { k: 'ok', key: 'old' }); assert.equal(o.R.g.stack.length, 1);
-  const j = cast(o, 2, 'czap'); assert.deepEqual(o.see(0).live.need, [0, 1]); ok(o, 0); ok(o, 1); assert.deepEqual(o.R.g.stack, [i]); assert.deepEqual(o.see(0).live.need, [1, 2], 'everyone gets another say'); ok(o, 1); ok(o, 2); assert.equal(o.R.g.stack.length, 0); assert.equal(o.R.g.cards[i].z, 'graveyard'); assert.equal(o.R.g.cards[j].z, 'graveyard'); assert.ok(n);
+  const o = table(['Ana', 'Bob', 'Cy']), n = hand(o, 0), i = cast(o, 0, 'azap'); assert.deepEqual(o.see(1).live.need, [1]); ok(o, 1); assert.equal(o.R.g.stack.length, 1); o.say(1, { k: 'ok', key: 'old' }); assert.equal(o.R.g.stack.length, 1);
+  const j = cast(o, 2, 'czap'); assert.deepEqual(o.see(0).live.need, [0]); ok(o, 0); ok(o, 1); assert.deepEqual(o.R.g.stack, [i]); assert.deepEqual(o.see(0).live.need, [1], 'everyone gets another say'); ok(o, 1); ok(o, 2); assert.equal(o.R.g.stack.length, 0); assert.equal(o.R.g.cards[i].z, 'graveyard'); assert.equal(o.R.g.cards[j].z, 'graveyard'); assert.ok(n);
   o.act(1, { t: 'resolve', seat: 0 }); assert.match(o.box.t1.no.text, /can’t be done/);
 });
 test('triggers belong to their player, and the stack waits for them', () => {

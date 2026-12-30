@@ -27,5 +27,24 @@ test('fast-forward passes the steps, but never a spell or a step you marked', ()
 });
 test('only at combat and the end step, or only where marked', () => { const o = table(['Ana', 'Bob'], { prio: 1 }); main(o); arm(o, 1); o.act(0, { t: 'phase', to: 'combat', seat: 0 }); assert.equal(o.phase(), 'combat'); assert.equal(o.live(0).what, 'step'); const n = table(['Ana', 'Bob'], { prio: 2 }); main(n); arm(n, 1); n.act(0, { t: 'phase', to: 'combat', seat: 0 }); assert.equal(n.live(0).what, ''); assert.ok(wants(0, 'upkeep') && !wants(0, 'untap') && wants(1, 'end') && !wants(1, 'main1') && !wants(2, 'end')); });
 test('everyone sees the fuse of whoever is asked, and nobody can fake one', () => {
-  const o = table(['Ana', 'Bob'], { prio: 0 }); main(o); arm(o, 1); o.act(0, { t: 'phase', to: 'combat', seat: 0 }); const key = o.live(1).key; o.say(0, { k: 'burn', key, ms: 5000 }); assert.ok(!o.box.t1.burn); o.say(1, { k: 'burn', key: 'x', ms: 5000 }); assert.ok(!o.box.host.burn); o.say(1, { k: 'burn', key, ms: 8000 }); assert.deepEqual(o.box.host.burn, { k: 'burn', p: 1, key, ms: 8000 }); assert.ok(messageOk(o.box.host.burn)); assert.ok(!messageOk({ k: 'burn', p: 1, key, ms: 1e9 })); assert.ok(allowed('idle', 1) > 2550 && allowed('able', 1) > allowed('step', 1) && allowed('step', 1) > allowed('idle', 1), 'longer than it was');
+  const o = table(['Ana', 'Bob'], { prio: 0 }); main(o); arm(o, 1); o.act(0, { t: 'phase', to: 'combat', seat: 0 }); const key = o.live(1).key; o.say(0, { k: 'burn', key, ms: 5000 }); assert.ok(!o.box.t1.burn); o.say(1, { k: 'burn', key: 'x', ms: 5000 }); assert.ok(!o.box.host.burn); o.say(1, { k: 'burn', key, ms: 8000 }); assert.deepEqual(o.box.host.burn, { k: 'burn', p: 1, key, ms: 8000 }); assert.ok(messageOk(o.box.host.burn)); assert.ok(!messageOk({ k: 'burn', p: 1, key, ms: 1e9 })); assert.ok(allowed('idle', 1) > 2550 && allowed('able', 1) > 20000 && allowed('step', 1) > 8000, 'longer than it was');
 });
+const ok = (o, p, auto) => o.say(p, { k: 'ok', key: o.live(p).key, auto });
+test('players answer in turn order, and nobody still to come hears who passed', () => {
+  const o = table(['Ana', 'Bob', 'Cy']); main(o); const z = arm(o, 0); arm(o, 2); o.act(0, { t: 'cast', id: z, seat: 0 }); const key = o.live(1).key;
+  assert.deepEqual(o.live(0).need, [1]); assert.deepEqual(o.live(1).need, [1]); assert.equal(o.live(1).later, false); assert.deepEqual(o.live(2).need, []); assert.equal(o.live(2).later, true);
+  o.say(1, { k: 'burn', key, ms: 5000 }); assert.ok(o.box.host.burn); assert.ok(!o.box.t2.burn, 'not who is thinking either'); o.say(2, { k: 'burn', key, ms: 5000 }); assert.equal(o.box.host.burn.p, 1, 'and not before their turn');
+  ok(o, 1); assert.deepEqual(o.live(1).need, [2], 'having passed, Bob sees who is left'); assert.deepEqual(o.live(2).need, [2]); assert.equal(o.R.g.stack.length, 1); ok(o, 2); assert.equal(o.R.g.stack.length, 0);
+});
+test('passing ahead of time stays hidden until your turn to answer', () => {
+  const o = table(['Ana', 'Bob', 'Cy']); main(o); const z = arm(o, 0); o.act(0, { t: 'cast', id: z, seat: 0 }); const seen = JSON.stringify(o.live(1)), rest = JSON.stringify(o.live(0)); ok(o, 2); assert.equal(o.live(2).later, false); assert.equal(o.R.g.stack.length, 1); assert.equal(JSON.stringify(o.live(1)), seen); assert.equal(JSON.stringify(o.live(0)), rest); ok(o, 1); assert.equal(o.R.g.stack.length, 0);
+});
+test('no answering out of turn, or after passing, and a new spell asks everyone again', () => {
+  const o = table(['Ana', 'Bob', 'Cy']); main(o); const z = arm(o, 0), b = arm(o, 1), c = arm(o, 2); o.act(0, { t: 'cast', id: z, seat: 0 }); o.act(2, { t: 'cast', id: c, seat: 2 }); assert.match(o.box.t2.no.text, /first/); assert.equal(o.R.g.stack.length, 1);
+  ok(o, 1); o.act(1, { t: 'cast', id: b, seat: 1 }); assert.match(o.box.t1.no.text, /passed/); o.act(2, { t: 'cast', id: c, seat: 2 }); assert.equal(o.R.g.stack.length, 2); assert.deepEqual(o.live(0).need, [0], 'from the player after Cy'); assert.equal(o.live(1).later, true); ok(o, 0); o.act(1, { t: 'cast', id: b, seat: 1 }); assert.equal(o.R.g.stack.length, 3);
+});
+test('a computer passing for you doesn\u2019t take your chance away', () => { const o = table(['Ana', 'Bob', 'Cy']); main(o); const z = arm(o, 0), b = arm(o, 1); o.act(0, { t: 'cast', id: z, seat: 0 }); ok(o, 1, true); o.act(1, { t: 'cast', id: b, seat: 1 }); assert.equal(o.R.g.stack.length, 2); });
+test('tapping lands during a step keeps your place, and removing your mark gives it up', () => {
+  const o = table(['Ana', 'Bob'], { prio: 0 }); main(o); arm(o, 1); o.act(0, { t: 'phase', to: 'combat', seat: 0 }); o.act(1, { t: 'tap', ids: [o.R.g.seats[1].battlefield[0]], seat: 1 }); assert.equal(o.phase(), 'main1'); assert.deepEqual(o.live(0).need, [1]); o.say(1, { k: 'prefs', prio: 2 }); assert.equal(o.phase(), 'combat');
+});
+test('the time at a step is the same for everyone', () => { assert.equal(new Set([0, 1, 2, 3].map(r => allowed('step', r))).size, 1); assert.ok(allowed('step', 0) >= 10000); });

@@ -23,8 +23,8 @@ export const leaves = (s, act) => { const a = [].concat(act)[0] || {}, T = s.tur
 export const onward = (s, o) => ({ t: 'phase', to: STEPS[Math.max(0, at(s.turn.phase) + 1)], seat: s.turn.seat, manualDraw: !!(o && o.manualDraw) });
 /** Kinds of permanents a player can be told to sacrifice. */
 export const SACS = ['creature', 'permanent', 'nonland permanent', 'land', 'artifact', 'enchantment', 'planeswalker', 'creature or planeswalker', 'artifact or enchantment', 'noncreature, nonland permanent', 'nontoken creature', 'token', 'battle'];
-/** Seconds to respond, for Short, Normal, Long and No limit. idle: nothing in hand or on the board that could. able: something could. step: before the turn moves on. 0 waits for an answer. */
-const SECS = { idle: [2.5, 4, 7, 4], able: [10, 20, 40, 0], step: [5, 8, 15, 0] };
+/** Seconds to respond, for Short, Normal, Long and No limit. idle: nothing in hand or on the board that could. able: something could. step: before the turn moves on, the same for everyone. 0 waits for an answer. */
+const SECS = { idle: [3, 5, 9, 5], able: [15, 30, 60, 0], step: [10, 10, 10, 10] };
 export const allowed = (kind, reply) => (SECS[kind][reply] == null ? SECS[kind][1] : SECS[kind][reply]) * 1000;
 /** Whether someone wants to be asked before this step ends, on another player's turn. prio: 0 for every step, 1 for combat and the end step, 2 for none. */
 export const wantsStep = (prio, phase) => (prio === 0 ? phase !== 'untap' : prio === 1 && /^(combat|end)$/.test(phase));
