@@ -97,7 +97,7 @@ const FEATURES = [
     ['Live games with friends', 'Two to five at a table. Start one and others can see it and take a seat, or send them a link. Hands stay hidden, spells wait for everyone, and if someone drops out their seat is kept.'],
     ['Fill seats with the computer', 'Two of you and nobody else around? The host can add computer opponents to a table with friends, each with its own deck and style.'],
     ['Do other things while you wait', 'An open table stays open while you change settings, add decks or play a practice game. You hear when someone sits down, and the game opens when it starts.'],
-    ['See what everyone is doing', 'When another player searches, scries, surveils, mills, draws extra cards or shuffles, their deck takes the middle of the table and you see where the cards go. Hidden cards stay face down. Each opponent\u2019s hand is fanned out on their side.'],
+    ['See what everyone is doing', 'When another player searches, scries, surveils, mills, draws extra cards or shuffles, their deck takes the middle of the table and you see where the cards go. Then the deck returns to its place on their side. Hidden cards stay face down. Each opponent\u2019s hand is fanned out on their side.'],
     ['Look at the top of their library', 'Right-click another player\u2019s library and ask to see the top cards. Once they say yes, only you see them, and you choose where each one goes.'],
     ['Graveyards and exile', 'Click the graveyard or exile beside any player\u2019s board to look through it. Face-down cards stay hidden.'],
     ['Everyone\u2019s deck lists', 'During a game, players and spectators can look at any player\u2019s deck list. Click Deck list by their name.'],

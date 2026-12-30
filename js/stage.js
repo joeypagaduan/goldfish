@@ -7,7 +7,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)'), W = 84, H = 117, DY
 const EYES = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.600-6.500 10-6.500S22 12 22 12s-3.600 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>', GLASS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21"/></svg>';
 let env = null, queue = [], now = null, doing = new Map(), retry = 0, run = 0;
 
-/** e: { name(p), tint(p), face(p), home(p): their place on screen, middle(): the table's, card(id): a card's front, slim(): keep out of the way?, ready() } */
+/** e: { name(p), tint(p), face(p), home(p): their place on screen, pile(p): their library there, or null, middle(): the table's, card(id): a card's front, slim(): keep out of the way?, ready() } */
 export function stageAt(e) { stageOff(); env = e; }
 export function stageOff() { run++; clearTimeout(retry); if (now) now.wake(); queue = []; now = null; doing.clear(); env = null; const l = document.getElementById('acts'); if (l) l.remove(); }
 const layer = () => { let l = document.getElementById('acts'); if (!l) { l = document.createElement('div'); l.id = 'acts'; l.setAttribute('role', 'status'); document.body.append(l); } return l; };
@@ -70,7 +70,7 @@ async function perform(x, id) {
     if (!mine() && !doing.has(p)) await wait(350, mine); if (!live()) return; const k = queue.findIndex(y => y.p === p && y.tale); if (k < 0) return leave(s, p, live);
     t = queue.splice(k, 1)[0].tale; if (still) still.remove(); s._cards.forEach(e => { if (e._idle) e._idle.cancel(); });
   }
-  const [head, more] = tell(t, env.whose); words(s, name, ours(head), ours(more));
+  s._of = t.of; const [head, more] = tell(t, env.whose); words(s, name, ours(head), ours(more));
   if (s.classList.contains('slim')) { await wait(2300); return leave(s, p, live); }
   const slots = t.parts.filter(q => !/^(top|bottom|library)$/.test(q.to)), solo = t.what === 'discard', cols = slots.length + (solo ? 0 : 1), col = k => (k - (cols - 1) / 2) * 132, dx = solo ? 0 : col(0), left = t.parts.some(q => /^(top|bottom|library)$/.test(q.to)), box = {};
   if (!s._deck && !solo) deck(s, dx); else shift(s, dx); if (t.what === 'mulligan') { await wait(420); if (!live()) return; sound('shuffle', 0, .8); riffle(s, dx); await wait(1650); if (!live()) return; }
@@ -94,7 +94,15 @@ async function perform(x, id) {
 }
 /** Turns a card back over to its front. */
 function turn(e, front) { const i = document.createElement('div'); i.className = 'front'; i.append(front); e.append(i); if (calm.matches) return; i.animate([{ transform: 'rotateY(90deg)' }, { transform: 'rotateY(0deg)' }], { duration: 260, easing: 'ease-out' }); }
-/** Shrinks away, into the place of the player it's about. */
+/** The deck flies back to its player's library on the table, with the cards that went into it. Everything else fades out. */
+async function goHome(s, p) {
+  const e = s._deck && !s.classList.contains('slim') && !calm.matches && env.pile(s._of == null ? p : s._of); if (!e) return false; const size = 'cubic-bezier(.45, .05, .3, 1)', top = s._deck[s._deck.length - 1], from = top.getBoundingClientRect(), r = e.getBoundingClientRect(), z = new DOMMatrix(getComputedStyle(s._play).transform).a || 1;
+  const dx = (r.left + r.width / 2 - from.left - from.width / 2) / z, dy = (r.top + r.height / 2 - from.top - from.height / 2) / z, k = r.width / from.width, [x, y] = top._pos, tilt = Math.max(-16, Math.min(16, dx / 22)), lib = s._deck.concat(s._cards.filter(c => c.isConnected && Math.abs(c._pos[0] - x) < 12 && Math.abs(c._pos[1] - y) < 40));
+  [...s._play.children, ...s.children].forEach(c => { if (c !== s._play && !lib.includes(c)) c.animate([{ opacity: getComputedStyle(c).opacity }, { opacity: 0 }], { duration: 260, fill: 'forwards' }); });
+  lib.forEach((c, j) => { const [a, b, turn = 0] = c._pos, ax = x + dx + (a - x) * k, ay = y + dy + (b - y) * k; to(c, [ax, ay, 0, k], [[a, b, turn], [a + dx * .45, b + dy * .45 - 26, tilt, (1 + k) / 2 + .06]], { duration: 620, easing: size, delay: Math.min(j, 7) * 14 }); });
+  sound('slide', .1, .8); await new Promise(ok => setTimeout(ok, 740)); if (e.isConnected) e.animate([{ scale: '1' }, { scale: '1.13', filter: 'brightness(1.5)' }, { scale: '1' }], { duration: 300, easing: 'ease-out' }); return true;
+}
+/** Back to the player it's about: the deck to their library, or all of it shrinking into their place. */
 async function leave(s, p, live) {
-  if (!live()) return s.remove(); const h = env.home(p), a = s.getBoundingClientRect(); if (!calm.matches) { const dx = h ? h.left + h.width / 2 - a.left : 0, dy = h ? h.top + h.height / 2 - a.top : -40; await Promise.race([s.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.16)', opacity: 0 }], { duration: 380, easing: 'cubic-bezier(.5, 0, .8, .4)', fill: 'forwards' }).finished.catch(() => {}), new Promise(ok => setTimeout(ok, 600))]); } s.remove();
+  if (!live() || await goHome(s, p)) return s.remove(); const h = env.home(p), a = s.getBoundingClientRect(); if (!calm.matches) { const dx = h ? h.left + h.width / 2 - a.left : 0, dy = h ? h.top + h.height / 2 - a.top : -40; await Promise.race([s.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.16)', opacity: 0 }], { duration: 380, easing: 'cubic-bezier(.5, 0, .8, .4)', fill: 'forwards' }).finished.catch(() => {}), new Promise(ok => setTimeout(ok, 600))]); } s.remove();
 }
