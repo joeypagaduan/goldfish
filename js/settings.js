@@ -160,7 +160,7 @@ const FAQ = [
     ['Can other players see the cards I look at?', 'No. They see that you\u2019re searching or looking, and then how many cards went where, such as one on top and three on the bottom. A card is only shown if it ends up somewhere everyone can see, or the card says to reveal it.'],
     ['Who can see my deck list?', 'Everyone in the game with you, and anyone watching it, once it has started. They see which cards are in the deck, never your hand or the order of your library. Your other decks stay private.'],
     ['Who can see or watch my game?', 'Anyone signed in sees that it\u2019s going on, and can watch. Any player can change that: click the eye at the top of the game, or use the switches at the table before it starts. When the game ends, it comes off the list and closes to spectators. You can hide the table, close it to spectators, or remove one person.'],
-    ['Who can see that I\u2019m online?', 'Everyone who\u2019s signed in and has a username sees your username, photo, and whether you\u2019re at a table or in a game. You\u2019re on the list while Goldfish is open, and for a few minutes after.'],
+    ['Who can see that I\u2019m online?', 'Everyone who\u2019s signed in sees your username, photo, and whether you\u2019re at a table or in a game. You\u2019re on the list while Goldfish is open, and for a few minutes after. Until you choose a username, it\u2019s the name on your Google account, never your email address. Change it on the Friends tab.'],
     ['Who can read my messages?', 'You and the friend you wrote to. They aren\u2019t encrypted from end to end, so whoever runs Goldfish could look them up. Removing a friend deletes the messages for both of you.'],
   ]],
 ];

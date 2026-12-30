@@ -2,7 +2,7 @@
 // online/{uid} says you're here, written again every minute. friends/{two uids} is a pair, from the first request on, with their messages below it.
 import { $, esc, toast, modal, closeModal, avatar } from './ui.js';
 import { cloud, listener } from './account.js';
-import { myName, myPhoto, named, editMe, onName, keyOf, tidy, clock } from './people.js';
+import { myName, myPhoto, named, nameMe, borrowed, editMe, onName, keyOf, tidy, clock } from './people.js';
 import { play as sound } from './sound.js';
 
 const BEAT = 60000, STALE = 200000, MOST = 50, LONG = 500;
@@ -16,9 +16,9 @@ function seen(x) { const r = read(); if (!x || !(x.said > (r[x.id] || 0))) retur
 
 /* ---------- being here ---------- */
 /** f(): 'game', 'table' or ''. */
-export function startPeople(f) { doing = f; onName(() => { rename(); beHere(); }); setInterval(beHere, BEAT); document.addEventListener('visibilitychange', () => { if (!document.hidden) { beHere(); lookForPeople(); if (talking) seen(pairs.get(talking.id)); } }); beHere(); }
+export function startPeople(f) { doing = f; onName(() => { rename(); beHere(); showPeople(); }); setInterval(beHere, BEAT); document.addEventListener('visibilitychange', () => { if (!document.hidden) { beHere(); lookForPeople(); if (talking) seen(pairs.get(talking.id)); } }); beHere(); }
 export async function beHere() {
-  const c = c_(); if (!c || off) return; listen(c); if (online === null) lookForPeople(true);
+  if (off) return; if (!named()) await nameMe(); const c = c_(); if (!c || off) return; listen(c); if (online === null) lookForPeople(true);
   try { await c.S.setDoc(at(c, 'online', c.uid), { name: c.prof.name, photo: myPhoto(), doing: doing(), at: c.S.serverTimestamp() }); } catch (e) { /* the next beat tries again */ }
 }
 /** Signing out: off the list at once. */
@@ -55,7 +55,7 @@ function news(was, c) {
   });
 }
 const tried = (p, bad) => p.catch(() => { toast(bad || 'That didn\u2019t work. Check your connection and try again.'); return false; });
-const known = async () => named() || await editMe('Other players need to know who they\u2019re talking to.');
+const known = async () => named() || await nameMe() || await editMe('Other players need to know who they\u2019re talking to.');
 /** Sends a request, or says yes when they've already sent you one. */
 async function ask(uid, name) {
   if (!await known()) return false; const c = c_(); if (!c) { toast('Couldn\u2019t connect. Check your connection and try again.'); return false; } beHere(); const id = idOf(c.uid, uid), x = pairs.get(id);
@@ -101,6 +101,7 @@ const li = (name, p, small, buttons) => '<li>' + avatar(name, p && p.photo, 'lg'
 const write = x => b('palk', x.id, isNew(x) ? 'New message' : 'Message', isNew(x) ? 'go' : '');
 function stranger(p) { const x = [...pairs.values()].find(y => them(y) === p.uid); return li(p.name, p, dot(p) + does(p), !x ? b('palask', p.uid, 'Add friend') : isPal(x) ? write(x) : asksMe(x) ? b('palyes', x.id, 'Accept request', 'go') : x.from === x.me ? '<span class="soft">Request sent</span>' : b('palask', p.uid, 'Add friend')); }
 const VIEW = {
+  me: () => avatar(myName(), myPhoto(), 'xl') + '<div><b>' + esc(named() ? myName() : 'You don\u2019t have a username yet') + '</b><span class="soft">' + (named() ? (borrowed() ? 'From your Google account. Change it any time.' : 'Everyone signed in can see that you\u2019re online') : 'Choose one so other players know who you are') + '</span></div><button data-do="editme">' + (named() ? 'Edit' : 'Choose a username') + '</button>',
   count: () => { const n = list(asksMe).length + list(isNew).length; return n ? String(n) : ''; },
   few: () => (online === null ? soft(cloud() ? 'Looking\u2026' : 'Can\u2019t connect right now.') : online.length ? ul(online.slice(0, 4).map(stranger)) + b('friends', '', online.length > 4 ? 'See all ' + online.length : 'See everyone') : soft('Nobody else is online right now.')),
   all: () => (online === null ? soft(cloud() ? 'Looking\u2026' : 'Can\u2019t connect right now.') : online.length ? ul(online.map(stranger)) : soft('Nobody else is online right now. When someone opens Goldfish, they show up here.')) + (named() ? '' : soft('Choose a username so others can see you here too.')),
@@ -114,7 +115,7 @@ export const others = known => (online === null ? (known ? null : []) : online.m
 /** Brings every list of people on the page up to date. */
 export function showPeople() { document.querySelectorAll('[data-people]').forEach(e => { const t = VIEW[e.dataset.people](); if (e._was !== t) { const had = document.activeElement && e.contains(document.activeElement) && document.activeElement.dataset; e._was = t; e.innerHTML = t; if (had) { const n = [...e.querySelectorAll('button')].find(z => z.dataset.do === had.do && z.dataset.u === had.u); if (n) n.focus(); } } }); }
 export function friendsTab() {
-  return '<div class="mecard">' + avatar(myName(), myPhoto(), 'xl') + '<div><b>' + esc(named() ? myName() : 'You don\u2019t have a username yet') + '</b><span class="soft">' + (named() ? 'Everyone signed in can see that you\u2019re online' : 'Choose one so other players know who you are') + '</span></div><button data-do="editme">' + (named() ? 'Edit' : 'Choose a username') + '</button></div>' +
+  return '<div class="mecard" data-people="me">' + VIEW.me() + '</div>' +
     '<div class="cols"><section><div class="tools"><h2>Your friends</h2></div><div data-people="mine"></div></section><aside><section class="box"><h2>Online now</h2><div data-people="all"></div></section><section class="box"><h2>Add a friend</h2><form data-f="pal"><label>Their username<input name="who" autocomplete="off" spellcheck="false" maxlength="20" required></label><button>Send request</button></form></section></aside></div><p class="soft finer">Only you and your friend can read your messages here, but whoever runs Goldfish could look them up.</p>';
 }
 const pal = b_ => pairs.get(b_.dataset.u);

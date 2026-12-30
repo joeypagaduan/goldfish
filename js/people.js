@@ -1,29 +1,39 @@
 // What other players can see of you, and what you can see of them: usernames, photos, and the tables that are going on. Also keeps how your games with friends ended.
 // Without the online side (offline), your name stays in this browser and there are no tables to see.
 import { $, esc, toast, modal, closeModal, avatar } from './ui.js';
-import { cloud, learned } from './account.js';
+import { cloud, learned, me } from './account.js';
+import { keyOf, tidy, tries, fromGoogle } from './names.js';
 import { getKv, setKv } from './decks.js';
 import { APP_VERSION, FIREBASE } from './config.js';
 
 /* ---------- your name and photo ---------- */
 export const myName = () => localStorage.getItem('gf_name') || '', myPhoto = () => localStorage.getItem('gf_photo') || '';
-/** Whether you've chosen a username yet. A name from your Google account doesn't count: others only see one you picked. */
+/** Whether others have a name for you yet: one you chose, or the one from your Google account. */
 export const named = () => { const c = cloud(); return c && c.prof ? !!c.prof.name : !!myName(); };
-/** Names that look alike count as the same one. */
-export const keyOf = n => n.toLowerCase().replace(/[ ._'\-]/g, '');
-/** A username as it will be kept, or '' when it won't do. */
-export const tidy = t => { const n = String(t || '').normalize('NFKC').replace(/\s+/g, ' ').trim(); return /^[\p{L}\p{N}][\p{L}\p{N} ._'\-]{1,19}$/u.test(n) && keyOf(n).length > 1 ? n : ''; };
+export { keyOf, tidy };
 const online = () => { const c = cloud(); if (!c || !c.prof) throw new Error('Couldn\u2019t connect. Check your connection and try again.'); return c; };
 let heard = () => {};
 /** f runs whenever you change your username. */
 export const onName = f => { heard = f; };
-async function claim(name) {
+/** first: only for someone who has no name at all, whatever another tab did in the meantime. */
+async function claim(name, first) {
   const c = online(), { S, db, uid, prof } = c, key = keyOf(name), old = prof.name ? keyOf(prof.name) : ''; if (name === prof.name) return;
-  await S.runTransaction(db, async t => {
+  const other = await S.runTransaction(db, async t => {
+    if (first) { const u = await t.get(S.doc(db, 'users', uid)), n = u.exists() && u.data().name; if (n) return n; }
     const at = S.doc(db, 'names', key), x = await t.get(at); if (x.exists() && x.data().uid !== uid) throw new Error('Someone already has that name. Try another.');
     t.set(at, { uid: uid, name: name }); if (old && old !== key) t.delete(S.doc(db, 'names', old)); t.set(S.doc(db, 'users', uid), { name: name }, { merge: true });
-  }); learned({ name: name }); heard();
+  }); learned({ name: other || name }); heard();
 }
+let naming = null;
+/** Someone without a username goes by their Google name until they change it. Gives true once they have a name. */
+export const nameMe = () => naming || (naming = (async () => {
+  const c = cloud(); if (!c || !c.prof) return false; if (c.prof.name) return true;
+  for (const n of tries(me.name)) {
+    try { await claim(n, true); toast('Other players see you as ' + myName() + '.', 'Change it', () => editMe()); return true; } catch (e) { if (!/^Someone/.test(e.message)) return false; } // no connection: later
+  } return false;
+})().finally(() => { naming = null; }));
+/** Is it still the name from Google? */
+export const borrowed = () => { const n = myName(), g = me && fromGoogle(me.name); return !!n && !!g && (n === g || n.replace(/ \d+$/, '') === fromGoogle(me.name, 15)); };
 async function setPhoto(v) { const { S, db, uid } = online(); await S.setDoc(S.doc(db, 'users', uid), { photo: v }, { merge: true }); learned({ photo: v }); }
 /** Any picture, cut to a small square. Drawing it again also leaves behind where and when it was taken. */
 async function shrink(file) {

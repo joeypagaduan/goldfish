@@ -59,7 +59,7 @@ export function lookForTables(now) {
   clearTimeout(looking); looking = setTimeout(() => lookForTables(), 3000); const list = $('[data-live=list]'), any = $('[data-live]'); if (!any || document.hidden) return; showTables(); if (!now && Date.now() - looked < (list ? 9000 : 60000)) return;
   looked = Date.now(); P.findTables().then(showTables, () => {});
 }
-const known = async () => P.named() || await P.editMe('Other players need to know who they\u2019re playing with.');
+const known = async () => P.named() || await P.nameMe() || await P.editMe('Other players need to know who they\u2019re playing with.');
 export const tablesDo = {
   host: async () => { if (await known()) leaveFirst(() => host(newRoom(word(8), myName()))); }, rejoin: () => back(), tables: () => show('tables'),
   take: async b => { const c = b.dataset.code; if (await known()) enter(c); }, watch: async b => { const c = b.dataset.code; if (await known()) watchAt(c); },
