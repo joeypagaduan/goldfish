@@ -5,7 +5,7 @@ import * as D from './decks.js';
 import { reloadOpts } from './settings.js';
 import { FIREBASE } from './config.js';
 
-const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck', 'gf_fav', 'gf_folders', 'gf_hands', 'gf_toured', 'gf_read', 'gf_sleeve', 'gf_sleeves'], PER_PERSON = KEYS.concat('gf_live', 'gf_photo', 'gf_livebot');
+const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_named', 'gf_livedeck', 'gf_fav', 'gf_folders', 'gf_hands', 'gf_toured', 'gf_read', 'gf_sleeve', 'gf_sleeves'], PER_PERSON = KEYS.concat('gf_live', 'gf_photo', 'gf_livebot');
 let app = null, A = null, S = null, auth = null, db = null, prof = null, kept = '', index = null; // prof: what's stored online about you; null until it has been read
 /** Who's signed in: { uid, name, email }, or null. */
 export let me = null;

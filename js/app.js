@@ -11,7 +11,7 @@ import { temperPick } from './icons.js';
 import { setScene } from './music.js';
 import { SCENE } from './art.js';
 import { setUp, tablesTab, tablesDo, joinSubmit, tableClick, tableChange, tableDrawn, invited, seated, back, atTable, atGame, lookForTables } from './live.js';
-import { editMe, named, borrowed, myName, myPhoto, myGames, dropGame } from './people.js';
+import { editMe, greet, named, borrowed, myName, myPhoto, myGames, dropGame } from './people.js';
 import { startPeople, lookForPeople, friendsTab, friendsDo, addPal, beHere, goAway, hush } from './friends.js';
 import { statsPage } from './stats.js';
 import { lookInside } from './deckview.js';
@@ -23,11 +23,11 @@ let decks = [], index = { players: [] }, precons = [], busy = '', saved = null, 
 
 /** For anyone who isn't signed in yet. */
 function door(note) {
-  setScene('home'); app.onsubmit = app.onchange = app.oninput = null; app.innerHTML = '<div class="splash"><div class="say"><h1>gold<i>fish</i></h1><p>' + (invited() ? 'A friend has invited you to their table. Sign in to join.' : 'Playtest your Magic decks against opponents that play back.') + '</p><div class="row"><button class="go" data-do="signin">Sign in with Google</button></div><p class="fine" role="status">' + esc(note || 'Your decks and settings are kept with your account, and other players can\u2019t see them. They see your Google name until you choose another.') + '</p><p class="by">Created by <b>' + esc(MAKER) + '</b></p></div>' + SCENE + '</div>'; $('.go', app).focus({ focusVisible: false });
+  setScene('home'); app.onsubmit = app.onchange = app.oninput = null; app.innerHTML = '<div class="splash"><div class="say"><h1>gold<i>fish</i></h1><p>' + (invited() ? 'A friend has invited you to their table. Sign in to join.' : 'Playtest your Magic decks against opponents that play back.') + '</p><div class="row"><button class="go" data-do="signin">Sign in with Google</button></div><p class="fine" role="status">' + esc(note || 'Your decks and settings are kept with your account, and other players can\u2019t see them. You choose the name they see.') + '</p><p class="by">Created by <b>' + esc(MAKER) + '</b></p></div>' + SCENE + '</div>'; $('.go', app).focus({ focusVisible: false });
   app.onclick = async e => { const b = e.target.closest('[data-do=signin]'); if (!b) return; b.disabled = true; try { await A.begin(); if (await A.signIn()) { b.textContent = 'Getting your decks\u2026'; return await inside(); } b.disabled = false; } catch (x) { door(/^(Your browser|Couldn|Google)/.test(x.message) ? x.message : 'Couldn\u2019t reach the sign-in service. Check your connection and try again.'); } };
 }
 /** Signed in: open your own storage, then the opening screen or a friend's table. */
-async function inside() { await A.enter(); startPeople(() => ($('.table') ? 'game' : atTable() ? 'table' : '')); if (invited()) await arrive(); else { await opening(); welcome().catch(() => {}); } }
+async function inside() { await A.enter(); startPeople(() => ($('.table') ? 'game' : atTable() ? 'table' : '')); const hello = greet().catch(() => {}); if (invited()) { await hello; await arrive(); } else { await opening(); await hello; redraw(); welcome().catch(() => {}); } }
 /** Someone with no decks and no game yet is new: offer the tutorial, once. */
 async function welcome() { if (localStorage.getItem('gf_toured')) return; await load(); if (decks.length || index.players.length || A.copying().name || saved) return; if (tab !== 'home' || !$('.home nav', app) || $('.dlg')) return; offerLesson(lesson, toured); }
 const toured = () => localStorage.setItem('gf_toured', '1');

@@ -24,26 +24,31 @@ async function claim(name, first) {
     t.set(at, { uid: uid, name: name }); if (old && old !== key) t.delete(S.doc(db, 'names', old)); t.set(S.doc(db, 'users', uid), { name: name }, { merge: true });
   }); learned({ name: other || name }); heard();
 }
-let naming = null;
+let naming = null, asking = false;
 /** Someone without a username goes by their Google name until they change it. Gives true once they have a name. */
 export const nameMe = () => naming || (naming = (async () => {
   const c = cloud(); if (!c || !c.prof) return false; if (c.prof.name) return true;
   for (const n of tries(me.name)) {
-    try { await claim(n, true); toast('Other players see you as ' + myName() + '.', 'Change it', () => editMe()); return true; } catch (e) { if (!/^Someone/.test(e.message)) return false; } // no connection: later
+    try { await claim(n, true); if (!asking) toast('Other players see you as ' + myName() + '.', 'Change it', () => editMe()); return true; } catch (e) { if (!/^Someone/.test(e.message)) return false; } // no connection: later
   } return false;
 })().finally(() => { naming = null; }));
 /** Is it still the name from Google? */
 export const borrowed = () => { const n = myName(), g = me && fromGoogle(me.name); return !!n && !!g && (n === g || n.replace(/ \d+$/, '') === fromGoogle(me.name, 15)); };
+/** Asks someone new for a username, once. Their Google name is filled in, and it's theirs already if they'd rather keep it. */
+export async function greet() {
+  if (localStorage.getItem('gf_named')) return; asking = true;
+  try { if (!await Promise.race([nameMe(), new Promise(ok => setTimeout(ok, 6000))]) || !cloud()) return; if (borrowed() || /^Player \d{4}$/.test(myName())) await editMe('This is what other players see when you\u2019re online or at a table. You can change it any time.', true); localStorage.setItem('gf_named', '1'); } finally { asking = false; }
+}
 async function setPhoto(v) { const { S, db, uid } = online(); await S.setDoc(S.doc(db, 'users', uid), { photo: v }, { merge: true }); learned({ photo: v }); }
 /** Any picture, cut to a small square. Drawing it again also leaves behind where and when it was taken. */
 async function shrink(file) {
   const i = await createImageBitmap(file), n = Math.min(i.width, i.height), c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.fillStyle = '#16191e'; g.fillRect(0, 0, 128, 128); g.drawImage(i, (i.width - n) / 2, (i.height - n) / 2, n, n, 0, 0, 128, 128);
   for (const q of [.85, .7, .5, .3]) { const u = c.toDataURL('image/jpeg', q); if (u.length <= 20000) return u; } throw new Error('big');
 }
-/** Your username and photo. Gives true once they're saved. */
-export const editMe = why => new Promise(ok => {
-  let pic = myPhoto(), saved = false; const c = cloud(), start = myName(), new_ = !named();
-  const m = modal('<h2>' + (new_ ? 'Choose your username' : 'Your name and photo') + '</h2>' + (why ? '<p class="soft">' + esc(why) + '</p>' : '') + '<form class="meform"><div class="row pic"><span id="mp"></span><button type="button" data-do="pick">Choose a photo\u2026</button><button type="button" class="plain" data-do="none">Remove photo</button><input type="file" id="mf" accept="image/*" hidden></div><label>Username<input name="n" maxlength="20" autocomplete="off" spellcheck="false" required autofocus value="' + esc(start) + '"></label><p class="bad" role="alert"></p><p class="soft">Anyone signed in can see both while you\u2019re online or at a table. A photo is optional.</p><div class="row"><button class="go">Save</button><button type="button" data-do="close">Cancel</button></div></form>', { pick: () => $('#mf', m).click(), none: () => { pic = ''; draw(); } }, { onclose: () => ok(saved) });
+/** Your username and photo. Gives true once they're saved. fresh: someone new is being asked, and can keep what's filled in. */
+export const editMe = (why, fresh) => new Promise(ok => {
+  let pic = myPhoto(), saved = false; const c = cloud(), start = myName(), new_ = fresh || !named();
+  const m = modal('<h2>' + (new_ ? 'Choose your username' : 'Your name and photo') + '</h2>' + (why ? '<p class="soft">' + esc(why) + '</p>' : '') + '<form class="meform"><div class="row pic"><span id="mp"></span><button type="button" data-do="pick">Choose a photo\u2026</button><button type="button" class="plain" data-do="none">Remove photo</button><input type="file" id="mf" accept="image/*" hidden></div><label>Username<input name="n" maxlength="20" autocomplete="off" spellcheck="false" required autofocus value="' + esc(start) + '"></label><p class="bad" role="alert"></p><p class="soft">' + (fresh ? 'A photo is optional.' : 'Anyone signed in can see both while you\u2019re online or at a table. A photo is optional.') + '</p><div class="row"><button class="go">Save</button><button type="button" data-do="close">' + (fresh ? 'Keep \u201c' + esc(start) + '\u201d' : 'Cancel') + '</button></div></form>', { pick: () => $('#mf', m).click(), none: () => { pic = ''; draw(); } }, { onclose: () => ok(saved), stay: !!fresh }); if (fresh) $('[name=n]', m).select();
   const say = t => { $('.bad', m).textContent = t; }, draw = () => { $('#mp', m).innerHTML = avatar($('[name=n]', m).value || '?', pic, 'xl'); $('[data-do=none]', m).hidden = !pic; }; draw(); $('[name=n]', m).oninput = () => { say(''); draw(); };
   $('#mf', m).onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { pic = await shrink(f); say(''); draw(); } catch (x) { say('That picture couldn\u2019t be opened. Try a JPEG or PNG.'); } };
   $('form', m).onsubmit = async e => {

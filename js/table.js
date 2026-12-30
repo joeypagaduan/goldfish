@@ -1356,7 +1356,7 @@ function help() {
 
 /* ---------- keys ---------- */
 document.addEventListener('keydown', e => {
-  if (!$('.table')) { if (e.key === 'Escape' && modalOpen()) closeModal(); return; }
+  if (!$('.table')) { if (e.key === 'Escape' && modalOpen() && !modalStays()) closeModal(); return; }
   if (aiming() && $('#menu').hidden) { if (e.key === 'Escape') { e.preventDefault(); return skipTargets(); } if (e.key === 'Enter' && !e.target.matches('button')) { const b = $('#modal .go') || $('#aimbar [data-aim=next]'); if (b && !b.disabled) b.click(); return; } if (!/^z$/i.test(e.key) || e.ctrlKey || e.metaKey) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') cancelAim(); return; } }
   if (e.key === 'Escape') { closeMenu(); if (modalOpen()) { if (!modalStays()) closeModal(); return; } aim = null; pick = null; sel.clear(); if (atk && atk.g.size) { atk.g.clear(); toast(''); } return render(); }
   // while a dialog is open only the card keys work, and only when you aren't typing

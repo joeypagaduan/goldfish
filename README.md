@@ -84,7 +84,7 @@ The Shared deck format is for Dandân and decks like it. `state.shared` is set, 
 - Players draw for the turn themselves (`sharedAuto` turns that off), and the computer waits before its draw when a player holds something that could change it. The computer orders cards by who draws next, and only uses what it has seen (`knows`).
 
 ## Friends and messages
-- Someone without a username gets the name on their Google account (`js/names.js`, with a number when it's taken), claimed the same way as one they type. Email addresses are never used.
+- Someone without a username gets the name on their Google account (`js/names.js`, with a number when it's taken), claimed the same way as one they type, and is asked once to choose their own (`greet` in `js/people.js`; `gf_named` remembers it was asked). Email addresses are never used.
 - Anyone signed in is listed while Goldfish is open: `online/{uid}` is written again every minute, and other browsers read the list every half minute while it's on screen.
 - Friendships go by account, not username. A new username is written to all of that person's pairs at once, so friends keep each other and see the new name.
 - `friends/{uid}_{uid}` is a pair of people, from the first request on. Only the one who was asked can answer, and a no can't be asked again. Their messages are below it, and only the two of them can read those. They aren't encrypted from end to end.
