@@ -1,5 +1,5 @@
 // Which lands to tap for a spell, so that what's left can still cast the most from your hand. It never sacrifices anything, and never takes damage or life without asking.
-import { faceOf, facts, has, isCreature, stats } from './engine.js';
+import { faceOf, facts, has, isCreature, mayPlay, stats } from './engine.js';
 import { kicks } from './spells.js';
 const ALL = ['W', 'U', 'B', 'R', 'G'], LAND = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' }, NUM = { one: 1, two: 2, three: 3 };
 const syms = t => (t.match(/\{[^}]+\}/g) || []).map(z => z.slice(1, -1).toUpperCase());
@@ -148,7 +148,8 @@ export function change(s, p, card, defs) {
  * way: { cost, text } of the half or face being cast; a: the cast action, for X, kicker and squad.
  */
 export function payment(s, p, i, way, a, defs, byHand) {
-  const c = s.cards[i], d = defs[c.d] || {}; if (!way.cost && !/^0$|\{0\}/.test(way.cost || '') && d.cmc) return { odd: true }; if (!way.cost) return { tap: [], mana: {}, hurt: 0 }; if (ODD.test(way.text || '')) return { odd: true };
+  const c = s.cards[i], d = defs[c.d] || {}, let_ = mayPlay(c, p) ? c.may : null; if (let_ && (let_.free || let_.life)) return { tap: [], mana: {}, hurt: 0 }; if (let_ && let_.any) way = Object.assign({}, way, { cost: String(way.cost || '').replace(/\{(?!X\}|\d+\})[^}]+\}/gi, '{1}') }); // mana of any type can pay for it
+  if (!way.cost && !/^0$|\{0\}/.test(way.cost || '') && d.cmc) return { odd: true }; if (!way.cost) return { tap: [], mana: {}, hurt: 0 }; if (ODD.test(way.text || '')) return { odd: true };
   const off = change(s, p, c, defs); if (off == null) return { odd: true }; const more = [], k = a.kick || {}, l = kicks(way.text || ''); if (k.with && k.with.length) k.with.forEach(z => { const q = l.find(y => y.cost === z); for (let n = 0; n < (q && q.many ? k.n : 1); n++) more.push(z); }); else if (k.n) return { odd: true };
   ['squad', 'offspring'].forEach(w => { const q = l.find(y => y.w === w); for (let n = 0; q && n < +(k[w] || 0); n++) more.push(q.cost); }); if (more.some(z => !/^(\{[^}]+\})+$/.test(z))) return { odd: true };
   const b = bill(way.cost.split(' // ')[0] + more.join(''), a.x, (c.z === 'command' ? (s.seats[p].tax[i] || 0) * 2 : 0)); b.any = Math.max(0, b.any + off);

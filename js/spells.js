@@ -5,6 +5,8 @@ import { facts, has, common } from './engine.js';
 import { halves } from './answers.js';
 import { keyed } from './keywords.js';
 import { rung } from './levels.js';
+import { digOf } from './dig.js';
+import { isRoom } from './rooms.js';
 
 const NUMS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'], LATER = 990001; // LATER stands for a number that is counted when the spell resolves
 const digits = t => t.replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten)\b/g, w => NUMS.indexOf(w)).replace(/\u2212/g, '-');
@@ -17,6 +19,7 @@ export function ways(d, k) {
   const h = halves(d), spell = x => /Instant|Sorcery/.test(x.type), names = String(d.name || '').split(' // ');
   if (!d.faces && h.length > 1 && h.every(spell)) return h.map((x, j) => Object.assign({ label: names[j] || 'Half ' + (j + 1), half: j }, x));
   if (!d.faces && h.length > 1 && !spell(h[0]) && h.slice(1).every(spell)) return h.map((x, j) => Object.assign({ label: (/Land/.test(x.type) ? 'Play ' : 'Cast ') + names[j] }, j ? Object.assign({ half: j }, /Adventure|Omen/.test(x.type) ? {} : { copy: true }) : {}, x)); // an adventure or an omen. copy: a creature that has to be prepared first, and then casts a copy from the battlefield
+  if (isRoom(d) && h.length > 1) return h.map((x, j) => Object.assign({ label: 'Cast ' + names[j], half: j }, x));
   const one = Object.assign({ label: 'Cast it normally' }, h[d.faces ? k || 0 : 0]), over = spell(one) && one.text.match(/^overload (\{.*\})/m);
   return over ? [one, { label: 'Overload ' + over[1].toUpperCase(), type: one.type, cost: over[1].toUpperCase(), text: one.text.replace(/\btarget\b/g, 'each') }] : [one];
 }
@@ -164,7 +167,7 @@ const VERB = /^(draws?|gains? |loses? \d|mills?|discards?|sacrifices?|creates?|g
 export function parse(text, x, o) {
   let t = lapse(text.replace(/"[^"]*"/g, '"\u2026"')); if (x != null) t = t.replace(/\bx\b/g, x);
   const slots = [], fx = [], left = [], say = q => q.replace(/@(\d+)/g, (z, k) => slots[k].label), cut = /\binstead\b/.test(t.split('\n').filter(l => !/^choose |^if you control a commander/.test(l)).join('\n')); let last = -1;
-  t.split('\n').map(l => l.trim().replace(/^[a-z' ]{4,30} \u2014 (?=[a-z~])/, '')).filter(l => l && !SILENT.test(l) && !/^\u2022/.test(l) || /^choose .*target/.test(l)).forEach(line => line.split(/\.\s+|\.$|;\s/).forEach(raw => {
+  t.split('\n').map(l => l.trim().replace(/^[a-z' ]{4,30} \u2014 (?=[a-z~])/, '')).filter(l => l && !SILENT.test(l) && !/^\u2022/.test(l) || /^choose .*target/.test(l)).forEach(line => { const g = cut ? null : digOf(line, w => { const m = mark(w, slots); last = slots.length - 1; return +m.slice(1); }, o); if (g) line = g.rest; line.split(/\.\s+|\.$|;\s/).forEach(raw => {
     let c = digits(raw.trim().replace(/^(then|and),? /, '')); if (!c || (SILENT.test(c) && !/^choose .*target/.test(c)) || /^(then )?shuffle$/.test(c)) return; const whole = raw.trim().replace(/^then,? /, ''), before = slots.length; c = mark(c, slots); const it = slots.length > before ? before : last;
     const named = z => (it < 0 ? z : z.replace(/^(tap|untap|exile|destroy|return|goad) (it|them|that (?:creature|permanent|card|artifact)|those (?:creatures|permanents|cards))\b/, '$1 @' + it).replace(/^(put .+ counters? on) (?:it|them|that creature|those creatures)$/, '$1 @' + it).replace(/^(it|they|that (?:creature|player)|those creatures) (?=gets? |draws? |loses? |gains? \d|discards? |mills? )/, '@' + it + ' ').replace(/\b(its|their|that (?:creature|spell|permanent|player|artifact|land)'s) controllers?\b/, '@' + it + "'s controller")); c = named(c);
     if (slots.length > before) last = slots.length - 1; if (cut) return left.push(whole);
@@ -185,7 +188,7 @@ export function parse(text, x, o) {
     const bits = c.split(/, then | and then |, and | and /); if (bits.length < 2 || /\bfor each\b|\bif\b|\bunless\b|\btwice\b|\bthat many\b|\bthat much\b/.test(c) || bits.some(b => /^@\d+$/.test(b))) return left.push(whole);
     const subj = (c.match(/^(@\d+(?:'s controller)?|(?:[a-z-]+ )*?creatures you control(?= (?:gets?|gain) )|each opponent|each player|that player) /) || [])[1], rest = []; let some = 0; bits.forEach((b0, k) => { const b = named(b0), full = k && subj && VERB.test(b) ? subj + ' ' + b : k && /^create /.test(bits[0]) && /^(a|an|\d+) .*\btokens?\b/.test(b) ? 'create ' + b : b, late = rest.some(l => /scry|surveil|library|look at|reveal|explore|choose a card name/.test(l)), g = sure(full); if (g && !(late && g.some(f => /^(draw|mill)$/.test(f.k)))) { add(g); some++; } else rest.push(say(b)); });
     if (some) left.push(...rest); else left.push(whole);
-  }));
+  }); if (g) fx.push(...g.fx); });
   return { slots: slots, fx: fx, left: left };
 }
 /** Puts the chosen targets into the effects. picks: for each slot, a list of card ids and 'p0'-style players. shares: how divided damage was split. */

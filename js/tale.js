@@ -14,8 +14,11 @@ export function tales(a, b, act) {
   if (a === b || /^(sortHand|handOrder|undo|out)$/.test(act.t)) return []; const out = [];
   b.seats.forEach((x, p) => {
     const w = a.seats[p]; if (x.kind !== 'deck' || x.lost || !w) return; const mine = (act.seat == null ? b.turn.seat : act.seat) === p, all = !!b.shared, // all: one library for everyone, so its news is told once, about whoever acted
-       add = (what, l, o) => { const q = parts(l, o && o.seen); out.push(Object.assign({ p: p, what: what, n: l.length, parts: q }, o && o.by ? { by: o.by } : {}, o && o.shuffled ? { shuffled: true } : {})); };
+       add = (what, l, o) => { const q = parts(l, o && o.seen); out.push(Object.assign({ p: p, what: what, n: l.length, parts: q }, o && o.by ? { by: o.by } : {}, o && o.of != null ? { of: o.of } : {}, o && o.shuffled ? { shuffled: true } : {})); };
     if (act.t === 'arrange' && mine) { const done = new Set(), l = ['top', 'bottom', 'hand', 'graveyard', 'exile', 'battlefield'].flatMap(z => (act[z] || []).filter(i => !done.has(i) && a.cards[i] && (all || a.cards[i].o === p) && a.cards[i].z === 'library' && done.add(i)).map(i => [b.cards[i] || a.cards[i], z])); if (l.length) add(KIND[act.as] || 'look', l); return; }
+    if (act.t === 'decide' && a.todo && a.todo.what === 'dig') { // someone looked at the top of another library: told once, about them
+      if (!mine) return; const l = [['top', 'top'], ['bottom', 'bottom'], ['hand', 'hand'], ['graveyard', 'graveyard'], ['exile', 'exile'], ['veil', 'exile'], ['battlefield', 'battlefield']].flatMap(([z, to]) => (Array.isArray(act[z]) ? act[z] : []).filter(i => b.cards[i]).map(i => [b.cards[i], to])); if (l.length) add('look', l, { of: a.todo.foe }); return;
+    }
     if (act.t === 'decide' && mine && a.todo && /^(order|tell)$/.test(a.todo.what)) return add('look', (act.ids || []).filter(i => b.cards[i]).map((i, k) => [b.cards[i], a.todo.what === 'order' ? 'top' : ['hand', 'top', 'bottom'][k]]));
     if (act.t === 'decide' && mine && a.todo && a.todo.what === 'sift') { const low = a.todo.to === 'bottom', l = (act.ids || []).map(i => [b.cards[i], 'top']).concat((act.off || []).map(i => [b.cards[i], low ? 'bottom' : 'graveyard'])).filter(q => q[0]); return l.length ? add(low ? 'scry' : 'surveil', l) : undefined; }
     if (act.t === 'mulligan' && mine) return add('mulligan', x.hand.map(i => [b.cards[i], 'hand']), { shuffled: true });
@@ -37,11 +40,11 @@ export function tales(a, b, act) {
 }
 const cards = n => (n === 1 ? 'a card' : n + ' cards');
 /** What a player did, in words: [after their name, then what became of the cards]. */
-export function tell(t) {
+export function tell(t, whose) {
   const n = t.n, where = { top: 'on top', bottom: 'on the bottom', library: 'into the library', hand: 'to hand', graveyard: 'to the graveyard', exile: 'to exile', battlefield: 'onto the battlefield', command: 'to the command zone' };
-  const head = { look: 'looked at the top ' + (n === 1 ? 'card' : n), scry: 'scried ' + n, surveil: 'surveilled ' + n, search: 'searched their library', shuffle: 'shuffled their library', mulligan: 'took a mulligan', keep: 'kept a hand', mill: 'milled ' + cards(n), exile: 'exiled ' + cards(n) + ' from the top', draw: 'drew ' + cards(n), discard: 'discarded ' + cards(n), take: 'took ' + cards(n) + ' from their library', put: 'put ' + cards(n) + ' into their library' }[t.what];
+  const head = { look: 'looked at the top ' + (n === 1 ? 'card' : n) + (t.of != null && whose ? ' of ' + whose(t.of) + ' library' : ''), scry: 'scried ' + n, surveil: 'surveilled ' + n, search: 'searched their library', shuffle: 'shuffled their library', mulligan: 'took a mulligan', keep: 'kept a hand', mill: 'milled ' + cards(n), exile: 'exiled ' + cards(n) + ' from the top', draw: 'drew ' + cards(n), discard: 'discarded ' + cards(n), take: 'took ' + cards(n) + ' from their library', put: 'put ' + cards(n) + ' into their library' }[t.what];
   const l = /^(shuffle|mulligan|mill|exile|draw|discard)$/.test(t.what) ? [] : t.parts.map(x => x.n + ' ' + where[x.to]); if (t.what === 'search' && !n) l.push('found nothing'); if (t.shuffled && t.what !== 'shuffle') l.push(t.what === 'mulligan' ? 'shuffled up and drew ' + n : 'then shuffled');
   return [head, l.join(', ')];
 }
 /** What a player is in the middle of. */
-export const during = d => ({ search: 'is searching their library', look: 'is looking at the top ' + (d.n === 1 ? 'card' : d.n + ' cards'), scry: 'is scrying ' + d.n, surveil: 'is surveilling ' + d.n }[d.what]);
+export const during = (d, whose) => ({ search: 'is searching their library', look: 'is looking at the top ' + (d.n === 1 ? 'card' : d.n + ' cards') + (d.of != null && whose ? ' of ' + whose(d.of) + ' library' : ''), scry: 'is scrying ' + d.n, surveil: 'is surveilling ' + d.n }[d.what]);

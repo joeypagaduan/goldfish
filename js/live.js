@@ -11,7 +11,7 @@ import { getKv, setKv } from './decks.js';
 import { open } from './library.js';
 import { FORMATS } from './engine.js';
 import { temper, temperPick } from './icons.js';
-import { openTable, receive, lookers, closeTable, putAway, listHeard } from './table.js';
+import { openTable, receive, lookers, closeTable, putAway, listHeard, wanted } from './table.js';
 import { voiceAt, voiceOff, voiceBack, voiceHeard, voiceBox, micOf } from './voice.js';
 import { setScene } from './music.js';
 import { play as sound } from './sound.js';
@@ -105,7 +105,7 @@ function heard(m) {
   if (!L) return; if (!messageOk(m)) { if (Date.now() - odd > 60000) { odd = Date.now(); toast('The host sent something that doesn\u2019t make sense, so it was ignored.'); } return; } if (m.k === 'voice' || m.k === 'rtc') return voiceHeard(m);
   if (m.k === 'chat' || m.k === 'react') { chatHeard(m); if (elsewhere()) { const x = m.k === 'chat' && !m.all && m.list.filter(y => y.who).pop(); if (x && x.p !== L.me) toast(x.who + ': ' + x.text.slice(0, 80), 'Open', toTable); showTables(); } return; }
   if (m.k === 'doing') { if (L.G) lookers(m.list); return; }
-  if (m.k === 'decklist') return listHeard(m);
+  if (m.k === 'decklist') return listHeard(m); if (m.k === 'want') return wanted(m);
   if (m.k === 'over') { const rec = m.rec && clean(m.rec); if (m.rec && !rec) return; if (rec) P.saveGame(rec).then(x => { if (x) toast('Saved to your stats.'); }).catch(() => {}); else if (/^[\w-]{1,40}$/.test(m.id)) P.dropGame(m.id).catch(() => {}); return; }
   if (m.k === 'room') { let first = !L.info; if (L.info && !m.going && elsewhere()) come(L.info, m); if (L.watch && m.me >= 0) { L.watch = false; first = true; keep({ code: L.code, token: L.token }); } L.info = m; L.me = m.me; chatSeat(m.me); if (L.G) L.G.info = m; if (!m.going) { if (L.G) { L.G = null; closeTable(); closeModal(); show('tables'); } else lobby(); askHost(); if (first && !L.host && !L.watch) lastDeck(); } else { askHost(); if (L.G) receive(null); } return; }
   if (m.k === 'state') {

@@ -4,7 +4,7 @@
 // Computer opponents play from here too: bot.js decides, and pilot() does it after a pause.
 import { tidySleeve } from './backs.js';
 import { at, stopAt, spend, tidyStops, waved, leaves, onward } from './steps.js';
-import { newGame, reduce, nextUp, drawWaiting } from './engine.js';
+import { newGame, reduce, nextUp, drawWaiting, seer } from './engine.js';
 import { choose } from './pool.js';
 import { botSeat, think, touches } from './bot.js';
 import { rowsOf } from './study.js';
@@ -15,7 +15,7 @@ const BEAT = 130; // the pause between steps that go by on their own
 export const MAX = 5, FANS = 8; // players at a table, and people watching
 /** Stands in for a face-down card that isn't yours. */
 export const DOWN = { id: '~down', name: 'Face-down card', type: 'Creature', text: '', cost: '', p: '2', q: '2', cmc: 0 };
-const OWN = /^(waive|draw|shuffle|mulligan|keep|arrange|mana|sortHand|handOrder|discard|fire|pass|await|out|cast|use|told|kind|found|rise|stay|decide|cycle|door|bearer|level)$/, TURN = /^(nextTurn|phase|attack|blocked|damage|endCombat)$/;
+const OWN = /^(waive|draw|shuffle|mulligan|keep|arrange|mana|sortHand|handOrder|discard|fire|pass|await|out|cast|use|told|kind|found|rise|stay|decide|cycle|door|bearer|level|layout|unlock)$/, TURN = /^(nextTurn|phase|attack|blocked|damage|endCombat)$/;
 const ANY = /^(move|mill|tap|untapAll|must|freeze|life|cmdDamage|seatCounter|title|tempt|tax|counter|mod|clearMod|flip|down|attach|detach|control|token|copy|hurt|sac|edict|roll|block|playon)$/;
 const clip = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const num = v => v == null || (typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e6);
@@ -130,8 +130,10 @@ export function openRoom(R, send, changed, roll, later = soon) {
   function check(a, p) {
     if (!moveOk(a, R.g.seats.length)) return 'That didn\u2019t work.'; const g = R.g, seat = a.seat == null ? g.turn.seat : a.seat, cards = (a.ids || (a.id ? [a.id] : [])).map(i => g.cards[i]).filter(Boolean), T = g.turn.seat;
     if (!g.seats[seat] || !sane(a)) return 'That didn\u2019t work.'; if (a.t === 'playon') return g.end ? null : ''; if (g.end && a.t !== 'roll') return 'The game is over.'; if (g.seats[p].lost && a.t !== 'roll') return 'You\u2019re out of this game.'; if (!g.started && !/^(keep|mulligan|out|roll)$/.test(a.t)) return 'Everyone has to keep a hand first.';
-    if (a.t === 'decide') return g.todo && g.todo.p === p && g.todo.k === a.k ? null : ''; if (g.todo && !/^(out|life|roll|sortHand|handOrder|counter|seatCounter|tap|mana|door|title|tempt|bearer)$/.test(a.t)) return g.todo.p === p ? 'Finish your choice first.' : nameOf(g.todo.p) + ' is choosing something.';
+    if (a.t === 'decide') return g.todo && g.todo.p === p && g.todo.k === a.k ? null : ''; if (g.todo && !/^(out|life|roll|sortHand|handOrder|counter|seatCounter|tap|mana|door|title|tempt|bearer|layout)$/.test(a.t)) return g.todo.p === p ? 'Finish your choice first.' : nameOf(g.todo.p) + ' is choosing something.';
     if (cards.some(c => (c.z === 'hand' && c.o !== p) || (c.z === 'library' && (g.shared ? !glimpsed(seen_, p, c.i) : c.o !== p)))) return g.shared && cards.some(c => c.z === 'library') ? 'Look at those cards first.' : 'You can\u2019t do that with ' + nameOf(cards[0].o) + '\u2019s hidden cards.';
+    if (a.t === 'mill' && a.down && seat !== p) return 'Ask to look at the top of ' + nameOf(seat) + '\u2019s library first.'; // face down, only you would know them
+    if ([].concat(a.fx || []).some(f => f && (f.k === 'dredge' || f.k === 'until' || (f.k === 'ask' && f.what === 'dig')))) { const x = a.t === 'fire' ? (g.trig || []).find(y => y.k === a.k) : cards[0], d = x && R.defs[x.d]; if (!d || !/\blibrary\b/i.test([d.text, ...(d.faces || []).map(y => y.text)].join(' '))) return 'That didn\u2019t work.'; }
     if (OWN.test(a.t) || (a.t === 'sac' && a.owe != null)) { if (sim(seat) && /^(draw|discard)$/.test(a.t)) return null; if (seat !== p) return 'Only ' + nameOf(seat) + ' can do that.'; if (/^(fire|pass)$/.test(a.t)) { const l = (g.trig || []).filter(x => (a.t === 'fire' ? x.k === a.k : (a.ks || []).includes(x.k))); return l.length && l.every(x => x.seat === p) ? null : ''; } if (a.t === 'use' && cards.some(c => c.c !== p)) return 'You don\u2019t control that.'; return null; }
     if (TURN.test(a.t)) {
       if (R.gate && R.gate === here_() && p === T && !g.stack.length && pausers().length) return pausers().map(nameOf).join(' and ') + ' paused the game here.';
@@ -148,7 +150,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
   function apply(acts, p, sys) {
     const was = R.g, told_ = []; let g = was;
     try { for (const a of acts) { const n = g; g = reduce(g, a, R.defs); if (g !== n) told_.push(...tales(n, g, a)); if (g !== n) stamp(g, !sys && a.seat != null && a.seat !== p ? a.seat : null, p); } } catch (e) { console.error(e); return false; }
-    if (g === was || !gameOk(g)) return false; const t = Date.now(); R.ms += Math.max(0, Math.min(t - R.at, 600000)); R.at = t; past.push({ g: was, p: p, sys: !!sys }); if (past.length > 80) past.shift(); R.g = g; if (g.started && (g.clock !== was.clock || !was.started)) { R.gate = ''; R.ending = false; R.walk = sim(g.turn.seat) || halt() ? null : 'main1'; } else if (g.turn.phase !== was.turn.phase && R.walk && halt()) R.walk = null; current(); show(was, acts, told_.slice(0, 12)); return true;
+    if (g === was || !gameOk(g)) return false; const t = Date.now(); R.ms += Math.max(0, Math.min(t - R.at, 600000)); R.at = t; const run = acts.length === 1 && acts[0].run != null ? acts[0].run : null, l_ = past[past.length - 1]; if (!(run != null && !sys && l_ && l_.p === p && l_.run === run)) past.push({ g: was, p: p, sys: !!sys, run }); if (past.length > 80) past.shift(); R.g = g; if (g.started && (g.clock !== was.clock || !was.started)) { R.gate = ''; R.ending = false; R.walk = sim(g.turn.seat) || halt() ? null : 'main1'; } else if (g.turn.phase !== was.turn.phase && R.walk && halt()) R.walk = null; current(); show(was, acts, told_.slice(0, 12)); return true;
   }
   function moves(p, m) {
     const acts = (Array.isArray(m.acts) ? m.acts : []).slice(0, 40).filter(a => a && typeof a === 'object' && typeof a.t === 'string'), T = R.g && R.g.turn.seat; if (!R.g || !acts.length) return;
@@ -156,7 +158,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
     // every turn goes through all of its steps, one after the other: a jump ahead becomes a walk
     const a0 = acts[0], k0 = at(R.g.turn.phase); if (a0.t === 'nextTurn' || (a0.t === 'phase' && at(a0.to) > k0)) { R.walk = a0.t === 'phase' ? a0.to : k0 < 2 ? 'main1' : 'next'; if (R.ending) return; const m = stride(); return m ? step(m, true) : drawWaiting(R.g) ? no(p, 'Draw for the turn first.') : undefined; }
     if (a0.t === 'phase') R.walk = null; if (p === T && acts.some(a => /^(cast|attack)$/.test(a.t)) && at(R.walk) !== 2) R.walk = null;
-    acts.forEach(a => { if (a.t === 'keep') Object.assign(a, { manualDraw: false }, R.seats[T].prefs, { stopAtUpkeep: true }); if (a.t === 'draw') a.linger = true; if (/^(phase)$/.test(a.t)) a.manualDraw = !!R.seats[T].prefs.manualDraw; if (a.t === 'block') R.oks = R.oks.filter(q => q !== p); if (a.t === 'fire') { a.all = reaches(p, a); if (playing().some(q => q !== p && on(q) && (a.all || R.seats[q].every))) a.t = 'hang'; } });
+    acts.forEach(a => { if (a.down) a.by = p; if (a.t === 'keep') Object.assign(a, { manualDraw: false }, R.seats[T].prefs, { stopAtUpkeep: true }); if (a.t === 'draw') a.linger = true; if (/^(phase)$/.test(a.t)) a.manualDraw = !!R.seats[T].prefs.manualDraw; if (a.t === 'block') R.oks = R.oks.filter(q => q !== p); if (a.t === 'fire') { a.all = reaches(p, a); if (playing().some(q => q !== p && on(q) && (a.all || R.seats[q].every))) a.t = 'hang'; } });
     const l0 = acts.find(a => a.t === 'attack'); if (l0 && (l0.list || []).some(x => x && sim(x.to))) for (let k = acts.length - 1; k >= 0; k--) if (acts[k].t === 'blocked') acts.splice(k, 1); // computer opponents choose their blocks first
     if (p === T && acts.some(a => /^(cast|phase|attack)$/.test(a.t))) R.ending = false; const gone = acts.some(a => a.t === 'out'); if (!apply(acts, p)) return; if (!glance.has(R.seats[p].token)) seen_.delete(R.seats[p].token);
     if (gone) { if (R.hold === p) R.hold = null; if (R.g.started && !R.g.end && R.g.seats[R.g.turn.seat].lost && playing().length) { R.ending = false; apply([turnTo()], p, true); } else if (!R.g.started) begin(); }
@@ -176,11 +178,11 @@ export function openRoom(R, send, changed, roll, later = soon) {
   /* ---------- what each player sees ---------- */
   /** p is -1 for people watching: they see a hand only when its player shows it to everyone, or lets watchers see it. */
   const shown_ = (p, i) => glimpsed(glance, p, i) || (p >= 0 && !!R.g.todo && R.g.todo.p === p && (R.g.todo.ids || []).includes(i)), asked_ = (p, i) => p >= 0 && !!R.g.todo && R.g.todo.p === p && (R.g.todo.ids || []).includes(i); // the cards a spell is showing them
-  const sees = (p, q) => p === q || R.open.includes(q) || (p < 0 && !!R.seats[q].peek), secret = (c, p) => (c.z === 'library' && (R.g.shared ? !shown_(p, c.i) : c.o !== p)) || (c.z === 'hand' && !sees(p, c.o) && !asked_(p, c.i));
+  const sees = (p, q) => p === q || R.open.includes(q) || (p < 0 && !!R.seats[q].peek), secret = (c, p) => (c.z === 'library' && (R.g.shared ? !shown_(p, c.i) : c.o !== p && !asked_(p, c.i))) || (c.z === 'hand' && !sees(p, c.o) && !asked_(p, c.i));
   /** The game as one player may see it: no one else's hand, no library but their own, and no luck to look ahead at. */
   function view(p) {
-    const g = R.g, cards = {}; Object.values(g.cards).forEach(c => { if (secret(c, p)) return; cards[c.i] = c.down && c.o !== p ? Object.assign({}, c, { d: DOWN.id, face: 0 }) : c; });
-    return Object.assign({}, g, { hung: (g.hung || []).map(h => Object.assign({}, h, { fx: h.fx.map(f => { const x = Object.assign({}, f); delete x.ids; return x; }) })), rng: 0, dead: [], bare: undefined, todo: g.todo && g.todo.p !== p ? Object.assign({}, g.todo, { ids: undefined, ok: undefined }) : g.todo, cards: cards, seats: g.seats.map((x, k) => (k === p && !g.shared ? x : Object.assign({}, x, k === p ? {} : { friend: true }, { knows: undefined, library: x.library.map(i => (g.shared && shown_(p, i) ? i : null)), hand: sees(p, k) ? x.hand : x.hand.map(i => (asked_(p, i) ? i : null)) }))) });
+    const g = R.g, cards = {}; Object.values(g.cards).forEach(c => { if (secret(c, p)) return; cards[c.i] = c.down && (p < 0 || seer(c) !== p) ? Object.assign({}, c, { d: DOWN.id, face: 0, half: null, kind: null }) : c; });
+    return Object.assign({}, g, { hung: (g.hung || []).map(h => Object.assign({}, h, { fx: h.fx.map(f => { const x = Object.assign({}, f); delete x.ids; return x; }) })), rng: 0, dead: [], bare: undefined, todo: g.todo && g.todo.p !== p ? Object.assign({}, g.todo, { ids: undefined, ok: undefined, say: undefined }) : g.todo, cards: cards, seats: g.seats.map((x, k) => (k === p && !g.shared ? x : Object.assign({}, x, k === p ? {} : { friend: true }, { knows: undefined, library: x.library.map(i => ((g.shared ? shown_(p, i) : asked_(p, i)) ? i : null)), hand: sees(p, k) ? x.hand : x.hand.map(i => (asked_(p, i) ? i : null)) }))) });
   }
   /** Sends everyone their view. was, acts: what just happened, for the animations. */
   function show(was, acts, tale) { if (R.g) { settle(); R.seats.forEach((x, p) => { if (on(p)) state(p, was, acts, null, tale); }); fans.forEach((f, t) => state(-1, was, acts, t, tale)); } changed(); lag = R.g && R.g.started && slow().length ? lag || Date.now() : 0; pilot(); if (R.g) stroll(); }
@@ -218,9 +220,19 @@ export function openRoom(R, send, changed, roll, later = soon) {
   const eyes = new Map(), tellEyes = () => everyone({ k: 'doing', list: [...eyes].map(([t, d]) => Object.assign({ p: seatOf(t) }, d)).filter(d => d.p >= 0) }), noEyes = t => { if (t == null) { glance.clear(); seen_.clear(); } else if (glance.delete(t) && R.g && here.has(t) && seatOf(t) >= 0) state(seatOf(t)); if (t == null ? eyes.size : eyes.has(t)) { if (t == null) eyes.clear(); else eyes.delete(t); tellEyes(); } };
   function peeks(p, m) {
     const t = R.seats[p].token; if (!m.what) return noEyes(t); if (m.todo && !(R.g && R.g.todo && R.g.todo.p === p)) return; if (!R.g || R.g.seats[p].lost || !/^(search|look|scry|surveil)$/.test(m.what) || !calmly('eyes ' + t)) return;
-    const f = (R.g.seats[p].find || [])[0], n = Number.isInteger(m.n) ? Math.max(1, Math.min(m.n, R.g.seats[p].library.length)) : 1; eyes.set(t, Object.assign({ what: m.what, n: m.what === 'search' ? 0 : n }, m.what === 'search' && m.find && f ? { by: String(f.by) } : {})); tellEyes();
+    const f = (R.g.seats[p].find || [])[0], n = Number.isInteger(m.n) ? Math.max(1, Math.min(m.n, R.g.seats[p].library.length)) : 1; eyes.set(t, Object.assign({ what: m.what, n: m.what === 'search' ? 0 : n }, m.what === 'search' && m.find && f ? { by: String(f.by) } : {}, m.todo && R.g.todo.foe != null && R.g.todo.what === 'dig' ? { of: R.g.todo.foe, n: R.g.todo.ids.length } : {})); tellEyes();
     if (R.g.shared && !m.todo) { const l = m.what === 'search' ? true : new Set(R.g.seats[p].library.slice(0, n)); glance.set(t, l); seen_.set(t, l); state(p); }
   }
+
+  /* ---------- asking to look at the top of someone's library ---------- */
+  const wants = new Map(); // who asked: { to, n }
+  function delve(p, m) {
+    const g = R.g, q = m.seat; if (!g || !g.started || g.shared || g.end || !Number.isInteger(q) || q === p || !g.seats[q] || g.seats[q].kind !== 'deck' || !Number.isInteger(m.n) || m.n < 1 || m.n > 99) return; if (g.seats[p].lost || g.seats[q].lost) return no(p, 'That player is out of the game.'); if (g.todo) return no(p, 'Someone is choosing something. Try again in a moment.');
+    if (!g.seats[q].library.length) return no(p, nameOf(q) + '\u2019s library is empty.'); if (sim(q)) return reveal(p, q, m.n); if (!on(q)) return no(p, nameOf(q) + ' isn\u2019t connected, so they can\u2019t say yes.'); if (!calmly('want ' + R.seats[p].token)) return; wants.set(p, { to: q, n: m.n }); send(R.seats[q].token, { k: 'want', p, n: m.n });
+  }
+  function reveal(p, q, n) { if (R.g.todo) return no(p, 'Someone is choosing something. Try again in a moment.'); if (apply([{ t: 'dig', seat: p, foe: q, n }], p, true)) progress(); }
+  /** The owner of the library answers. */
+  function grant(q, m) { const w = wants.get(m.p); if (!w || w.to !== q) return; wants.delete(m.p); if (!R.g || !R.g.started || R.g.end || R.g.seats[m.p].lost || R.g.seats[q].lost) return; if (m.yes === true) reveal(m.p, q, w.n); else no(m.p, nameOf(q) + ' said no.'); }
 
   /** Anyone in the game, or watching it, may look at any player's deck list. */
   function list(token, m) { const x = R.seats[m.seat]; if (R.g && x && deckAt(x)) send(token, { k: 'decklist', game: R.game, seat: m.seat, name: deckAt(x).name, rows: rowsOf(deckAt(x)) }); }
@@ -248,7 +260,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
   function join(token, name, o = {}) {
     if (!okToken(token)) return 'That didn\u2019t work.'; let p = seatOf(token);
     if (p < 0) { if (bars(token, o)) return 'The host removed you from this table.'; if (R.g) return 'That game has already started.'; if (R.seats.length >= R.max) return 'That table is full.'; seat(token, called_(name, 'Player ' + (R.seats.length + 1)), o); p = R.seats.length - 1; } else if (o.photo !== undefined) R.seats[p].photo = photoOf(o.photo);
-    here.add(token); R.seats[p].busy = false; told.delete(token); voice.delete(token); lobby(); tellVoices(); send(token, { k: 'chat', all: true, list: R.chat }); if (R.done) ended(token); if (R.g) { show(); progress(); tellEyes(); } return p;
+    here.add(token); R.seats[p].busy = false; told.delete(token); voice.delete(token); lobby(); tellVoices(); send(token, { k: 'chat', all: true, list: R.chat }); if (R.done) ended(token); if (R.g) { show(); progress(); tellEyes(); } wants.forEach((w, q) => { if (w.to === p) send(token, { k: 'want', p: q, n: w.n }); }); return p;
   }
   /** Whether anyone may come and watch. */
   const canWatch = () => !R.lock && fans.size < FANS;
@@ -258,7 +270,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
     fans.delete(token); const f = { name: called_(name, 'Someone'), photo: photoOf(o.photo), uid: clip(o.uid, 40), token: token }; fans.set(token, f); told.delete(token); voice.delete(token); lobby(); tellVoices(); send(token, { k: 'chat', all: true, list: R.chat }); note(f.name + ' is watching'); if (R.g) { state(-1, null, null, token); tellEyes(); } return -1;
   }
   function unwatch(token, text) { const f = fans.get(token); if (!f) return; if (text) send(token, { k: 'bye', text: text }); fans.delete(token); told.delete(token); voice.delete(token); busy.delete(token); lobby(); tellVoices(); note(f.name + ' stopped watching'); }
-  function left(token) { if (fans.has(token)) return unwatch(token); if (!here.delete(token)) return; const p = seatOf(token); told.delete(token); busy.delete(token); busy.delete('eyes ' + token); noEyes(token); if (p < 0) return; if (R.hold === p) R.hold = null; voice.delete(token); if (R.ask === token) R.ask = null; lobby(); tellVoices(); if (R.g) { if (R.g.todo && R.g.todo.p === p) unstick(); show(); progress(); } }
+  function left(token) { if (fans.has(token)) return unwatch(token); if (!here.delete(token)) return; const p = seatOf(token); told.delete(token); busy.delete(token); busy.delete('eyes ' + token); noEyes(token); if (p < 0) return; wants.delete(p); if (R.hold === p) R.hold = null; voice.delete(token); if (R.ask === token) R.ask = null; lobby(); tellVoices(); if (R.g) { if (R.g.todo && R.g.todo.p === p) unstick(); show(); progress(); } }
   function drop(p) { const t = R.seats[p].token; if (R.ask === t) R.ask = null; R.seats.splice(p, 1); here.delete(t); told.delete(t); voice.delete(t); lobby(); tellVoices(); }
   /** Whether everyone has a deck. If not, p hears who it's waiting for. */
   function ready(p) { const idle = R.seats.find(x => !deckAt(x)); if (idle) no(p, one() ? nameOf(0) + ' hasn\u2019t chosen the deck everyone shares yet.' : (idle === R.seats[p] ? 'You haven\u2019t' : idle.name + ' hasn\u2019t') + ' chosen a deck yet.'); return !idle; }
@@ -268,10 +280,12 @@ export function openRoom(R, send, changed, roll, later = soon) {
   function answer(p, yes) {
     if (p !== 0 || R.g || !R.ask) return; const q = seatOf(R.ask); if (yes && ready(p)) return start(); R.ask = null; if (q > 0) no(q, yes ? 'The game couldn\u2019t start yet. Someone needs to choose a deck.' : nameOf(0) + ' isn\u2019t ready to start yet.'); lobby();
   }
+  /** In no particular order, so a card's number says nothing about which card it is. */
+  const mixed = l => { const a = l.slice(); for (let i = a.length - 1; i > 0; i--) { const j = roll(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   function start() {
-    const l = R.seats, decks = l.map(deckAt); R.ask = null; noEyes(); if (due) due(); due = null; stuck = null; lag = 0; l.forEach(x => { x.busy = false; });
+    const l = R.seats, decks = l.map(deckAt); R.ask = null; noEyes(); wants.clear(); if (due) due(); due = null; stuck = null; lag = 0; l.forEach(x => { x.busy = false; });
     R.defs = {}; decks.forEach(d => Object.assign(R.defs, d.cards)); past = []; told.clear(); l.forEach(x => { x.stops = []; }); Object.assign(R, { game: R.game + 1, walk: null, gate: '', oks: [], key: '', hold: null, ending: false, open: [], more: [], done: null, ms: 0, at: Date.now() });
-    R.g = newGame(l.map((x, k) => (x.bot ? Object.assign(botSeat(decks[k], x.bot.aggro, x.bot.inter, R.fmt === 'commander'), { name: x.name }) : { name: x.name, kind: 'deck', deck: { commanders: decks[k].commanders, main: decks[k].main } })), { format: R.fmt, life: R.life, seed: roll(4294967295), first: roll(l.length), rolled: true, skipFirstDraw: l.length === 2 }); lobby(); show();
+    R.g = newGame(l.map((x, k) => (x.bot ? Object.assign(botSeat(Object.assign({}, decks[k], { main: mixed(decks[k].main) }), x.bot.aggro, x.bot.inter, R.fmt === 'commander'), { name: x.name }) : { name: x.name, kind: 'deck', deck: { commanders: decks[k].commanders, main: mixed(decks[k].main) } })), { format: R.fmt, life: R.life, seed: roll(4294967295), first: roll(l.length), rolled: true, skipFirstDraw: l.length === 2 }); lobby(); show();
   }
   function handle(token, m) {
     const p = seatOf(token); if (!m || typeof m !== 'object' || sim(p)) return;
@@ -282,7 +296,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
       door: () => { const a = R.list, b = R.lock; if (typeof m.list === 'boolean') R.list = m.list; if (typeof m.lock === 'boolean') R.lock = m.lock; if (R.lock && !b) [...fans.keys()].forEach(t => unwatch(t, 'The players closed this table to spectators.')); if (R.list !== a) note(x.name + (R.list ? ' put the table back on the list' : ' hid the table')); if (R.lock !== b) note(x.name + (R.lock ? ' closed the table to spectators' : ' opened the table to spectators')); if (R.list !== a || R.lock !== b) lobby(); },
       eject: () => { const f = [...fans.values()].find(y => y.name === m.name); if (f) { bar(f); unwatch(f.token, 'You were removed from this table.'); } },
       won: () => { if (p || !R.g || !R.g.started || R.done || !R.g.seats[m.seat]) return; finish(m.seat, true); },
-      act: () => moves(p, m), look: () => peeks(p, m), undo: () => R.g && undo(p), defs: () => { if (R.g) { learn(m.defs); show(); } },
+      act: () => moves(p, m), delve: () => delve(p, m), grant: () => grant(p, m), look: () => peeks(p, m), undo: () => R.g && undo(p), defs: () => { if (R.g) { learn(m.defs); show(); } },
       ok: () => { const a = current(); if (!a || m.key !== a.key || !a.who.includes(p) || R.oks.includes(p)) return; R.oks.push(p); show(); progress(); },
       // a trigger someone has an answer to
       stop: () => { const a = current(); if (!a || a.what !== 'trig' || m.key !== a.key || !a.who.includes(p)) return; if (apply([{ t: 'stop', seat: p }], p)) progress(); },
