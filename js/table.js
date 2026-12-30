@@ -28,6 +28,7 @@ import { payment } from './tap.js';
 import { STEPS, SACS, stepName, at, stopAt, turned, spend, waved, leaves, onward } from './steps.js';
 import { mySleeve, paintSleeves, onSleeve } from './sleeves.js';
 import { MARKS, RING, icon, markName, held as holding, giving, bearer } from './marks.js';
+import { crumble } from './dust.js';
 import { snapshot, glide, fly, deal, pop, riffle, bump, dragGhost, spotlight, showing } from './motion.js';
 
 const app = $('#app');
@@ -69,7 +70,7 @@ export function openTable(game, onLeave) {
   app.innerHTML = '<div class="table' + (G.live ? ' live' : '') + (watching() ? ' watch' : '') + '"><div class="top" id="tp"></div><aside class="side"><div class="preview" id="pv"><p>Point at a card to see it here.' + (watching() ? '' : '<br><br>Right-click for everything you can do.') + '</p></div><div class="cardtext" id="pt"></div>' + (G.live ? logAndChat() + voiceBox() : '<div class="log" id="lg" aria-label="Game log"></div>') + '<details class="snd"' + (opt.mixer ? ' open' : '') + '><summary>Sound</summary>' + mixer(!!G.live) + '</details></aside><section class="mid" id="md"><div class="fallen" id="fl" aria-label="Eliminated players" hidden></div><div class="others" id="ot"></div><div id="ft" hidden></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside></div>';
   $('.snd').ontoggle = e => { if (e.target.open !== opt.mixer) { opt.mixer = e.target.open; keepOpts(); } };
   save();
-  tense = false; mood_music(); render(); if (G.live) chatDown(); if (!st().started) { sound('shuffle'); rollFirst(watching() ? () => {} : opening); } else { plan(); pump(); choosing(); }
+  tense = false; mood_music(); render(); if (st().end) gameOver(500); if (G.live) chatDown(); if (!st().started) { sound('shuffle'); rollFirst(watching() ? () => {} : opening); } else { plan(); pump(); choosing(); }
 }
 /** What's happening at the table, for the tutorial. Null when no table is open. */
 export const peekTable = () => (G && $('.table') ? { state: st(), lesson: !!G.lesson, undone: future.length, aiming: aiming(), picked: atk ? atk.m.size : 0 } : null);
@@ -96,7 +97,7 @@ function placeOf(p) { const e = p === me ? $('#mn') : $('[data-opp="' + p + '"]'
 /** The front of a card, for showing it on its own. */
 function frontOf(id) { const d = G && G.defs[id]; if (!d) return null; const x = faceOf(d, { face: 0 }), e = document.createElement('div'); e.innerHTML = x.img ? '<img src="' + esc(x.img) + '" alt="">' : '<div class="noimg"><b>' + esc(x.name) + '</b><br>' + esc(x.type) + '</div>'; return e.firstChild; }
 /** Other players' news about hidden cards. What you did yourself, you already saw. */
-const others_ = l => l.filter(x => st().seats[x.p] && (watching() || x.p !== me)), storied = l => stageTales(others_(l || []));
+const others_ = l => l.filter(x => st().seats[x.p] && (watching() || x.p !== me)), storied = l => { (l || []).forEach(x => { if (x.shuffled && x.p !== me && !shared()) riffle($('[data-opile="' + x.p + ' library"]')); }); stageTales(others_(l || [])); };
 export function lookers(l) { if (G && $('.table')) stageDoing(others_(l)); }
 /** Tells the table you're looking at hidden cards, or that you're done. Only that you are, never which. */
 function looking(what, n, find, todo) { if (G && G.live && !watching()) G.link.send({ k: 'look', what: what, n: n, find: !!find, todo: !!todo }); }
@@ -161,7 +162,7 @@ const walking = () => { const w = G.live ? you(st().turn.seat) && G.live.walk : 
 function halt(s) { const T = s.turn; if (stopAt(stops(), T.seat, T.phase, s.clock)) { G.stops = spend(stops(), T.seat, T.phase, s.clock); return true; } return T.phase === 'upkeep' && !!opt.stopAtUpkeep; }
 /** The next step of a person's turn that is moving along by itself, or null. */
 function stride(s) {
-  const T = s.turn; if (!s.started || !isHuman(s.seats[T.seat]) || s.seats[T.seat].lost || T.over) return null;
+  const T = s.turn; if (s.end || !s.started || !isHuman(s.seats[T.seat]) || s.seats[T.seat].lost || T.over) return null;
   if (s.clock !== walkAt) { walkAt = s.clock; walk = at(T.phase) < 2 && !halt(s) ? 'main1' : null; } if (!walk) return null;
   const goal = walk === 'next' ? 5 : at(walk); if (at(T.phase) >= goal) { if (walk === 'next') { walk = null; ending = true; } else walk = null; return null; }
   return s.stack.length || s.todo || s.combat || (s.hung || []).length || (s.trig || []).length || drawWaiting(s) ? null : { who: T.seat, act: onward(s, { manualDraw: byHand_() }), ms: beat(), walk: true };
@@ -179,10 +180,21 @@ function mark(p, ph, how) {
   const s = st(), now = turned(stops(), p, ph, s.clock, how), x = now.find(y => y.s === p && y.p === ph); setStops(now); if (!G.live) plan(); render(); const late = p === s.turn.seat && s.started && (at(ph) < at(s.turn.phase) || (ph === s.turn.phase && waved(s)));
   return !x ? 'No pause at ' + your(p) + ' ' + stepName[ph] + '.' : x.e ? 'The game pauses at ' + your(p) + ' ' + stepName[ph] + ' every turn.' : 'The game pauses at ' + your(p) + (late ? ' next ' : ' ') + stepName[ph] + (late ? ', since this one is over.' : ', once. Click again for every turn.');
 }
-/** Every player's steps, to pick where to pause. */
+/** Where players most often want to pause, for one click: the next opponent's upkeep and end step, and the last chance before your own turn. */
+function likely() {
+  const s = st(), n = s.seats.length, ok = p => s.seats[p].kind === 'deck' && !s.seats[p].lost && !you(p), after = k => { for (let j = 0; j < n; j++) { const p = (k + j) % n; if (ok(p)) return p; } return -1; }, T = s.turn.seat, soon = after(T + 1); let last = -1; for (let j = 1; j < n && last < 0; j++) if (ok((me - j + n) % n)) last = (me - j + n) % n; if (soon < 0) return [];
+  const early = ok(T) && at(s.turn.phase) < 5 ? T : soon, l = [[soon, 'upkeep', 'Before they draw'], [early, 'end', early === T ? 'This turn' : 'Their next turn'], [last, 'end', 'Right before your turn']]; return l.filter((x, k) => l.findIndex(y => y[0] === x[0] && y[1] === x[1]) === k);
+}
+/** Every player's steps, to pick where to pause. It hangs under the bar with the steps. */
 function stopsBox() {
-  const m = modal('<h2>Pause the game at a step</h2><p class="soft">The turn waits there until you carry on, so you can cast something. Click once to pause one time, and again to pause every turn.</p><div class="stops_"></div><div class="row"><button class="go" data-do="close">Done</button><button data-do="none">Clear all</button></div>', { none: () => { setStops([]); plan(); render(); draw(); }, st: b => { mark(+b.dataset.p, b.dataset.v); draw(); } });
-  const draw = () => { const s = st(), l = s.seats.map((x, p) => p).filter(p => s.seats[p].kind === 'deck' && !s.seats[p].lost), order = l.filter(p => p !== me).concat(l.includes(me) ? me : []); $('.stops_', m).innerHTML = '<span></span>' + STEPS.map(x => '<b>' + PHASES.find(y => y[0] === x)[1] + '</b>').join('') + order.map(p => '<em style="' + tint(p) + '">' + (p === me ? 'Your turn' : esc(s.seats[p].name)) + '</em>' + STEPS.map(x => { const y = stopAt(stops(), p, x, s.clock), k = !y || (y.u != null && !y.e) ? 'Off' : y.e ? 'Every turn' : 'Once'; return '<button data-do="st" data-p="' + p + '" data-v="' + x + '" class="' + (k === 'Off' ? '' : k === 'Once' ? 'once' : 'every') + '" aria-label="' + esc(p === me ? 'Your turn' : s.seats[p].name) + ', ' + stepName[x] + ': ' + k + '">' + (k === 'Off' ? '' : k) + '</button>'; }).join('')).join(''); }; draw(); m.style.width = '760px';
+  const m = modal('<header><h2>Pause the game</h2><button class="plain" data-do="close" aria-label="Close">' + svg('M6 6l12 12M18 6L6 18') + '</button></header><p class="soft">The turn waits there until you carry on, so you can cast something.</p><div class="quick_"></div><div class="stops_"></div><footer><span class="soft">Click a step once to pause one time, again for every turn.</span><button data-do="none">Clear all</button><button class="go" data-do="close">Done</button></footer>', { none: () => { setStops([]); plan(); render(); draw(); }, st: b => { mark(+b.dataset.p, b.dataset.v); draw(b); }, qk: b => { mark(+b.dataset.p, b.dataset.v, b.getAttribute('aria-pressed') === 'true' ? 'off' : 'once'); draw(b); } });
+  const state = (p, x) => { const y = stopAt(stops(), p, x, st().clock); return !y || (y.u != null && !y.e) ? 'Off' : y.e ? 'Every turn' : 'Once'; };
+  const draw = from => {
+    const s = st(), l = s.seats.map((x, p) => p).filter(p => s.seats[p].kind === 'deck' && !s.seats[p].lost), order = l.filter(p => p !== me).concat(l.includes(me) ? me : []), again_ = from && '[data-do=' + from.dataset.do + '][data-p="' + from.dataset.p + '"][data-v=' + from.dataset.v + ']';
+    $('.quick_', m).innerHTML = likely().map(([p, x, why]) => { const on = state(p, x) !== 'Off'; return '<button data-do="qk" data-p="' + p + '" data-v="' + x + '" style="' + tint(p) + '" aria-pressed="' + on + '"><i>' + svg(PIC[x]) + '</i><span><b>' + esc(s.seats[p].name) + '\u2019s ' + stepName[x] + '</b><small>' + why + '</small></span></button>'; }).join('');
+    $('.stops_', m).innerHTML = '<span></span>' + STEPS.map(x => '<b>' + PHASES.find(y => y[0] === x)[1] + '</b>').join('') + order.map(p => '<em style="' + tint(p) + '">' + face(p) + '<span>' + (p === me ? 'Your turn' : esc(s.seats[p].name)) + '</span></em>' + STEPS.map(x => { const k = state(p, x); return '<button data-do="st" data-p="' + p + '" data-v="' + x + '" style="' + tint(p) + '" class="' + (k === 'Off' ? '' : k === 'Once' ? 'once' : 'every') + (s.started && p === s.turn.seat && x === s.turn.phase ? ' here' : '') + '" aria-label="' + esc(p === me ? 'Your turn' : s.seats[p].name) + ', ' + stepName[x] + ': ' + k + '"><i>' + svg(PIC[x]) + '</i>' + (k === 'Off' ? '' : k) + '</button>'; }).join('')).join('');
+    if (again_) { const e = $(again_, m); if (e) e.focus(); }
+  }; draw(); m.classList.add('pausing'); m.parentElement.classList.add('under');
 }
 /* ---------- being told to sacrifice something ---------- */
 /** seat.owe: what a card made you sacrifice. You choose which. */
@@ -223,18 +235,37 @@ function after() {
 }
 /** Things worth saying out loud after a change: someone is out, or something is left for you. */
 function news(a, b) {
-  const in_ = s => s.seats.map((x, p) => p).filter(p => !s.seats[p].lost); if (G.live && b.started && in_(a).length > 1 && in_(b).length === 1 && !you(in_(b)[0])) toast(b.seats[in_(b)[0]].name + ' wins on turn ' + b.turn.n + '.');
-  const fallen = in_(a).filter(p => b.seats[p].lost && !you(p)); if (b.started && fallen.length && in_(b).length > 1) toast(fallen.map(p => b.seats[p].name).join(' and ') + (fallen.length > 1 ? ' are' : ' is') + ' eliminated.'); if (watching()) return;
+  const in_ = s => s.seats.map((x, p) => p).filter(p => !s.seats[p].lost); if (G.live && b.started && watching() && in_(a).length > 1 && in_(b).length === 1) toast(b.seats[in_(b)[0]].name + ' wins on turn ' + b.turn.n + '.');
+  const fallen = in_(a).filter(p => b.seats[p].lost && !you(p)); if (b.started && fallen.length && !b.end && in_(b).length > 1) toast(fallen.map(p => b.seats[p].name).join(' and ') + (fallen.length > 1 ? ' are' : ' is') + ' eliminated.'); if (watching()) return;
   b.log.filter(l => l.seq && !a.log.some(x => x.seq === l.seq) && isHuman(b.seats[l.p])).forEach(l => { const from = MAKES.test(l.text.toLowerCase()) && Object.values(b.cards).find(c => l.text.endsWith('(' + faceOf(G.defs[c.d], c).name + ')')); const dig = l.text.toLowerCase().replace(/\b(two|three|four|five|six|seven)\b/, w => ['two', 'three', 'four', 'five', 'six', 'seven'].indexOf(w) + 2).match(/^(?:you )?(scry|surveil|look at the top) (\d+)\b/), eye = dig && /^look/.test(dig[1]); toast('Left for you: ' + l.text.toLowerCase(), from ? 'Make tokens' : dig ? (eye ? 'Look' : cap(dig[1])) : 'OK', () => { if (from) makeFor(from.d); else if (dig && $('.table')) look(eye ? undefined : dig[1], +dig[2]); }); });
   if (b.shared) { /* Dandân's own trigger sees to it */ } else { const had = stranded(a, G.defs).map(x => x.c.i), lone = stranded(b, G.defs).filter(x => !had.includes(x.c.i) && (!G.live || x.c.c === me)); if (lone.length) toast((you(lone[0].c.c) ? 'You control' : b.seats[lone[0].c.c].name + ' controls') + ' no ' + (lone[0].land === 'Plains' ? 'Plains' : lone[0].land + 's') + ': sacrifice ' + [...new Set(lone.map(x => faceOf(G.defs[x.c.d], x.c).name))].join(' and '), 'Sacrifice', () => { const now = new Set(stranded(st(), G.defs).map(x => x.c.i)), l = lone.filter(x => now.has(x.c.i)); [...new Set(l.map(x => x.c.c))].forEach(p => act({ t: 'sac', ids: l.filter(x => x.c.c === p).map(x => x.c.i), seat: p })); }); }
-  const foesIn = s => s.seats.filter((x, p) => p !== me && !x.lost).length, S = b.seats[me];
-  if (foesIn(a) && !foesIn(b)) return over('You win on turn ' + b.turn.n, 'Every opponent is out, and you finished at ' + S.life + ' life.');
+  const S = b.seats[me];
+  const last = s => s.end || (s.started && !s.on && s.seats.length > 1 && in_(s).length === 1); if (last(b) && !last(a)) { const e = ended(), won = e.w != null && you(e.w); held = false; duck(5000); sound(won ? 'win' : 'lose', 700); return gameOver(); } if (last(b)) return;
   if (G.live && b.seats[me].lost) return; const dead = x => x.life <= 0 || x.dry || (x.counters.Poison || 0) >= 10 || Object.values(x.cmd).some(v => v >= 21);
   if ((G.live || b.seats.some(x => x.bot)) && !S.lost && dead(S) && !dead(a.seats[me])) over('You\u2019re out on turn ' + b.turn.n, S.life <= 0 ? 'Your life reached ' + S.life + '.' : S.dry ? 'You had to draw from an empty library.' : 'Poison or commander damage got you.');
 }
+/** The game is decided: { w: who won, or null }. Otherwise null. */
+const ended = () => { const s = st(); if (s.end) return s.end; const l = s.seats.map((x, p) => p).filter(p => !s.seats[p].lost); return s.started && !s.on && s.seats.length > 1 && l.length === 1 ? { w: l[0] } : null; };
+/** Out, with their cards gone. Whoever falls last keeps theirs on the table. */
+const away_ = x => x.lost && !x.fell;
+let overT = 0;
+/** You're out while others play on. */
 function over(title, text) {
-  if (G.live) { duck(5000); const won = /win/.test(title), host = G.live.host; sound(won ? 'win' : 'lose', 700); setTimeout(() => { if (!$('.table') || !G.live) return; modal('<h2>' + esc(title) + '</h2><p class="soft">' + esc(text) + '</p><div class="row">' + (won ? (host ? '<button class="go" data-do="lobby">Play again</button>' : '') + '<button data-do="close">Stay here</button>' : '<button class="go" data-do="out">I\u2019m out, but I\u2019ll stay</button><button data-do="close">Keep going</button><button data-do="undo">Undo that</button>') + '</div>' + (won && !host ? '<p class="soft">The host can start another game.</p>' : ''), { lobby: () => { closeModal(); G.link.leave('lobby'); }, out: () => { closeModal(); act({ t: 'out', seat: me }); }, undo: () => { closeModal(); undo(); } }, { stay: true }); }, 700); return; }
-  held = true; duck(5000); sound(/win/.test(title) ? 'win' : 'lose', 700); setTimeout(() => modal('<h2>' + esc(title) + '</h2><p class="soft">' + esc(text) + '</p><div class="row"><button class="go" data-do="again">Play again</button><button data-do="on">Keep going</button><button data-do="undo">Undo that</button><button class="plain" data-do="out">Back to decks</button></div>', { again: () => { closeModal(); again(); }, on: () => { closeModal(); hold(false); }, undo: () => { closeModal(); held = false; undo(); }, out: () => { closeModal(); quit(); } }, { stay: true }), 700);
+  held = !G.live; duck(5000); sound('lose', 700); clearTimeout(overT);
+  overT = setTimeout(() => { if (!$('.table') || ended()) return; const done = f => () => { closeModal(); held = false; f(); }; modal('<h2>' + esc(title) + '</h2><p class="soft">' + esc(text) + '</p><div class="row">' + (G.live ? '<button class="go" data-do="out">I\u2019m out, but I\u2019ll stay</button>' : '<button class="go" data-do="again">New game</button>') + '<button data-do="on">Keep playing</button><button data-do="undo">Undo that</button>' + (G.live ? '' : '<button class="plain" data-do="quit">Back to decks</button>') + '</div>', { out: done(() => act({ t: 'out', seat: me })), again: done(again), on: done(plan), undo: done(undo), quit: done(() => quit('', true)) }, { stay: true }); }, 700);
+}
+/** The game is over: play again, or look at how it ended. The button at the top right brings this back. */
+function gameOver(wait) {
+  clearTimeout(overT); overT = setTimeout(() => {
+    if (!$('.table') || !ended() || watching()) return;
+    const draw = () => {
+      const s = st(), w = ended().w, L = G.live, more = (L && L.more) || [], asked__ = more.includes(me), names = more.filter(p => !you(p)).map(p => s.seats[p].name), order = s.seats.map((x, p) => p).sort((x, y) => (y === w) - (x === w) || s.seats[y].life - s.seats[x].life);
+      return '<div class="final" data-final><div class="cup" style="' + (w == null ? '' : tint(w)) + '">' + svg('M7 4h10v5a5 5 0 01-10 0zM7 6H3.500c0 3 1.500 5 4 5M17 6h3.500c0 3-1.500 5-4 5M12 14v4M8 21h8M9.500 18h5') + '</div><h2>' + (w == null ? 'Nobody is left standing' : you(w) ? (s.seats.filter((x, p) => you(p)).length > 1 || !s.seats.some((x, p) => !you(p)) ? esc(s.seats[w].name) + ' wins' : 'You win') : esc(s.seats[w].name) + ' wins') + '</h2><p class="soft">The game ended on turn ' + s.turn.n + '.</p><ul>' + order.map(p => '<li style="' + tint(p) + '"' + (p === w ? ' class="won"' : '') + '>' + (face(p) || '<span class="face">' + esc(s.seats[p].name[0] || '?') + '</span>') + '<b>' + esc(s.seats[p].name) + '</b><span>' + s.seats[p].life + ' life</span></li>').join('') + '</ul></div><div class="row main_">' +
+        (L && !L.host ? '<button class="go" data-do="again"' + (asked__ ? ' disabled' : '') + '>' + (asked__ ? 'Waiting for ' + esc(s.seats[0].name) + '\u2026' : 'New game') + '</button>' : '<button class="go" data-do="again">New game</button>') + '<button data-do="view" autofocus>View the battlefield</button></div>' + (names.length ? '<p class="wants">' + esc(names.join(' and ')) + (names.length > 1 ? ' want' : ' wants') + ' to play again.</p>' : '') + '<div class="row less_">' + (L ? (L.host ? '<button class="plain" data-do="lobby">Change decks</button>' : '') : '<button class="plain" data-do="quit">Back to decks</button>') + ((L ? L.undo : past.length) ? '<button class="plain" data-do="undo">Undo that</button>' : '') + '<button class="plain" data-do="on">Keep playing</button></div>';
+    };
+    const done = f => () => { closeModal(); held = false; f(); }, m = modal(draw(), { again: () => { if (!G.live) return done(again)(); if (G.live.host) { closeModal(); return say({ k: 'again' }); } say({ k: 'again' }); }, view: done(() => { render(); plan(); }), lobby: done(() => G.link.leave('lobby')), quit: done(() => quit('', true)), undo: done(undo), on: done(() => act({ t: 'playon', seat: me })) }, { stay: true }); m.classList.add('over_');
+    redo_ = () => { if (!m.isConnected) return; if (!ended()) return closeModal(); const h = draw(); if (m._was !== h) { m._was = h; m.innerHTML = h; } }; m._was = draw();
+  }, wait == null ? 900 : wait);
 }
 /** Works out what the opponents do next, and does it after a short pause you can stop. */
 function plan() {
@@ -289,11 +320,11 @@ const theirs = () => G.live ? st().turn.seat !== me || G.live.what === 'end' || 
 const nextWords = () => drawWaiting(st()) ? ['drawnow', 'Draw', 'D'] : ['next', at(st().turn.phase) < 2 && st().started ? 'To main phase' : 'Next turn', 'Space'];
 /** The button at the top right: end your turn, or hold the opponents while they act. */
 function mood() {
-  const b = $('#nx'); if (!b) return; if (watching()) { b.dataset.do = 'none'; b.textContent = 'Watching'; b.className = ''; b.title = ''; b.disabled = true; return; } if (G.live) {
+  const b = $('#nx'); if (!b) return; if (watching()) { b.dataset.do = 'none'; b.textContent = 'Watching'; b.className = ''; b.title = ''; b.disabled = true; return; } if (G.live && ended()) { b.dataset.do = 'theend'; b.textContent = 'Play again\u2026'; b.className = 'go' + ((G.live.more || []).some(p => !you(p)) ? ' nudge' : ''); b.title = 'The game is over'; b.disabled = false; return; } if (G.live) {
     const L = G.live, T = st().turn.seat, gone_ = T !== me && !L.on[T], held_ = L.hold != null; b.disabled = held_ && L.hold !== me; b.className = !held_ && T === me && L.what !== 'end' ? 'go' : held_ && L.hold === me ? 'go' : '';
     [b.dataset.do, b.textContent, b.title] = !st().started || st().seats[me].lost ? ['none', st().seats[me].lost ? 'Watching' : 'Opening hands', ''] : held_ ? ['lhold', L.hold === me ? 'Carry on' : st().seats[L.hold].name + ' said hold on', ''] : gone_ ? ['lskip', 'Skip their turn', st().seats[T].name + ' is disconnected'] : T === me && L.what === 'step' ? ['none', 'Paused', ''] : T === me && L.what !== 'end' ? (walking() ? ['none', 'Next turn', ''] : nextWords()) : T === me ? ['none', 'Ending turn\u2026', ''] : ['lhold', 'Hold on', 'Ask everyone to wait while you think']; if (b.dataset.do === 'none') b.disabled = true; return;
   }
-  b.disabled = false; if (coming && coming.walk) { b.dataset.do = 'none'; b.textContent = nextWords()[1]; b.className = 'go'; b.title = ''; b.disabled = true; return; }
+  b.disabled = false; if (ended()) { b.dataset.do = 'theend'; b.textContent = 'Play again\u2026'; b.className = 'go'; b.title = 'The game is over'; return; } if (coming && coming.walk) { b.dataset.do = 'none'; b.textContent = nextWords()[1]; b.className = 'go'; b.title = ''; b.disabled = true; return; }
   const t = theirs() || (coming && !coming.next);
   if (theirs() && !skip && !held && waiting()) { b.dataset.do = 'skip'; b.textContent = 'Skip to my turn'; b.className = ''; b.title = 'Only stop for things that affect you'; return; }
   b.dataset.do = t ? 'hold' : nextWords()[0]; b.textContent = t ? (held ? 'Continue' : 'Hold on') : nextWords()[1]; b.className = t && !held ? '' : 'go'; b.title = t ? 'Pause the opponents so you can respond' : 'Space'; }
@@ -511,6 +542,7 @@ const drawOne = () => { if (!st().started) return; if (shared() && drawWaiting(s
 const undrawn_ = () => { if (!drawWaiting(st()) || theirs()) return false; toast('You haven’t drawn for the turn yet.', 'Draw', drawOne); return true; };
 const drawNow = () => { focus(st().turn.seat); drawOne(); };
 function nextTurn() {
+  if (ended()) return gameOver(0);
   if (aiming()) return; if (drawWaiting(st()) && !theirs()) return shared() ? undrawn_() : drawNow();
   if (!st().started || theirs()) return; if (pending().length) return toast('Deal with your triggers first, or skip them.'); if (remind(nextTurn)) return;
   if (st().combat || st().stack.length) return toast(st().combat ? 'Finish combat first.' : 'Resolve the stack first.');
@@ -611,6 +643,12 @@ function fanOf(p, n) {
   const d = document.createElement('div'), m = Math.min(n, 12), turn = m > 1 ? Math.min(9, 54 / (m - 1)) : 0; d.className = 'handfan'; d.dataset.fan = p; d.title = st().seats[p].name + ' has ' + n + (n === 1 ? ' card' : ' cards') + ' in hand'; d.style.setProperty('--n', Math.max(1, m - 1));
   for (let k = 0; k < m; k++) { const e = document.createElement('i'), o = k - (m - 1) / 2; e.className = 'back'; e.style.cssText = '--o:' + o + ';--r:' + o * turn + 'deg;--y:' + o * o * turn * .035 + 'px'; d.append(e); } if (n) d.insertAdjacentHTML('beforeend', '<b>' + n + '</b>'); return d;
 }
+/** Another player's library and graveyard, on their side of the table. */
+function pilesOf(p) {
+  const x = st().seats[p], d = document.createElement('div'), n = x.graveyard.length, i = x.graveyard[n - 1], name = esc(x.name); d.className = 'opiles';
+  d.innerHTML = '<div class="opile" title="' + name + '\u2019s library"><div class="face_" data-opile="' + p + ' library">' + '<div class="back"></div>'.repeat(Math.min(3, Math.ceil(x.library.length / 25))) + '</div><b>' + x.library.length + '</b></div><div class="opile"><div class="face_" data-opile="' + p + ' graveyard"></div><button class="plain" data-do="zone" data-p="' + p + '" data-v="graveyard" aria-label="' + name + '\u2019s graveyard, ' + n + (n === 1 ? ' card' : ' cards') + '" title="Look through ' + name + '\u2019s graveyard">' + svg('M5 21V10a7 7 0 0114 0v11zM12 8v7M9.500 10.500h5') + n + '</button></div>';
+  if (i) $('[data-opile$=graveyard]', d).append(cardEl(i)); return d;
+}
 function board(p) {
   const b = document.createElement('div'); b.className = 'board'; b.dataset.p = p;
   const order = p === me ? [0, 1, 2] : [2, 1, 0]; // across the table, lands are at the far side
@@ -677,8 +715,17 @@ function pickBearer(p) {
   l.forEach(i => { const e = cardEl(i, true); delete e.dataset.i; e.classList.remove('tapped'); e.tabIndex = 0; e.setAttribute('role', 'button'); e.setAttribute('aria-label', f(card(i)).name); e.onclick = () => { closeModal(); act({ t: 'bearer', ids: [i], seat: p }); }; e.onkeydown = ev => { if (ev.key === 'Enter') e.onclick(); }; $('.grid', m).append(e); });
 }
 /** Your life, on the edge of your board nearest the middle of the table. */
-const lifeOf_ = () => { const b = l => '<span class="steps">' + l.map(v => '<button data-do="life" data-p="' + me + '" data-v="' + v + '">' + (v > 0 ? '+' : '\u2212') + Math.abs(v) + '</button>').join('') + '</span>'; const gone = my().lost; return '<div class="life" data-seat="' + me + '">' + (gone ? '' : b([-5, -1])) + '<output aria-label="Your life" data-life="' + me + '">' + my().life + '</output>' + (gone ? '' : b([1, 5])) + '</div>'; };
+const lifeOf_ = () => { const b = l => '<span class="steps">' + l.map(v => '<button data-do="life" title="Hold for 10 at a time" data-p="' + me + '" data-v="' + v + '">' + (v > 0 ? '+' : '\u2212') + Math.abs(v) + '</button>').join('') + '</span>'; const gone = my().lost; return '<div class="life" data-seat="' + me + '">' + (gone ? '' : b([-5, -1])) + '<output aria-label="Your life" data-life="' + me + '">' + my().life + '</output>' + (gone ? '' : b([1, 5])) + '</div>'; };
 const dot = p => '<button class="dot" data-do="color" data-p="' + p + '" aria-label="Change ' + esc(st().seats[p].name) + '\u2019s table color" title="Change table color"></button>';
+/** The steps of the turn as a track: what's done is lit, the step you're in glows, and pauses are marked. */
+const PIC = { untap: 'M4 10a8.500 8.500 0 11-.4 5M4 4v6h6', upkeep: 'M7 3h10M7 21h10M8 3v4l4 5 4-5V3M8 21v-4l4-5 4 5v4', draw: 'M12.500 21H6a1.500 1.500 0 01-1.500-1.500v-15A1.500 1.500 0 016 3h9a1.500 1.500 0 011.500 1.500V11M18 14.500v7M14.500 18h7', main1: 'M12 8a4 4 0 100 8 4 4 0 000-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M18.700 5.300l-1.400 1.400M6.700 17.300l-1.400 1.400', combat: 'M4 4l12 12M20 4L8 16M13 18l5-5M6 13l5 5M16 16l4 4M8 16l-4 4', main2: 'M2.500 18h19M6.500 18a5.500 5.500 0 0111 0M12 4v5M9.500 6.800L12 9.200l2.500-2.400M4 11l1.600 1.100M20 11l-1.600 1.100', end: 'M20 14.500A8.500 8.500 0 019.500 4 8.500 8.500 0 1020 14.500z' };
+function phaseBar() {
+  const s = st(), T = s.turn, now = PHASES.findIndex(x => x[0] === T.phase), set = stops().filter(q => q.e || q.u == null).length;
+  return '<div class="phases" style="--at:' + Math.max(0, now) + ';' + tint(T.seat) + '">' + PHASES.map((x, k) => {
+    const q = !watching() && stopAt(stops(), T.seat, x[0], s.clock), on_ = q && (q.e || q.u == null);
+    return '<button data-do="phase" data-v="' + x[0] + '" class="' + (x[0] === T.phase ? 'on' : k < now ? 'past' : '') + (on_ ? ' stop_' + (q.e ? ' every' : '') : '') + '"' + (x[0] === T.phase ? ' aria-current="step"' : '') + (you(T.seat) || x[0] === 'untap' ? '' : ' title="' + (on_ ? 'The game pauses here' + (q.e ? ' every turn' : '') + '. Click to change' : 'Click to pause here') + '"') + '><i>' + svg(PIC[x[0]]) + '</i>' + x[1] + '</button>';
+  }).join('') + (watching() ? '' : '<button class="pausers' + (set ? ' has' : '') + '" data-do="stops" title="Choose steps to pause at, on anyone\u2019s turn" aria-label="Pause at a step' + (set ? ', ' + set + ' set' : '') + '"><i>' + svg('M9 5v14M15 5v14') + (set ? '<b>' + set + '</b>' : '') + '</i>Pause</button>') + '</div>';
+}
 function render() {
   if (hover && !(card(hover) && card(hover).z === 'battlefield')) { const o = $('#cbar'); if (o) o.remove(); const z = $('#bigcard'); if (z) z.remove(); }
   const s = st(), T = s.turn, S = my(), decks = s.seats.filter(x => x.kind === 'deck').length, undrawn = drawWaiting(s);
@@ -686,19 +733,19 @@ function render() {
   const from = shown && shown.me === me && shown.G === G ? snapshot(els, i => (shown.s.cards[i] || {}).z) : null;
   if (from && dropped) dropped.ids.forEach(i => { const f = from.get(i); if (f) Object.assign(f, dropped.at); }); dropped = null;
   $('.table').style.cssText = tint(me); if (s.started) led();
-  $('#tp').innerHTML = (G.live ? '' : '<button class="plain" data-do="home">' + svg('M15 5l-7 7 7 7') + 'Decks</button>') + '<div class="turn" style="' + tint(T.seat) + '"><b>' + (s.started ? 'Turn ' + esc(T.n) : 'Opening hands') + '</b>' + (s.started && decks > 1 ? '<span>' + esc(s.seats[T.seat].name) + '</span>' : '') + '</div><div class="phases">' + PHASES.map(x => { const q = !watching() && stopAt(stops(), T.seat, x[0], s.clock), on_ = q && (q.e || q.u == null); return '<button data-do="phase" data-v="' + x[0] + '" class="' + (x[0] === T.phase ? 'on' : '') + (on_ ? ' stop_' + (q.e ? ' every' : '') : '') + '"' + (x[0] === T.phase ? ' aria-current="step"' : '') + (you(T.seat) || x[0] === 'untap' ? '' : ' title="' + (on_ ? 'The game pauses here' + (q.e ? ' every turn' : '') + '. Click to change' : 'Click to pause here') + '"') + '>' + x[1] + '</button>'; }).join('') + (watching() ? '' : '<button class="pausers' + (stops().some(q => q.e || q.u == null) ? ' has' : '') + '" data-do="stops" title="Choose steps to pause at, on anyone\u2019s turn" aria-label="Pause at a step">' + svg('M9 5v14M15 5v14') + '</button>') + '</div>' +
+  $('#tp').innerHTML = (G.live ? '' : '<button class="plain" data-do="home">' + svg('M15 5l-7 7 7 7') + 'Decks</button>') + '<div class="turn" style="' + tint(T.seat) + '"><b>' + (s.started ? 'Turn ' + esc(T.n) : 'Opening hands') + '</b>' + (s.started && decks > 1 ? '<span>' + esc(s.seats[T.seat].name) + '</span>' : '') + '</div>' + phaseBar() +
     speaker('icon') + (G.live ? '<button class="plain crowd" data-do="crowd" title="Who\u2019s watching, and who may">' + EYE + (G.info && G.info.fans.length ? G.info.fans.length + ' watching' : '') + '</button>' : '') + (watching() ? '<button class="plain" data-do="leave">Leave</button><button id="nx"></button>' : '<button class="plain" data-do="dice" title="Dice and coins (R rolls a d20)">Dice</button><button class="plain" data-do="tokens" title="W">Tokens</button><button class="plain" data-do="more">More</button><button class="plain" data-do="leave">Quit</button><button class="icon" data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Redo (Ctrl+Y)" aria-label="Redo">' + svg('M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3') + '</button><button class="undo" data-do="undo"' + ((G.live ? G.live.undo : past.length) ? '' : ' disabled') + ' title="Take back your last move (Ctrl+Z)">' + svg('M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3') + 'Undo</button><button class="go" id="nx" data-do="next">Next turn</button>'); mood();
   const o = $('#ot'), others = s.seats.map((x, p) => p).filter(p => p !== me); if (T.seat !== me || T.phase !== 'combat') atk = null; o.className = 'others' + (others.some(p => s.seats[p].kind === 'deck') ? ' boards' : ''); o.hidden = !others.length;
-  const myCmds = Object.values(s.cards).filter(c => c.cmd && c.o === me), alive = others.filter(p => !s.seats[p].lost), dead = others.filter(p => s.seats[p].lost), before = shown && shown.G === G && shown.me === me && s.seats.some((x, p) => x.lost !== shown.s.seats[p].lost) ? new Map([...o.querySelectorAll('.opp')].map(e => [e.dataset.opp, e.getBoundingClientRect().width])) : null;
-  const imOut = !!S.lost; $('.table').classList.toggle('imout', imOut); o.classList.toggle('alone', !alive.length); o.classList.toggle('four', alive.length > 3);
+  const myCmds = Object.values(s.cards).filter(c => c.cmd && c.o === me), alive = others.filter(p => !away_(s.seats[p])), dead = others.filter(p => away_(s.seats[p])), before = shown && shown.G === G && shown.me === me && s.seats.some((x, p) => !!away_(x) !== !!away_(shown.s.seats[p])) ? new Map([...o.querySelectorAll('.opp')].map(e => [e.dataset.opp, e.getBoundingClientRect().width])) : null;
+  const imOut = !!away_(S); $('.table').classList.toggle('imout', imOut); o.classList.toggle('alone', !alive.length); o.classList.toggle('four', alive.length > 3);
   o.replaceChildren(...alive.map(p => {
     const x = s.seats[p], d = document.createElement('div'); d.className = 'opp' + (x.kind === 'deck' ? ' full' : '') + (x.bot ? ' sim' : '') + (x.lost ? ' out' : '') + (T.seat === p && s.started ? ' now' : ''); d.style.cssText = tint(p); d.dataset.opp = p;
     const who = 'data-p="' + p + '"';
-    d.innerHTML = '<div class="head">' + dot(p) + face(p) + '<b class="who" title="' + esc(x.name) + '">' + esc(x.name) + '</b>' + (G.live ? micOf(p) : '') + (x.bot ? temper(x.bot) : '') + '<i class="gap"></i>' +
+    d.innerHTML = '<div class="head">' + dot(p) + face(p) + '<b class="who" title="' + esc(x.name) + '">' + esc(x.name) + '</b>' + (G.live ? micOf(p) : '') + (x.bot ? temper(x.bot) : '') + (x.lost ? '<span class="tag_">Eliminated</span>' : s.end && s.end.w === p ? '<span class="tag_ won_">Winner</span>' : '') + '<i class="gap"></i>' +
       myCmds.filter(c => hits(c, x)).map(c => chip(short(c), 'Commander damage from ' + def(c).name, x.cmd[c.i] || 0, 'data-do="cdmg" ' + who + ' data-i="' + c.i + '"')).join('') +
-      (x.kind === 'deck' ? '<span class="small">' + x.hand.length + ' in hand' + (s.shared ? '' : ', ' + x.library.length + ' in library') + '</span>' + (s.shared ? '' : '<button class="plain" data-do="zone" ' + who + ' data-v="graveyard">Graveyard ' + x.graveyard.length + '</button>') + (x.kind === 'deck' && !s.shared ? '<button class="plain" data-do="decks" ' + who + '>Deck list</button>' : '') + (x.bot ? '<button class="plain" data-do="foe" ' + who + '>Make them\u2026</button>' : G.live ? (G.live.on[p] ? '' : '<span class="off">Disconnected</span>') + (x.hand.some(i => i) ? '<button class="plain" data-do="zone" ' + who + ' data-v="hand">See hand</button>' : '') + (watching() ? '<button class="take" data-do="focus" ' + who + '>View this side</button>' : '') + '<button class="plain" data-do="zone" ' + who + ' data-v="exile">Exile ' + x.exile.length + '</button>' : '<button class="take" data-do="focus" ' + who + '>Play this side</button>') : '') + '</div>';
+      (x.kind === 'deck' ? '<span class="small">' + x.hand.length + ' in hand' + '</span>' + (s.shared || !s.combat ? '' : '<button class="plain gy_" data-do="zone" ' + who + ' data-v="graveyard">Graveyard ' + x.graveyard.length + '</button>') + (x.kind === 'deck' && !s.shared ? '<button class="plain" data-do="decks" ' + who + '>Deck list</button>' : '') + (x.bot ? '<button class="plain" data-do="foe" ' + who + '>Make them\u2026</button>' : G.live ? (G.live.on[p] ? '' : '<span class="off">Disconnected</span>') + (x.hand.some(i => i) ? '<button class="plain" data-do="zone" ' + who + ' data-v="hand">See hand</button>' : '') + (watching() ? '<button class="take" data-do="focus" ' + who + '>View this side</button>' : '') + '<button class="plain" data-do="zone" ' + who + ' data-v="exile">Exile ' + x.exile.length + '</button>' : '<button class="take" data-do="focus" ' + who + '>Play this side</button>') : '') + '</div>';
     if (x.kind === 'deck') {
-      const w = document.createElement('div'), z = document.createElement('div'), cs = Object.values(s.cards).filter(c => c.cmd && c.o === p); w.className = 'field'; z.className = 'chiefs'; w.append(board(p)); w.append(z);
+      const w = document.createElement('div'), z = document.createElement('div'), cs = Object.values(s.cards).filter(c => c.cmd && c.o === p); w.className = 'field'; z.className = 'chiefs'; if (!s.shared) w.append(pilesOf(p)); w.append(board(p)); w.append(z);
       if (cs.length) { z.innerHTML = '<div class="row"></div><span>' + (x.command.length ? 'Commander' : cs.map(c => esc(short(c)) + (c.z === 'battlefield' ? ' is in play' : c.z === 'stack' ? ' is being cast' : ' is in the ' + c.z)).join(', ')) + cs.filter(c => x.tax[c.i]).map(c => '<br>' + (cs.length > 1 ? esc(short(c)) + ' tax ' : 'Tax ') + x.tax[c.i] * 2).join('') + '</span>'; $('.row', z).append(...x.command.map(i => cardEl(i))); } z.prepend(fanOf(p, x.hand.length)); d.append(w);
     }
     // their life, on the edge of their board nearest the middle of the table
@@ -765,13 +812,19 @@ function big(i, el, c, from) {
 }
 /** Plays the change from the last redraw to this one. */
 /** New cards slide into another player's fanned hand. */
-function dealt_(p, n) { const l = [...document.querySelectorAll('[data-fan="' + p + '"] .back')], f = l.slice(-Math.min(n, 7)); f.forEach((e, k) => deal(e, k)); }
+function dealt_(p, n) { const l = [...document.querySelectorAll('[data-fan="' + p + '"] .back')], f = l.slice(-Math.min(n, 7)), a = $('[data-opile="' + p + ' library"]'), r = a && a.offsetWidth ? a.getBoundingClientRect() : null; f.forEach((e, k) => deal(e, k, r)); }
 function travel(from, was) {
   const s = st(), size = { w: 60, rot: 0 };
-  const spot = (z, p) => { if (common(s, z)) p = me; const fan = p !== me && z === 'hand' && $('[data-fan="' + p + '"]'), e = p === me ? $('[data-pile="' + z + '"]') || $('#hd') : fan && fan.offsetWidth ? fan : $('[data-opp="' + p + '"] .head'); if (!e) return null; const r = e.getBoundingClientRect(); return Object.assign({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, size); };
-  let dealt = 0, made = 0, tapped = 0, left = 0;
+  const spot = (z, p) => { if (common(s, z)) p = me; const fan = p !== me && z === 'hand' && $('[data-fan="' + p + '"]'), e = p === me ? $('[data-pile="' + z + '"]') || $('#hd') : fan && fan.offsetWidth ? fan : ($('[data-opile="' + p + ' ' + z + '"]') || {}).offsetWidth ? $('[data-opile="' + p + ' ' + z + '"]') : $('[data-opp="' + p + '"] .head'); if (!e) return null; const r = e.getBoundingClientRect(); return Object.assign({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, size, e.matches('.face, .face_') ? { w: e.offsetWidth } : {}); };
+  let dealt = 0, made = 0, tapped = 0, left = 0; const ash = new Set(), hot = i => Array.isArray(s.turn.ash) && s.turn.ash.includes(i) && !(was.turn.ash || []).includes(i), before = i => was.cards[i] || (came[i] && { z: came[i][0], o: came[i][1], c: came[i][1] });
+  // exiled cards fall apart where they were
+  Object.values(s.cards).filter(c => c.z === 'exile' && before(c.i) && before(c.i).z !== 'exile').map(c => c.i).concat(Object.keys(was.cards).filter(i => !s.cards[i] && hot(i))).slice(0, 12).forEach((i, k) => {
+    const c = s.cards[i], b = before(i), el = els[i] || (c && cardEl(i, true)), at_ = from.get(i) || spot(b.z, b.z === 'battlefield' ? b.c : b.o); if (!el || !at_) return; const ms = crumble(el, Object.assign({}, at_, { w: Math.max(74, at_.w) }), k * 60); if (!ms) return; ash.add(i); if (c && el.isConnected) el.animate([{ opacity: 0, filter: 'brightness(2.2)' }, { opacity: 0, filter: 'brightness(2.2)', offset: .6 }, { opacity: 1, filter: 'none' }], { duration: ms, easing: 'ease-out' });
+  });
+  // cards milled under the one on top of the graveyard
+  s.seats.forEach((x, p) => x.graveyard.filter(i => !(els[i] && els[i].isConnected) && before(i) && before(i).z === 'library').slice(-7).forEach((i, k) => { const a = spot('library', p), z = spot('graveyard', p); if (a && z && s.cards[i]) fly(i, cardEl(i, true), a, z, { turn: true, delay: k * 80, slv: s.shared ? 0 : p }); }));
   Object.entries(els).forEach(([i, el]) => {
-    const c = s.cards[i], b = was.cards[i] || (came[i] && { z: came[i][0], o: came[i][1], c: came[i][1] }), f = from.get(i);
+    const c = s.cards[i], b = was.cards[i] || (came[i] && { z: came[i][0], o: came[i][1], c: came[i][1] }), f = from.get(i); if (ash.has(i)) return;
     if (!c || !el.isConnected) {
       if (!f || (b && c && b.z === c.z) || left > 14) return; // covered in its pile, or nothing to see
       const to = gone[i] ? spot(...gone[i]) : c ? spot(c.z, whose(c)) : { x: f.x, y: f.y, w: f.w * .6, rot: 0 };
@@ -825,7 +878,7 @@ function click(e) {
     home: () => quit(), leave: leaving, hold: () => hold(!held), foe: () => { const r = b.getBoundingClientRect(); foeMenu(p, r.left, r.bottom + 4); },
     allow: () => allow(), stop: () => allow(true), skip: () => { skip = true; if (coming && coming.pause) return allow(); plan(); if (waiting()) toast('This one affects you: answer it first.'); },
     aimat: () => { atk.to = p; render(); }, noattack: function no() { if (atk) atk.m.clear(); if (remind(no)) return render(); act({ t: 'endCombat', seat: me }); }, allin: () => { my().battlefield.forEach(i => { const c = card(i); if (isCreature(c, def(c)) && !c.tapped && (c.since !== st().clock || has(c, def(c), 'haste'))) { if (shared() && !landHeld(st(), G.defs, c, atk.to)) return; const l = forced(st(), G.defs, c); atk.m.set(i, l && !l.includes(atk.to) ? l[0] : atk.to); } }); render(); },
-    attack: function go() { if (!atk || remind(go)) return; const l = [...atk.m].map(([id, to]) => ({ id, to })); atk = null; const a = { t: 'attack', seat: me, list: l }; act(!G.live && st().seats.some(x => x.bot && !x.lost) ? a : [a, { t: 'blocked', seat: me }]); }, damage: strike, nofight: () => act({ t: 'endCombat', seat: st().combat.seat }), undo, redo, dice: () => { const r = b.getBoundingClientRect(); diceMenu(r.left, r.bottom + 4); }, drawnow: drawNow, next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
+    attack: function go() { if (!atk || remind(go)) return; const l = [...atk.m].map(([id, to]) => ({ id, to })); atk = null; const a = { t: 'attack', seat: me, list: l }; act(!G.live && st().seats.some(x => x.bot && !x.lost) ? a : [a, { t: 'blocked', seat: me }]); }, damage: strike, nofight: () => act({ t: 'endCombat', seat: st().combat.seat }), undo, redo, dice: () => { const r = b.getBoundingClientRect(); diceMenu(r.left, r.bottom + 4); }, drawnow: drawNow, theend: () => gameOver(0), next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
     phase: () => { if (theirs() && !ending) { if (v === 'untap') return toast('Nobody can do anything in an untap step. Pause at upkeep instead.'); if (st().started) toast(mark(st().turn.seat, v)); return; } if (!st().started || st().combat || walking() || ending || undrawn_()) return; goTo(v); }, stops: stopsBox, color: () => colors(p), life: () => act({ t: 'life', seat: p, d: +v }), mark: () => act(giving(b.dataset.n, p, +v)), marks: () => { const r = b.getBoundingClientRect(); marksMenu(p, r.left, r.bottom + 4); },
     cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1 }), draw: drawOne, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }),
     trgo: () => doTrigger(pending().find(x => x.k === +b.dataset.k)), trno: () => pass([+b.dataset.k]), trtok: () => makeFor((pending().find(x => x.k === +b.dataset.k) || {}).d), trall: () => pass(pending().map(x => x.k)), mute, wait: () => hold(true), resolve: () => { held = false; act({ t: 'resolve', seat: me }); }, counterspell: () => { held = false; const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
@@ -852,6 +905,16 @@ function clickCard(i, e) {
   else if (c.z === 'command') play(i);
   else if ((c.z === 'graveyard' || c.z === 'exile') && !modalOpen()) view(c.o, c.z);
 }
+
+/* ---------- holding a life button: ten at a time ---------- */
+let press = null, pressed = 0;
+document.addEventListener('pointerdown', e => {
+  const b = e.button === 0 && $('.table') && e.target.closest('[data-do=life]'); if (!b || watching() || modalOpen()) return; const p = +b.dataset.p, d = Math.sign(+b.dataset.v) * 10; clearTimeout(press); pressed = 0;
+  press = setTimeout(function go() { if (!$('.table') || modalOpen() || (st().seats[p] || {}).lost) return letGo_(); pressed = Date.now(); act({ t: 'life', seat: p, d }); press = setTimeout(go, 420); }, 480);
+});
+const letGo_ = () => { clearTimeout(press); press = null; if (pressed) pressed = Date.now(); };
+['pointerup', 'pointercancel', 'blur'].forEach(k => addEventListener(k, letGo_));
+document.addEventListener('click', e => { if (pressed && Date.now() - pressed < 350 && e.target.closest('[data-do=life]')) { e.stopPropagation(); e.preventDefault(); } pressed = 0; }, true); // letting go isn't one more click
 
 /* ---------- dragging: cards between zones, or a box around cards to select them ---------- */
 let drag = null;

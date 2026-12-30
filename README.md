@@ -29,6 +29,8 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/keywords.js` keywords that are really triggers, such as myriad, mobilize, squad and echo
 - `js/rules.js` cards that double or stop triggers, give abilities, or multiply tokens and counters
 - `js/lands.js` whether something enters tapped: its own text, the board, and other cards that change it
+- `js/dust.js` how an exiled card falls apart, drawn on one canvas over the table
+- `js/drawer.js` the sleeves someone has saved: the list is in their settings (`gf_sleeves`), each picture in its own document `own/sleeve-…` and in the browser
 - `js/sleeves.js` card sleeves: finding art, cropping, and painting them; `js/backs.js` what a sleeve may be (a small JPEG or a color), checked by the host and by every guest. `css/back.svg` is the back of a card without sleeves
 - `js/steps.js` the steps of a turn and the places players want to pause (stops). A turn never skips a step: `table.js` walks through them on your own, and `room.js` does at a live table, holding one open (`R.gate`) for whoever paused there
 - `js/tap.js` which lands to tap for a spell: it tries the ways to pay and keeps the one that leaves the most castable. Costs it can't be sure of (convoke, "costs less" with conditions) are left to the player

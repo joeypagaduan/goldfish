@@ -77,6 +77,7 @@ test('random games: nothing hidden gets out, and nobody gets stuck', () => {
       else if (!roll(12)) o.say(p, { k: 'undo' }); else if (p && !roll(25)) { o.room.left(o.all[p]); o.room.join(o.all[p]); }
       seen();
     }
+    if (o.R.g.end) { o.act(1, { t: 'playon', seat: 1 }); assert.ok(!o.R.g.end); } // everyone but one had lost
     // from any mess, answering what you're asked always gets the game going again
     for (let turn = 0; turn < 4; turn++) { const was = o.R.g.clock; for (let k = 0; k < 400 && o.R.g.clock === was; k++) { const p = k % n, L = o.see(p).live, s = o.see(p).state, x = (s.trig || []).filter(y => y.seat === p); if (x.length) o.act(p, { t: 'pass', ks: x.map(y => y.k), seat: p }); else if (L.need.includes(p)) ok(o, p); else if (s.turn.seat === p && s.combat) o.act(p, { t: 'damage', seat: p }); else if (s.turn.seat === p && !L.what) o.act(p, s.turn.phase === 'draw' && !s.turn.drew ? { t: 'draw', seat: p } : { t: 'nextTurn' }); } assert.notEqual(o.R.g.clock, was, 'stuck in game ' + g); seen(); }
     o.all.forEach((t, p) => { Object.keys(o.defs[t]).forEach(i => assert.ok(i === DOWN.id || i[0] === 'abcd'[p] || open.has(i), t + ' was shown ' + i)); });

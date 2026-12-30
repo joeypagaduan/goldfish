@@ -258,7 +258,7 @@ export function describe(s, defs, fx) {
  * o.ending: the player whose turn it is wants to end it. o.all: players are asked about every spell and attack, not only what affects them.
  */
 export function think(s, defs, o) {
-  o = o || {}; if (!s.started) return null;
+  o = o || {}; if (!s.started || s.end) return null;
   const bots = s.seats.map((x, p) => p).filter(p => s.seats[p].bot && !s.seats[p].lost), T = s.turn, on = s.seats[T.seat], done = isHuman(on) && o.ending && !s.stack.length && !s.combat ? { next: true, ms: 0 } : null;
   const say = (p, act, ms) => ({ who: p, act: act, ms: ms });
   if (s.todo) return s.seats[s.todo.p].bot ? say(s.todo.p, choose(s, defs), 1200) : null; if (T.over) return say(T.seat, { t: 'nextTurn', seat: T.seat }, 1200); // a choice in the middle of a spell, and a turn that a spell ended

@@ -1,10 +1,11 @@
 // Signing in with Google, and what follows you from computer to computer: decks, settings, and your Archidekt username (Firebase).
 // Everything is also kept in this browser, so a game never waits for the network.
+import * as W from './drawer.js';
 import * as D from './decks.js';
 import { reloadOpts } from './settings.js';
 import { FIREBASE } from './config.js';
 
-const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck', 'gf_fav', 'gf_folders', 'gf_hands', 'gf_toured', 'gf_read', 'gf_sleeve'], PER_PERSON = KEYS.concat('gf_live', 'gf_photo', 'gf_livebot');
+const SDK = 'https://www.gstatic.com/firebasejs/13.5.1/firebase-', KEYS = ['gf_opts', 'gf_hide', 'gf_off', 'gf_setup', 'gf_name', 'gf_livedeck', 'gf_fav', 'gf_folders', 'gf_hands', 'gf_toured', 'gf_read', 'gf_sleeve', 'gf_sleeves'], PER_PERSON = KEYS.concat('gf_live', 'gf_photo', 'gf_livebot');
 let app = null, A = null, S = null, auth = null, db = null, prof = null, kept = '', index = null; // prof: what's stored online about you; null until it has been read
 /** Who's signed in: { uid, name, email }, or null. */
 export let me = null;
@@ -37,10 +38,10 @@ const at = (...p) => S.doc(db, 'users', me.uid, ...p), soon = (p, ms) => Promise
 /** Opens your own storage in this browser and brings it up to date. */
 export async function enter() {
   const u = auth.currentUser, was = localStorage.getItem('gf_uid'); me = { uid: u.uid, name: u.displayName || '', email: u.email || '' };
-  if (was && was !== u.uid) PER_PERSON.forEach(k => localStorage.removeItem(k)); D.useStore('goldfish-' + u.uid);
+  if (was && was !== u.uid) PER_PERSON.forEach(k => localStorage.removeItem(k)); D.useStore('goldfish-' + u.uid); W.forget();
   if (!localStorage.getItem('gf_moved')) { const x = await D.fromBefore().catch(() => null); if (x) await D.adopt(x); localStorage.setItem('gf_moved', '1'); } // whatever this browser had before there were accounts goes to the first one
   localStorage.setItem('gf_uid', u.uid); index = (await D.getKv('index')) || null; try { await soon(refresh(), 9000); } catch (e) { /* offline: this browser's copy will do */ }
-  reloadOpts(); keepPrefs().catch(() => {});
+  reloadOpts(); keepPrefs().catch(() => {}); W.catchUp();
 }
 /** Reads what's online, then swaps whatever is newer in either direction. */
 async function refresh() {
@@ -54,6 +55,13 @@ const prefs = () => { const t = pack(KEYS); return t.length < 99000 ? t : pack(K
 /** Settings are saved online a little after they change. */
 async function keepPrefs() { if (!me || !prof) return; const now = prefs(); if (now === kept) return; await S.setDoc(at(), { prefs: now }, { merge: true }); kept = now; }
 if (typeof document !== 'undefined') { setInterval(() => keepPrefs().catch(() => {}), 15000); document.addEventListener('visibilitychange', () => { if (document.hidden) keepPrefs().catch(() => {}); }); }
+
+/* ---------- saved sleeves: one small document each, beside the decks ---------- */
+Object.assign(W.online, {
+  list: () => keepPrefs().catch(() => {}),
+  put: (id, v) => S.setDoc(at('own', id), { savedAt: Date.now(), json: JSON.stringify({ sleeve: v }) }), drop: id => S.deleteDoc(at('own', id)),
+  get: async id => { const x = await soon(S.getDoc(at('own', id)), 8000); return x.exists() ? JSON.parse(x.data().json).sleeve : null; },
+});
 
 /* ---------- decks you add yourself ---------- */
 /** Sends waiting changes, then fetches decks added on another computer and drops those removed there. */
@@ -91,7 +99,7 @@ export async function follow(name) {
 }
 /** Deletes everything stored online and in this browser, and the sign-in itself. */
 export async function erase() {
-  const uid = me.uid, [l, games] = await Promise.all(['archidekt', 'games'].map(x => S.getDocs(S.collection(db, 'users', uid, x)))), own = Object.keys((prof || {}).own || {}), name = (prof || {}).name; prof = null; // nothing is saved from here on
+  const uid = me.uid, [l, games] = await Promise.all(['archidekt', 'games'].map(x => S.getDocs(S.collection(db, 'users', uid, x)))), own = Object.keys((prof || {}).own || {}).concat(W.saved().map(x => x.id)), name = (prof || {}).name; prof = null; // nothing is saved from here on
   const pals = (await S.getDocs(S.query(S.collection(db, 'friends'), S.where('who', 'array-contains', uid)))).docs; for (const p of pals) if (p.data().status === 'yes') for (;;) { const m = await S.getDocs(S.query(S.collection(db, 'friends', p.id, 'messages'), S.limit(60))); if (!m.docs.length) break; await Promise.all(m.docs.map(d => S.deleteDoc(d.ref))); }
   const b = S.writeBatch(db); b.set(at(), {}); if (name) b.delete(S.doc(db, 'names', name.toLowerCase().replace(/[ ._'\-]/g, ''))); await b.commit(); await Promise.all(l.docs.concat(games.docs, pals).map(d => S.deleteDoc(d.ref)).concat(S.deleteDoc(S.doc(db, 'tables', uid)), S.deleteDoc(S.doc(db, 'online', uid)), own.map(id => S.deleteDoc(at('own', id))))); await S.deleteDoc(at());
   PER_PERSON.concat('gf_uid').forEach(k => localStorage.removeItem(k)); await D.eraseStore(); try { await A.deleteUser(auth.currentUser); } catch (e) { await A.signOut(auth); }

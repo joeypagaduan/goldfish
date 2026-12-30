@@ -59,11 +59,19 @@ function tick() {
   v.innerHTML = l.map(draw).join(''); keep();
 }
 const mid = e => { if (e.x != null && !e.getBoundingClientRect) return e; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: Math.min(r.width, r.height) * .3 }; };
-function draw(a) {
+const chance = seed => { let s = (seed * 2654435761) >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; };
+const still = matchMedia('(prefers-reduced-motion: reduce)'), line = l => 'M' + l.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L');
+/** A bolt of lightning from one card to another. It takes a new shape a few times a second, but always along the same curve, so it's easy to follow. */
+function draw(a, nth) {
   if (!a.from || !a.to || a.from.isConnected === false || a.to.isConnected === false) return ''; const p = mid(a.from), q = mid(a.to), dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy); if (d < 30) return '';
-  const lift = Math.min(90, d * .22), cx = p.x + dx / 2 - dy / d * lift * Math.sign(dx || 1) * -1, cy = p.y + dy / 2 - Math.abs(dx / d) * lift, ang = Math.atan2(q.y - cy, q.x - cx), off = q.r || 0, tx = q.x - Math.cos(ang) * off, ty = q.y - Math.sin(ang) * off, h = 21, bx = tx - Math.cos(ang) * h * .8, by = ty - Math.sin(ang) * h * .8;
-  const pt = (t, k) => (tx + Math.cos(ang + t) * k).toFixed(1) + ' ' + (ty + Math.sin(ang + t) * k).toFixed(1), path = 'M' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + 'Q' + cx.toFixed(1) + ' ' + cy.toFixed(1) + ' ' + bx.toFixed(1) + ' ' + by.toFixed(1), head = 'M' + pt(0, 0) + 'L' + pt(Math.PI - .5, h) + 'L' + pt(Math.PI + .5, h) + 'Z';
-  return '<g style="--ac:' + a.color + '"' + (a.loose ? ' class="loose"' : '') + '><path class="under" d="' + path + '"/><path class="under" d="' + head + '"/><path class="shaft" d="' + path + '"/><path class="head" d="' + head + '"/></g>';
+  const lift = Math.min(90, d * .22), cx = p.x + dx / 2 - dy / d * lift * Math.sign(dx || 1) * -1, cy = p.y + dy / 2 - Math.abs(dx / d) * lift, ang = Math.atan2(q.y - cy, q.x - cx), off = q.r || 0, tx = q.x - Math.cos(ang) * off, ty = q.y - Math.sin(ang) * off, h = 32, bx = tx - Math.cos(ang) * h * .7, by = ty - Math.sin(ang) * h * .7;
+  const rnd = chance((still.matches ? 7 : Math.floor(performance.now() / 85)) * 31 + (nth || 0) * 977 + 5), n = Math.max(6, Math.min(26, Math.round(d / 24))), wild = Math.min(17, 5 + d * .03);
+  const spot = t => { const u = 1 - t, x = u * u * p.x + 2 * u * t * cx + t * t * bx, y = u * u * p.y + 2 * u * t * cy + t * t * by, gx = 2 * u * (cx - p.x) + 2 * t * (bx - cx), gy = 2 * u * (cy - p.y) + 2 * t * (by - cy), g = Math.hypot(gx, gy) || 1; return [x, y, -gy / g, gx / g]; };
+  const bolt = k => Array.from({ length: n + 1 }, (z, j) => { const t = j / n, [x, y, nx, ny] = spot(t), o = j && j < n ? (rnd() * 2 - 1) * wild * k * Math.min(1, Math.sin(Math.PI * t) * 1.6) : 0; return [x + nx * o, y + ny * o]; });
+  const main = bolt(1), thin = bolt(1.7), forks = Array.from({ length: d > 130 ? 3 : 1 }, () => { const j = 1 + Math.floor(rnd() * (n - 2)), [x, y] = main[j], way = Math.atan2(main[j + 1][1] - y, main[j + 1][0] - x) + (rnd() < .5 ? -1 : 1) * (.5 + rnd() * .6), len = 9 + rnd() * 10; let fx = x, fy = y; return line([[x, y]].concat([1, 2, 3].map(() => { const w = way + (rnd() - .5) * 1.1; fx += Math.cos(w) * len; fy += Math.sin(w) * len; return [fx, fy]; }))); }).join('');
+  const pt = (t, k) => (tx + Math.cos(ang + t) * k).toFixed(1) + ' ' + (ty + Math.sin(ang + t) * k).toFixed(1), path = line(main), head = 'M' + pt(0, 0) + 'L' + pt(Math.PI - .52, h) + 'L' + pt(Math.PI, h * .62) + 'L' + pt(Math.PI + .52, h) + 'Z';
+  const sparks = Array.from({ length: 5 }, () => { const w = ang + Math.PI + (rnd() - .5) * 3.6, r = 8 + rnd() * 9, e = r + 7 + rnd() * 11; return 'M' + (tx + Math.cos(w) * r).toFixed(1) + ' ' + (ty + Math.sin(w) * r).toFixed(1) + 'L' + (tx + Math.cos(w) * e).toFixed(1) + ' ' + (ty + Math.sin(w) * e).toFixed(1); }).join('');
+  return '<g style="--ac:' + a.color + '"' + (a.loose ? ' class="loose"' : '') + '><path class="under" d="' + path + '"/><path class="under" d="' + head + '"/><path class="halo" d="' + path + '"/><path class="fork" d="' + line(thin) + forks + sparks + '"/><path class="shaft" d="' + path + '"/><path class="core" d="' + path + '"/><path class="head" d="' + head + '"/></g>';
 }
 
 /* ---------- questions before the targets. Each goes straight on when there's nothing to ask ---------- */

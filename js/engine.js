@@ -186,7 +186,7 @@ function put(s, c, to, a) {
     clean(c); c.face = keepFace; c.c = keepCtl; if (kick) c.kick = kick; if (hack) c.hack = hack; if (s.shared && /^(stack|graveyard)$/.test(to)) c.nth = s.nextId++; // cast again, it's a new spell: what was aimed at it before doesn't follow
   }
   // tokens and copies stop existing anywhere but the battlefield (or the stack)
-  if (c.token && to !== 'battlefield' && to !== 'stack') { delete s.cards[c.i]; return; }
+  if (c.token && to !== 'battlefield' && to !== 'stack') { if (to === 'exile') (s.turn.ash = (s.turn.ash || []).slice(-40)).push(c.i); delete s.cards[c.i]; return; }
   if (to === 'battlefield') {
     if (from !== 'battlefield') { c.since = s.clock; c.nth = s.nextId++; } // nth tells a card that left and came back at once from one that stayed
     if (a.seat != null) c.c = a.seat;
@@ -487,10 +487,7 @@ function settle(s, defs) {
   Object.values(s.cards).forEach(c => { if (!c.held) return; if (c.z !== 'exile') { c.held = null; return; } const h = s.cards[c.held]; if (h && h.z === 'battlefield') return; c.held = null; put(s, c, 'battlefield', { seat: c.o }); log(s, c.o, (face(defs[c.d], c).name || 'A card') + ' came back from exile'); });
   s.seats.forEach((x, p) => { x.battlefield.forEach(i => { const c = s.cards[i]; if (x.bot && !c.kind && asksKind(defs[c.d], c)) typed(s, c, kindsIn(s, p, defs)[0] || 'Human', defs); }); const h = x.battlefield.some(i => !s.cards[i].down && /^creatures you control are every creature type/im.test(face(defs[s.cards[i].d], s.cards[i]).text || '')); if (h || x.hive) x.hive = h; });
   Object.values(s.cards).forEach(c => { if (c.aura && c.z === 'battlefield' && !c.att) perish(s, c); }); if (s.shared) { charmed(s, defs); lone(s, defs); if (s.combat) s.combat.atk.forEach(x => { const c = s.cards[x.id]; if (c) c.slip = has(c, defs[c.d], 'swampwalk') && s.seats[x.to].battlefield.some(i => /\bSwamp\b/.test(face(defs[s.cards[i].d], s.cards[i]).type || '')); }); }
-  s.seats.forEach((x, p) => {
-    if (x.lost || isHuman(x) || !(x.life <= 0 || x.dry || (x.counters.Poison || 0) >= 10 || Object.values(x.cmd).some(v => v >= 21))) return;
-    fall(s, p);
-  });
+  if (!s.end) { const gone = s.seats.map((x, p) => p).filter(p => !s.seats[p].lost && doomed(s.seats[p])); if (gone.length && !s.on && finale(s, gone)) return s; gone.filter(p => !isHuman(s.seats[p])).forEach(p => fall(s, p)); }
   if (!s.combat) fates(s, 'combat'); return s;
 }
 /** Two of the same legendary permanent: one goes, a tapped one first. */
@@ -505,6 +502,14 @@ function charmed(s, defs) {
 }
 /** Whose turn comes after this one: an extra turn first, and then the next player still in. */
 export function nextUp(s) { const e = (s.extra || []).filter(p => !s.seats[p].lost); if (e.length) return e[e.length - 1]; let n = s.turn.seat; for (let k = 0; k < s.seats.length; k++) { n = (n + 1) % s.seats.length; if (s.seats[n].kind === 'deck' && !s.seats[n].lost) break; } return n; }
+/** Has this player lost, by life, poison, commander damage or an empty library? */
+export const doomed = x => x.life <= 0 || !!x.dry || (x.counters.Poison || 0) >= 10 || Object.values(x.cmd).some(v => v >= 21);
+/** The game is over once the players in gone are out and at most one is left. Their cards stay where they are, so everyone can look at the battlefield. */
+function finale(s, gone) {
+  const left = s.seats.map((x, p) => p).filter(p => !s.seats[p].lost && !gone.includes(p)); if (!s.started || s.end || s.seats.length < 2 || left.length > 1) return false;
+  gone.forEach(p => { const x = s.seats[p]; x.lost = x.fell = true; log(s, p, x.name + ' is out of the game'); }); s.end = { w: left.length ? left[0] : null }; if (left.length) log(s, left[0], 'Wins the game');
+  s.combat = s.todo = null; s.trig = []; s.hung = []; s.seats.forEach(x => { x.owe = []; x.find = []; }); return true;
+}
 /** A player leaves the game, and takes their cards along. */
 function fall(s, p) {
   const x = s.seats[p]; x.lost = true; log(s, p, x.name + ' is out of the game'); if (s.todo && (s.todo.p === p || s.todo.seat === p)) { const c = s.cards[s.todo.i]; s.todo = null; if (c && c.z === 'stack') put(s, c, 'graveyard', {}); }
@@ -678,7 +683,8 @@ function step(state, a, defs) {
       const c = cards[0], cb = s.combat; if (!cb || !c || c.z !== 'battlefield' || c.c === cb.seat) return state;
       cb.atk.forEach(x => { x.by = x.by.filter(i => i !== c.i); }); const at = a.on && cb.atk.find(x => x.id === a.on); if (at && at.to === c.c) at.by.push(c.i); break;
     }
-    case 'out': if (seat.lost) return state; seat.kept = true; fall(s, p); break; // a player gives up, or accepts they've lost
+    case 'playon': if (!s.end) return state; s.end = null; s.on = true; s.seats.forEach((x, k) => { if (!x.fell) return; x.fell = false; x.lost = false; if (!isHuman(x)) fall(s, k); }); break; // everyone agrees the game isn't over
+    case 'out': if (seat.lost) return state; seat.kept = true; if (!finale(s, [p])) fall(s, p); break; // a player gives up, or accepts they've lost
     case 'told': if (!s.combat) return state; s.combat.told = true; break; // the player's blocks are final, so their triggers can happen
     case 'blocked': if (!s.combat) return state; s.combat.step = 'damage'; break;
     case 'damage': { // over: { seat: n } replaces the damage worked out for a seat
