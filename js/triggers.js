@@ -5,6 +5,7 @@ import { facts, faceOf, combatResult, isHuman, stats, stranded } from './engine.
 import { ways, parse } from './spells.js';
 import { keyed, keysIn } from './keywords.js';
 import { script } from './pool.js';
+import { rung, levelOf } from './levels.js';
 import { subject, suits, inPlay, muted, again, never } from './rules.js';
 
 /* ---------- reading the "when" ---------- */
@@ -14,7 +15,7 @@ export function eventOf(t) {
   t = t.replace(/^(?:when|whenever|at) /, '').trim(); let m; if (/ of the chosen type\b/.test(t)) { const e = eventOf(t.replace(/ of the chosen type\b/g, '')); return e && e.map(x => (x.on ? Object.assign(x, { chosen: true }) : x)); } const two = t.match(/^(.+?) and (?:when|whenever|at) (.+)$/); if (two) { const l = [eventOf(two[1]), eventOf(two[2])].filter(Boolean).flat(); return l.length ? l : null; }
   const l = (...x) => (x.every(Boolean) ? x : null); let once = false; t = t.replace(/ for the first time each turn$/, () => { once = true; return ''; }); const o = { once };
   if ((m = t.match(/^the beginning of (?:(your|each|each player's|each opponent's|the) )?(upkeep|draw step|end step|combat|(?:first |second |precombat |postcombat )?main phase)( on your turn)?$/))) return [{ w: { upkeep: 'upkeep', 'draw step': 'draw', 'end step': 'end', combat: 'combat' }[m[2]] || (/second|post/.test(m[2]) ? 'main2' : 'main1'), whose: m[3] || m[1] === 'your' ? 'you' : /opponent/.test(m[1] || '') ? 'foe' : 'any' }];
-  if (t === 'you cast ~') return [{ w: 'cast', self: true }]; if (t === 'you gain life') return [{ w: 'gain', once }]; if ((m = t.match(/^(you draw|an opponent draws) (?:a|(?:your|their) (second|third)) card(?: each turn)?$/))) return [{ w: 'drew', foe: m[1] !== 'you draw', nth: { second: 2, third: 3 }[m[2]] }];
+  if ((m = t.match(/^~ becomes level (\d+)$/))) return [{ w: 'level', self: true, at: [+m[1]] }]; if (t === 'you cast ~') return [{ w: 'cast', self: true }]; if (t === 'you gain life') return [{ w: 'gain', once }]; if ((m = t.match(/^(you draw|an opponent draws) (?:a|(?:your|their) (second|third)) card(?: each turn)?$/))) return [{ w: 'drew', foe: m[1] !== 'you draw', nth: { second: 2, third: 3 }[m[2]] }];
   if ((m = t.match(/^(you|an opponent|a player) casts? (?:your|their) (first|second) spell each turn$/))) return [{ w: 'cast', by: m[1], nth: m[2] === 'first' ? 1 : 2, on: { any: [], not: [], all: true }, sub: '' }];
   if ((m = t.match(/^(you|an opponent|a player) casts?(?: or copy| or copies)? (?:an?|another) (.*?) ?spell$/))) { const on = m[2] ? reading(m[2] + ' spell') : { any: [], not: [], all: true }, ok = on || /^[a-z]+$/.test(m[2]); return ok ? [{ w: 'cast', by: m[1], on: on || { any: [], not: [], all: true }, sub: on ? '' : m[2] }] : null; }
   if ((m = t.match(/^(you|an opponent|a player) sacrifices? (.+)$/))) return l(about('sac', m[2], Object.assign({ by: m[1] }, o))); if ((m = t.match(/^(you|an opponent|a player) discards? (?:a|an|one or more) (?:([a-z]+) )?cards?$/))) { const on = m[2] ? reading(m[2]) : { any: [], not: [], all: true }; return on && [{ w: 'discard', by: m[1], on, sub: '', many: / one or more /.test(t) }]; }
@@ -44,10 +45,12 @@ function readLine(raw, n, more) {
 }
 /** Every triggered ability printed on a card's face: { n, ev: what sets it off or null, text: what it does, label, may, cost, once, modes }. */
 export function triggers(def, side) {
-  const h = ways(def, side)[0], id = h.type + '\n' + h.text; if (memo.has(id)) return memo.get(id); const out = [], saga = /\bsaga\b/i.test(h.type);
-  h.text.split('\n').forEach((raw, n, all) => { const l = raw.trim(); if (!saga && /^[ivx]+(, [ivx]+)* \u2014 /.test(l)) return; const t = readLine(l, n, all.slice(n + 1)); if (t) return out.push(t); keysIn(l).forEach((w, k) => keyed(w).forEach((a, j) => out.push(Object.assign({}, a, { n: n + 'k' + k + j })))); });
+  const h = ways(def, side)[0], id = h.type + '\n' + h.text; if (memo.has(id)) return memo.get(id); const out = [], saga = /\bsaga\b/i.test(h.type); let lv = 1;
+  h.text.split('\n').forEach((raw, n, all) => { const l = raw.trim(), up = rung(l); if (up) { lv = up.n; return; } if (!saga && /^[ivx]+(, [ivx]+)* \u2014 /.test(l)) return; const t = readLine(l, n, all.slice(n + 1)); if (t) return out.push(lv > 1 ? Object.assign(t, { lv }) : t); keysIn(l).forEach((w, k) => keyed(w).forEach((a, j) => out.push(Object.assign({}, a, { n: n + 'k' + k + j }, lv > 1 ? { lv } : {})))); });
   memo.set(id, out); return out;
 }
+/** The triggered abilities a card on the battlefield has right now: a Class only has those up to its level. */
+export const own = (def, c) => triggers(def, c.face).filter(t => !(t.lv > levelOf(c)));
 /** A saga's last chapter, or 0. */
 export const chapters = (def, side) => Math.max(0, ...triggers(def, side).flatMap(t => (t.ev || []).filter(e => e.w === 'lore').flatMap(e => e.at)));
 /** Abilities a card has from other cards, such as an Equipment that gives myriad. They travel with the trigger, in ab. */
@@ -66,13 +69,14 @@ function happenings(a, b, acts, defs) {
   Object.values(a.cards).forEach(c => { if (c.z === 'battlefield' && !stayed(c)) add('leave', { c }); });
   Object.values(b.cards).forEach(c => {
     const o = at(a, c), field = stayed(c); if (c.z === 'battlefield' && SAGA(c, defs)) for (let k = ((field && o.face === c.face && o.counters.lore) || 0) + 1; k <= (c.counters.lore || 0); k++) add('lore', { c, n: k });
+    if (c.z === 'battlefield') for (let k = field ? levelOf(o) + 1 : 2; k <= levelOf(c); k++) add('level', { c, n: k });
     if (o && c.z === 'battlefield' && field && c.tapped && !o.tapped) add('tap', { c }); if (o && o.z === 'hand' && c.z === 'graveyard') add('discard', { c, seat: c.o, to: c.o }); if (o && o.z === 'graveyard' && c.z !== 'graveyard') add('ungrave', { c });
   });
   acts.filter(x => x.t === 'cast').forEach(x => { const c = a.cards[x.id]; if (c && (x.copy || !/^(stack|battlefield)$/.test(c.z))) { const p = x.seat != null ? x.seat : c.o; add('cast', { c: Object.assign({}, c, { c: p, face: x.face || 0 }, x.half != null ? { half: x.half } : {}, x.kick ? { kick: x.kick } : {}), seat: p, nth: ((b.turn.casts || {})[p] || 0) }); } });
   if (T.has('attack') && b.combat) { b.combat.atk.forEach(x => add('attack', { c: b.cards[x.id], to: x.to, alone: b.combat.atk.length === 1 })); add('swing', { seat: b.combat.seat, n: b.combat.atk.length }); }
   // an opponent's blocks are settled at once; the player's when they go on to damage
   if (b.combat && (T.has('blocked') || T.has('told'))) b.combat.atk.forEach(x => { const l = x.by.filter(i => isHuman(b.seats[b.cards[i].c]) === T.has('told')); l.forEach(i => add('block', { c: b.cards[i] })); if (l.length) add('blocked', { c: b.cards[x.id], to: x.to }); });
-  if (T.has('damage') && a.combat) { const over = (acts.find(x => x.t === 'damage') || {}).over || {}, r = combatResult(a, defs); r.hits.forEach(h => { if (over[h.to] !== 0) add('hits', { c: a.cards[h.from], to: h.to }); }); Object.entries(r.gain).forEach(([p, n]) => { if (n) add('gain', { seat: +p }); }); }
+  if (T.has('damage') && a.combat) { const over = (acts.find(x => x.t === 'damage') || {}).over || {}, r = combatResult(a, defs); r.hits.forEach(h => { if (over[h.to] !== 0) add('hits', { c: a.cards[h.from], to: h.to }); }); Object.entries(r.gain).forEach(([p, n]) => { if (n > 0) add('gain', { seat: +p }); }); }
   else b.seats.forEach((x, p) => { if (x.life > a.seats[p].life) add('gain', { seat: p }); });
   b.seats.forEach((x, p) => { const was = a.turn === b.turn || (a.turn.seat === b.turn.seat && a.turn.n === b.turn.n) ? (a.turn.drawn || {})[p] || 0 : 0, n = (b.turn.drawn || {})[p] || 0; for (let k = was + 1; k <= n; k++) add('drew', { seat: p, to: p, nth: k }); });
   const turned = b.started && (!a.started || a.clock !== b.clock || a.turn.seat !== b.turn.seat || a.turn.n !== b.turn.n), step = (w, seat) => add(w, { step: true, seat, to: seat });
@@ -94,7 +98,7 @@ function met(q, p, s, defs, c) {
   return null;
 }
 function fitting(e, h, me, s, defs) {
-  if (e.w !== h.w || (e.when && !holds(e.when, h, me, s, defs))) return false; if (h.step) return e.whose === 'any' || (e.whose === 'you') === (h.seat === me.c); if (e.w === 'lore') return h.c.i === me.i && e.at.includes(h.n);
+  if (e.w !== h.w || (e.when && !holds(e.when, h, me, s, defs))) return false; if (h.step) return e.whose === 'any' || (e.whose === 'you') === (h.seat === me.c); if (e.w === 'lore' || e.w === 'level') return h.c.i === me.i && e.at.includes(h.n);
   if (e.w === 'gain' || e.w === 'drew') return (h.seat === me.c) === !e.foe && (!e.nth || e.nth === h.nth); if (e.w === 'swing') return h.seat === me.c && h.n >= e.n;
   if ((e.up && h.c.tapped) || (e.low && !h.c.tapped)) return false; if (e.alone && !h.alone) return false; if (e.me && h.to !== me.c) return false; if (e.by && (e.by === 'you' ? h.seat !== me.c : e.by === 'an opponent' ? h.seat === me.c : false)) return false;
   if (e.w === 'cast' && ((e.nth && e.nth !== h.nth) || (h.c.down && !e.self))) return false; return suits(e, me, h.c, s, defs);
@@ -117,7 +121,7 @@ export function fired(a, b, acts, defs) {
   acts.filter(x => x.t === 'cast').forEach(x => { const h = ev.find(e => e.w === 'cast' && e.c.i === x.id); if (h && !here.has(x.id)) here.set(x.id, { c: h.c, cast: true }); });
   here.forEach(({ c, gone, cast }) => {
     if (c.down || b.seats[c.c].lost || (b.quiet && isHuman(b.seats[c.c]))) return; const def = defs[c.d]; if (!def) return; const S = gone ? a : b, R = gone ? were : L; if (!cast && muted(R, c, S, defs)) return;
-    triggers(def, c.face).concat(cast ? [] : given(R, c, S, defs)).forEach(t => (t.ev || []).forEach(e => { if (gone && !/^(die|leave|hits|sac)$/.test(e.w)) return; if (cast && !(e.w === 'cast' && e.self)) return; let l = ev.filter(h => fitting(e, h, c, /^(die|leave|hits|sac)$/.test(h.w) ? a : b, defs)); if (e.many || e.w === 'gain') l = e.w === 'hits' ? l.filter((h, k) => l.findIndex(z => z.to === h.to) === k) : l.slice(0, 1); l.forEach(h => add(c, t, h, cast)); }));
+    own(def, c).concat(cast ? [] : given(R, c, S, defs)).forEach(t => (t.ev || []).forEach(e => { if (gone && !/^(die|leave|hits|sac)$/.test(e.w)) return; if (cast && !(e.w === 'cast' && e.self)) return; let l = ev.filter(h => fitting(e, h, c, /^(die|leave|hits|sac)$/.test(h.w) ? a : b, defs)); if (e.many || e.w === 'gain') l = e.w === 'hits' ? l.filter((h, k) => l.findIndex(z => z.to === h.to) === k) : l.slice(0, 1); l.forEach(h => add(c, t, h, cast)); }));
   });
   return { list: out, stopped };
 }

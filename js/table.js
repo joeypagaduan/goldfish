@@ -1,7 +1,7 @@
 // The table: draws the game and turns clicks, drags and keys into engine actions.
 import { $, esc, toast, modal, modalOpen, modalStays, closeModal, menu, closeMenu, avatar } from './ui.js';
 import { logAndChat, chatNow, chatDown } from './chat.js';
-import { newGame, reduce, drawWaiting, combatResult, isHuman, isCreature, has, canBlock, orders, forced, canAttack, offered, amount, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent, tally, holds, common, freeHand, landHeld, stranded, rises, asksKind, kindsIn } from './engine.js';
+import { newGame, reduce, drawWaiting, combatResult, isHuman, isCreature, has, canBlock, orders, forced, canAttack, nextLevel, offered, amount, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent, tally, holds, common, freeHand, landHeld, stranded, rises, asksKind, kindsIn } from './engine.js';
 import { matches } from './read.js';
 import { think, counterFor, touches, concerns, describe } from './bot.js';
 import { searchCards } from './cards.js';
@@ -14,7 +14,7 @@ import { ways, xOf, parse, aimed, auraOf, startsWith, abilities, legal, kicked, 
 import { connect, aiming, source, endOf, pickTargets, choose, next as nextTarget, skipTargets, cancelAim, show as lightUp, askWay, askKick, askKind, askModes, askX, askShares } from './aim.js';
 import { again as reuse } from './snack.js';
 import { script, usesOf, usesFx, cycling, droppable, drawsNext, LANDS } from './pool.js';
-import { triggers, outcome, abilityOf } from './triggers.js';
+import { own, triggers, outcome, abilityOf } from './triggers.js';
 import { tokenOf } from './tokens.js';
 import { showLists } from './decklists.js';
 import { rowsOf } from './study.js';
@@ -24,7 +24,8 @@ import { setScene, duck } from './music.js';
 import { tales } from './tale.js';
 import { stageAt, stageOff, stageTales, stageDoing, stageMoved } from './stage.js';
 import { shown as shownFor } from './lands.js';
-import { payment } from './tap.js';
+import { payment, dues } from './tap.js';
+import { upTo, levelOf, isClass } from './levels.js';
 import { STEPS, SACS, stepName, at, stopAt, turned, spend, waved, leaves, onward } from './steps.js';
 import { mySleeve, paintSleeves, onSleeve } from './sleeves.js';
 import { MARKS, RING, icon, markName, held as holding, giving, bearer } from './marks.js';
@@ -38,7 +39,7 @@ const MATS = { Lagoon: ['#1d6166', '#0c2a2e', '#74ddd2'], Plum: ['#64305f', '#2a
 const mat = p => MATS[(G.mats || [])[p]] || MATS[Object.keys(MATS)[p % 7]];
 const tint = p => { const m = mat(p); return '--slv:var(--slv' + p + ');--m1:' + m[0] + ';--m2:' + m[1] + ';--ac:' + m[2]; };
 const svg = d => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
-const COUNTERS = ['+1/+1', '-1/-1', 'loyalty', 'charge', 'lore', 'time', 'shield', 'stun'];
+const COUNTERS = ['+1/+1', '-1/-1', 'loyalty', 'charge', 'level', 'lore', 'time', 'shield', 'stun'];
 // opponents that play themselves: the pause before their next move, whether they're held, and whether you're ending your turn
 let botT = null, held = false, ending = false, skip = false, calm = 0, asked = '', coming = null, atk = null, pick = null;
 let pumpT = 0, chain = 0, tried = new Set(), shownAt = 0; // your triggers: the next one, how many have gone off by themselves in a row, and those you've been asked to aim
@@ -349,7 +350,7 @@ function play(i, face, hint) {
     const X = text => { const q = xOf(w.cost, text); return then => askX(name, q, q && q.per ? mostX(s, G.defs, seat, w.cost, tax, q.per) : 0, v => then(v, q)); };
     if (isPermanent(y)) return X(w.text)(v => {
       const count = startsWith(w, v, y, { kick, count: q => tally(st(), seat, q, G.defs, null) }), au = auraOf(w), base = Object.assign(v != null ? { x: v } : {}, count ? { enter: { count: count } } : {}); if (!au) return go(base);
-      pickTargets({ src: i, seat: seat, name: name, slots: [au.slot], hint: hint, done: p => { const h = p && p[0][0]; go(h && card(h) ? Object.assign(base, { enter: Object.assign({ host: h, p: au.p, q: au.q }, count ? { count: count } : {}), aims: aimList(p) }) : base); } });
+      pickTargets({ src: i, seat: seat, name: name, slots: [au.slot], hint: hint, done: p => { const h = p && p[0][0]; go(/^p\d/.test(h || '') ? Object.assign(base, { enter: Object.assign({ on: +h.slice(1) }, count ? { count: count } : {}), aims: aimList(p) }) : h && card(h) ? Object.assign(base, { enter: Object.assign({ host: h, p: au.p, q: au.q }, count ? { count: count } : {}), aims: aimList(p) }) : base); } });
     });
     const type = then => (asksType(w.text) ? askKind(name, kindsIn(st(), seat, G.defs), k => then(withType(w.text, k.toLowerCase()))) : then(w.text));
     type(said => askModes(name, kicked(said, kick), text => X(text)((v, q) => {
@@ -497,12 +498,12 @@ function trigPanel() {
 }
 /** Sets off a trigger by hand, for a moment the game can't see. */
 function byHand(i) {
-  const c = card(i), l = triggers(def(c), c.face), go = t => act({ t: 'await', list: [{ i: i, d: c.d, face: c.face || 0, seat: c.c, n: t.n, kind: c.kind || undefined }], seat: c.c }); if (l.length === 1) return go(l[0]);
+  const c = card(i), l = own(def(c), c), go = t => act({ t: 'await', list: [{ i: i, d: c.d, face: c.face || 0, seat: c.c, n: t.n, kind: c.kind || undefined }], seat: c.c }); if (l.length === 1) return go(l[0]);
   modal('<h2>' + esc(f(c).name) + '</h2><div class="modes">' + l.map((t, k) => '<button data-do="t" data-k="' + k + '"><span>' + esc(cap(t.label.replace(/~/g, 'this'))) + '</span></button>').join('') + '</div><button class="plain" data-do="close">Cancel</button>', { t: b => { closeModal(); go(l[+b.dataset.k]); } });
 }
 /** The targeted abilities of a permanent, or a plain pointer when the app can't read any. */
 function abilityMenu(i) {
-  const c = card(i); if (!c || c.z !== 'battlefield' || aiming()) return; const l = c.down ? [] : abilities(ways(def(c), c.face)[0]); if (!l.length) return useAbility(i, null);
+  const c = card(i); if (!c || c.z !== 'battlefield' || aiming()) return; const l = c.down ? [] : abilities(Object.assign({}, ways(def(c), c.face)[0], { text: upTo(ways(def(c), c.face)[0].text, levelOf(c)) })); if (!l.length) return useAbility(i, null);
   modal('<h2>' + esc(f(c).name) + '</h2><div class="modes">' + l.map((a, k) => '<button data-do="ab" data-k="' + k + '"><span>' + esc(a.label.replace(/~/g, 'this')) + '</span></button>').join('') + '<button data-do="ab"><span>Just point at something</span></button></div><button class="plain" data-do="close">Cancel</button>', { ab: b => { closeModal(); useAbility(i, b.dataset.k == null ? null : l[+b.dataset.k]); } });
 }
 /** that: the player an ability means by "that player". Without one, you're asked. */
@@ -527,10 +528,17 @@ const noteTaps = l => l.forEach(a => { if (a.t === 'use') return handy().clear()
 const shortOf = r => { const l = [...new Set(r.unsure || r.dry || [])], names = l.slice(0, 2).join(' and ') + (l.length > 2 ? ' and others' : ''); return r.unsure ? 'Goldfish can\u2019t tell what ' + names + (l.length > 1 ? ' make' : ' makes') + ' here, so tap lands for this one yourself.' : r.dry ? names + (l.length > 1 ? ' have' : ' has') + ' no color to make yet, so you\u2019re short on mana. Nothing was tapped.' : 'You don\u2019t seem to have the mana for this, so nothing was tapped.'; };
 /** Taps lands for a spell, unless you'd rather do that yourself or it isn't clear what it costs. */
 function payFor_(i, way, a, then) {
-  const c = card(i); if (!opt.autotap || !c || G.lesson || !/^(hand|command)$/.test(c.z) || a.copy) return then(a); const seat = a.seat, r = payment(st(), seat, i, way, a, G.defs, handy()), go = b => { handy().clear(); then(b); };
+  const c = card(i); if (!opt.autotap || !c || G.lesson || !/^(hand|command)$/.test(c.z) || a.copy) return then(a); const seat = a.seat, r = payment(st(), seat, i, way, a, G.defs, handy()); return paid(i, r, a, then, 'Cast');
+}
+/** Pays for the next level of a Class, and moves it up. */
+function levelUp(i) {
+  const c = card(i), n = nextLevel(def(c), c), a = { t: 'level', id: i, seat: c.c }; if (!n) return; if (!opt.autotap || G.lesson) return act(a); paid(i, dues(st(), c.c, i, n.cost, G.defs, handy()), a, act, 'Level');
+}
+function paid(i, r, a, then, verb) {
+  const c = card(i), seat = a.seat, go = b => { handy().clear(); then(b); };
   if (r.odd || r.short) { const some = handy().size || Object.keys(st().seats[seat].mana).length; if (!some) toast(r.odd ? 'This one\u2019s cost can change, so tap lands for it yourself.' : shortOf(r)); return go(a); }
   const b = Object.assign({}, a, r.tap.length ? { tap: r.tap } : {}, Object.keys(r.mana).length ? { mana: r.mana } : {}); if (!r.hurt) return go(b);
-  const m = modal('<h2>Take ' + r.hurt + ' damage for mana?</h2><p class="soft">' + esc(f(c).name) + ' can only be paid for by using ' + esc(r.tap.concat([...handy()]).map(j => card(j)).filter(z => z && /damage to you/.test(f(z).text || '')).map(z => f(z).name).join(', ') || 'a land that hurts you') + ' for colored mana.</p><div class="row"><button class="go" data-do="ok" autofocus>Take ' + r.hurt + ' damage</button><button data-do="self">Cast it, I\u2019ll tap myself</button><button class="plain" data-do="close">Don\u2019t cast it</button></div>', { ok: () => { closeModal(); go(Object.assign(b, { hurt: r.hurt })); }, self: () => { closeModal(); go(a); } }); return m;
+  const m = modal('<h2>Take ' + r.hurt + ' damage for mana?</h2><p class="soft">' + esc(f(c).name) + ' can only be paid for by using ' + esc(r.tap.concat([...handy()]).map(j => card(j)).filter(z => z && /damage to you/.test(f(z).text || '')).map(z => f(z).name).join(', ') || 'a land that hurts you') + ' for colored mana.</p><div class="row"><button class="go" data-do="ok" autofocus>Take ' + r.hurt + ' damage</button><button data-do="self">' + (verb === 'Cast' ? 'Cast it' : 'Level it up') + ', I\u2019ll tap myself</button><button class="plain" data-do="close">Not now</button></div>', { ok: () => { closeModal(); go(Object.assign(b, { hurt: r.hurt })); }, self: () => { closeModal(); go(a); } }); return m;
 }
 function cast(i, x, cast, way) { payFor_(i, way || { cost: x.cost, text: x.text }, cast, a => castNow(i, x, a)); }
 function castNow(i, x, cast) {
@@ -585,8 +593,8 @@ function mustAttack(ids) {
 function cardEl(i, fresh) {
   const c = card(i), x = f(c); let el = !fresh && els[i];
   if (!el) { el = document.createElement('div'); el.dataset.i = i; if (!fresh) els[i] = el; }
-  const pt = c.z === 'battlefield' ? ptOf(c, def(c)) : null, dice = Object.entries(c.counters), was = el._dice || {}, tags = dice.map(([k, v]) => counterDie(k, v, !fresh && el._key && was[k] !== v)).join('') + (c.z === 'stack' && c.x != null ? counterDie('X', c.x).replace(/title="[^"]*"/, 'title="X is ' + c.x + '"') : '') + (c.dmg ? '<span class="hurt">' + c.dmg + ' damage</span>' : '') + (c.kind ? '<span class="kind">' + esc(cap(c.kind)) + '</span>' : '') + (c.hack && c.hack.length ? '<span class="kind">' + c.hack.map(h => h.w.join(' \u2192 ')).join(', ') + '</span>' : '') + (c.adv ? '<span class="kind">On an adventure</span>' : '') + (c.z === 'stack' && c.half != null ? '<span class="kind">' + esc(x.name) + '</span>' : '') + (c.z === 'stack' && c.kick ? '<span class="kind">' + (c.kick.n ? 'Kicked' + (c.kick.n > 1 ? ' \u00d7' + c.kick.n : '') : c.kick.squad ? 'Squad ' + c.kick.squad : 'Offspring') + '</span>' : '') + (c.frozen ? '<span class="stay">stays tapped</span>' : '') + (bearer(c) ? '<span class="bears" title="Ring-bearer">' + icon('ring') + 'Ring</span>' : ''), led_ = c.z === 'battlefield' ? orders(st(), G.defs, c) : [], push = led_.length ? pushed(led_) : '';
-  const key = [JSON.stringify(c.hack || 0), c.d, x.img, c.face, c.down, dice.join(), c.z === 'stack' && c.x, c.kind, c.adv, c.half, c.z === 'stack' && !!c.kick, c.dmg, c.frozen, bearer(c), pt && pt.p + '/' + pt.q, c.o === me, push].join('|');
+  const pt = c.z === 'battlefield' ? ptOf(c, def(c)) : null, dice = Object.entries(c.counters), was = el._dice || {}, tags = dice.map(([k, v]) => counterDie(k, v, !fresh && el._key && was[k] !== v)).join('') + (c.z === 'stack' && c.x != null ? counterDie('X', c.x).replace(/title="[^"]*"/, 'title="X is ' + c.x + '"') : '') + (c.dmg ? '<span class="hurt">' + c.dmg + ' damage</span>' : '') + (c.kind ? '<span class="kind">' + esc(cap(c.kind)) + '</span>' : '') + (c.z === 'battlefield' ? keysOn(c) : '') + (c.upon != null && st().seats[c.upon] ? '<span class="kind">On ' + esc(st().seats[c.upon].name) + '</span>' : '') + (c.hack && c.hack.length ? '<span class="kind">' + c.hack.map(h => h.w.join(' \u2192 ')).join(', ') + '</span>' : '') + (c.adv ? '<span class="kind">On an adventure</span>' : '') + (c.z === 'stack' && c.half != null ? '<span class="kind">' + esc(x.name) + '</span>' : '') + (c.z === 'stack' && c.kick ? '<span class="kind">' + (c.kick.n ? 'Kicked' + (c.kick.n > 1 ? ' \u00d7' + c.kick.n : '') : c.kick.squad ? 'Squad ' + c.kick.squad : 'Offspring') + '</span>' : '') + (c.frozen ? '<span class="stay">stays tapped</span>' : '') + (bearer(c) ? '<span class="bears" title="Ring-bearer">' + icon('ring') + 'Ring</span>' : ''), led_ = c.z === 'battlefield' ? orders(st(), G.defs, c) : [], push = led_.length ? pushed(led_) : '';
+  const key = [JSON.stringify(c.hack || 0), c.d, x.img, c.face, c.down, dice.join(), c.z === 'stack' && c.x, c.kind, c.adv, c.half, c.z === 'stack' && !!c.kick, c.dmg, c.got, c.lent, !!c.hush, c.upon, c.frozen, bearer(c), pt && pt.p + '/' + pt.q, c.o === me, push].join('|');
   if (el._key !== key) {
     el._key = key; el._dice = Object.assign({}, c.counters);
     const show = !c.down || c.o === me;
@@ -847,7 +855,7 @@ function colors(p) {
 addEventListener('resize', () => { if ($('.table')) fit(); });
 function preview(i, d) {
   const c = i && card(i), x = d || (c && f(c)); if (!x || (c && c.down && c.o !== me)) return;
-  const p = $('#pv'); if (!p) return; p.innerHTML = x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '">' : '<p>' + esc(x.name) + '</p>'; $('#pt').textContent = (c && c.z === 'battlefield' ? orders(st(), G.defs, c).map(o => reason(o) + '\n\n').join('') : '') + (x.text || '');
+  const p = $('#pv'); if (!p) return; p.innerHTML = x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '">' : '<p>' + esc(x.name) + '</p>'; $('#pt').textContent = (c && c.z === 'battlefield' ? orders(st(), G.defs, c).map(o => reason(o) + '\n\n').join('') + (extra(c).length ? 'Gains ' + extra(c).join(', ') + '\n\n' : '') : '') + ((c && isClass(x.type) ? faceOf(def(c), Object.assign({}, c, { z: 'hand' })).text : x.text) || '');
 }
 
 /** Leaves the table. to: 'main' for the opening screen; otherwise your decks. ended: throw this game away instead of keeping it. */
@@ -1004,7 +1012,8 @@ function cardMenu(i, x, y) {
     shared() && bf && !c.down && !(c.tapped && usesOf(d) && usesOf(d).tap) && isHuman(st().seats[c.c]) && usesOf(d) && [cap([usesOf(d).cost.replace(/[{}]/g, ''), usesOf(d).sac ? 'sacrifice' : 'tap'].filter(Boolean).join(', ')) + ': ' + usesOf(d).says, '', () => useLand(i)],
     shared() && c.z === 'hand' && cycling(d) && ['Cycle (' + cycling(d).replace(/[{}]/g, '') + ')', '', () => act({ t: 'cycle', id: i, seat: c.o })],
     bf && ['Sacrifice', '', () => act({ t: 'sac', ids: ids, seat: c.c })],
-    bf && isHuman(st().seats[c.c]) && !c.down && triggers(d, c.face).length > 0 && ['Trigger' + (triggers(d, c.face).length > 1 ? '\u2026' : ''), '', () => byHand(i)],
+    bf && isHuman(st().seats[c.c]) && !c.down && own(d, c).length > 0 && ['Trigger' + (own(d, c).length > 1 ? '\u2026' : ''), '', () => byHand(i)],
+    bf && isHuman(st().seats[c.c]) && st().turn.seat === c.c && nextLevel(d, c) && ['Level up to ' + nextLevel(d, c).n + ' (' + nextLevel(d, c).cost.replace(/[{}]/g, '') + ')', '', () => levelUp(i)],
     bf && [c.tapped ? 'Untap' + n : 'Tap' + n, 'T', () => act({ t: 'tap', ids: ids, val: !c.tapped, seat: s })],
     !bf && c.z !== 'stack' && [rowOf(f(c)) === 2 ? 'Play' : shared() && c.z === 'graveyard' && reuse(d) ? reuse(d).how + ' (' + [reuse(d).cost.replace(/[{}]/g, ''), reuse(d).toss && 'discard a card', reuse(d).sac && 'sacrifice a creature'].filter(Boolean).join(', ') + ')' : 'Cast', '', () => play(i)],
     !bf && c.z !== 'stack' && d.faces && ['Play ' + d.faces[1].name, '', () => play(i, 1)],
@@ -1056,7 +1065,10 @@ function diceMenu(x, y) { menu(x, y, [['Roll a d20', 'R', () => roll(20)], ['Rol
 function ask(q, v, fn) { const m = modal('<h2>' + esc(q) + '</h2><form><input type="number" min="1" max="999" value="' + v + '" autofocus></form><div class="row"><button class="go" data-do="ok">OK</button><button data-do="close">Cancel</button></div>', { ok }); const inp = $('input', m); inp.select(); function ok() { const n = Math.floor(+inp.value); closeModal(); if (n > 0) fn(n); } $('form', m).onsubmit = e => { e.preventDefault(); ok(); }; }
 function askText(q, v, fn) { const m = modal('<h2>' + esc(q) + '</h2><form><input value="' + esc(v) + '" maxlength="24" autofocus></form><div class="row"><button class="go" data-do="ok">OK</button><button data-do="close">Cancel</button></div>', { ok }); const inp = $('input', m); inp.select(); function ok() { const n = inp.value.trim(); closeModal(); if (n) fn(n); } $('form', m).onsubmit = e => { e.preventDefault(); ok(); }; }
 /** The counter a card most likely wants. */
-const mainKind = c => { const t = String(f(c).type || ''), own = Object.keys(c.counters); return c.down || (/Creature/.test(t) && !/Planeswalker/.test(t)) ? '+1/+1' : /Planeswalker/.test(t) ? 'loyalty' : /Saga/.test(t) ? 'lore' : /Battle/.test(t) ? 'defense' : own[0] || 'charge'; };
+/** The keywords a card has from other cards, and as a tag on it. */
+const extra = c => { const d = def(c); return [...new Set((c.got || []).concat(c.lent || []))].filter(w => c.down || c.hush || !has(Object.assign({}, c, { got: null, lent: null, counters: {} }), d, w)).map(w => (w === 'unblockable' ? 'can\u2019t be blocked' : w)); };
+const keysOn = c => { const l = extra(c); return l.slice(0, l.length > 3 ? 2 : 3).concat(l.length > 3 ? (l.length - 2) + ' more' : []).map(w => '<span class="kind got" title="' + esc('Gains ' + l.join(', ')) + '">' + esc(cap(w)) + '</span>').join('') + (c.hush ? '<span class="kind">No abilities</span>' : ''); };
+const mainKind = c => { const t = String(f(c).type || ''), own = Object.keys(c.counters); return c.down || (/Creature/.test(t) && !/Planeswalker/.test(t)) ? '+1/+1' : /Planeswalker/.test(t) ? 'loyalty' : /Saga/.test(t) ? 'lore' : /\bClass\b/.test(t) ? 'level' : /Battle/.test(t) ? 'defense' : own[0] || 'charge'; };
 let barT = 0;
 /** Plus and minus buttons on the card you're pointing at. */
 function bar() {

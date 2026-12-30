@@ -1,6 +1,6 @@
 // Simulated opponents. Each pilots a real deck: read.js turns its cards into things it can do, and think() looks at the
 // state and answers with the next engine action. It needs no screen and no memory, so undo and saved games just work.
-import { reworded, landHeld, isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack, offered, amount } from './engine.js';
+import { reworded, landHeld, isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack, nextLevel, offered, amount } from './engine.js';
 import { read, fits, playable, effects } from './read.js';
 import { abilityOf, outcome } from './triggers.js';
 import { aimed, legal } from './spells.js';
@@ -236,6 +236,7 @@ function mainPlay(s, defs, p) {
     if (!best || v > best.v) best = { v: v, act: act };
   });
   if (best) return best.act;
+  for (const c of bf) { const n = nextLevel(D(c), c), w = n && total(src) - keep > 0 && payFor(src, n.cost, 0); if (w && total(src) - keep >= w.tap.length) return { t: 'level', seat: p, id: c.i, tap: w.tap, use: w.use }; } // a Class goes up a level
   for (const c of bf) { // leftover mana moves equipment onto the best creature
     const r = know(c, defs), key = c.i + ':eq'; if (!r.equip || done.includes(key)) continue; const h = crew(s, defs, p).sort((x, y) => (y.cmd ? 5 : 0) + worth(y, D(y)) - (x.cmd ? 5 : 0) - worth(x, D(x)))[0]; if (!h || c.att === h.i || (c.att && s.cards[c.att] && s.cards[c.att].c === p)) continue; const w = total(src) - keep > 0 && payFor(src, r.equip.cost, 0); if (w) return { t: 'equip', seat: p, id: c.i, to: h.i, p: r.equip.p, q: r.equip.q, tap: w.tap, use: w.use, key: key };
   }

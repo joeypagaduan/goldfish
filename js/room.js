@@ -15,7 +15,7 @@ const BEAT = 130; // the pause between steps that go by on their own
 export const MAX = 5, FANS = 8; // players at a table, and people watching
 /** Stands in for a face-down card that isn't yours. */
 export const DOWN = { id: '~down', name: 'Face-down card', type: 'Creature', text: '', cost: '', p: '2', q: '2', cmc: 0 };
-const OWN = /^(waive|draw|shuffle|mulligan|keep|arrange|mana|sortHand|handOrder|discard|fire|pass|await|out|cast|use|told|kind|found|rise|stay|decide|cycle|door|bearer)$/, TURN = /^(nextTurn|phase|attack|blocked|damage|endCombat)$/;
+const OWN = /^(waive|draw|shuffle|mulligan|keep|arrange|mana|sortHand|handOrder|discard|fire|pass|await|out|cast|use|told|kind|found|rise|stay|decide|cycle|door|bearer|level)$/, TURN = /^(nextTurn|phase|attack|blocked|damage|endCombat)$/;
 const ANY = /^(move|mill|tap|untapAll|must|freeze|life|cmdDamage|seatCounter|title|tempt|tax|counter|mod|clearMod|flip|down|attach|detach|control|token|copy|hurt|sac|edict|roll|block|playon)$/;
 const clip = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const num = v => v == null || (typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e6);

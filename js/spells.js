@@ -4,6 +4,7 @@ import { reading, fits, sought, lapse } from './read.js';
 import { facts, has, common } from './engine.js';
 import { halves } from './answers.js';
 import { keyed } from './keywords.js';
+import { rung } from './levels.js';
 
 const NUMS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'], LATER = 990001; // LATER stands for a number that is counted when the spell resolves
 const digits = t => t.replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten)\b/g, w => NUMS.indexOf(w)).replace(/\u2212/g, '-');
@@ -138,6 +139,7 @@ function does(t, o) {
   if (is('return all ([a-z]+) cards( of type [a-z\'-]+)? from your graveyard to the battlefield( tapped)?') && (on = reading(m[1] + (m[2] || '')))) return [{ k: 'raiseAll', on: on, tapped: !!m[3] }]; if (is('shuffle your graveyard into your library')) return [{ k: 'reshuffle' }];
   if (is('add ((?:\\{[wubrgc]\\}[, and]*)+)')) return [{ k: 'mana', list: m[1].replace(/[^wubrgc]|and/g, '').toUpperCase() }]; if (is('search your library for .+')) { const f = hunt(t); return f && [f]; } if (is("exile (?:all opponents'|each opponent's) graveyards?")) return [{ k: 'purge' }];
   // what players do
+  if (is("(players|your opponents) can't gain life this turn")) return [{ k: 'dry', all: m[1] === 'players' }];
   const [w, v] = who(t, o.that), me = !Object.keys(w).length; t = v;
   if (t === 'the ring tempts you') return [{ k: 'tempt' }]; if (!w.all && !w.foes && (is('becomes? the monarch') || is('takes? the initiative'))) return [{ k: 'title', what: /monarch/.test(t) ? 'crown' : 'lead', who: w }];
   if (is('gets? ((?:\\{e\\})+)')) return [{ k: 'mark', name: 'Energy', n: m[1].length / 3, who: w }]; if (is('gets? ' + Q + ' (poison|rad|experience|energy) counters?')) return [{ k: 'mark', name: m[2][0].toUpperCase() + m[2].slice(1), n: n(m[1]), who: w }];
@@ -203,7 +205,7 @@ export function aimed(s, p, r, picks, shares) {
 /* ---------- permanents ---------- */
 /** What an Aura can be put on, and the power and toughness it gives, or null. */
 export function auraOf(h) {
-  const m = /\bAura\b/.test(h.type) && h.text.match(/^enchant ([^\n]+)$/m), on = m && reading(m[1].replace(/\.$/, '')); if (!on) return null; const b = h.text.match(/enchanted creature gets ([+\-\u2212]\d+)\/([+\-\u2212]\d+)(?! for each)/), v = z => +z.replace('\u2212', '-');
+  const m = /\bAura\b/.test(h.type) && h.text.match(/^enchant ([^\n]+)$/m), on = m && reading(m[1].replace(/\.$/, '')); if (m && /^(player|opponent)\b/.test(m[1])) return { player: true, slot: { kinds: ['player'], on: { any: [], not: [], all: true }, foe: m[1].startsWith('opponent'), label: 'target ' + m[1].replace(/\.$/, ''), min: 1, max: 1 }, p: 0, q: 0 }; if (!on) return null; const b = h.text.match(/enchanted creature gets ([+\-\u2212]\d+)\/([+\-\u2212]\d+)(?! for each)/), v = z => +z.replace('\u2212', '-');
   return { slot: Object.assign(perm(on), { label: 'target ' + m[1].replace(/\.$/, ''), min: 1, max: 1 }), p: b ? v(b[1]) : 0, q: b ? v(b[2]) : 0 };
 }
 /** Counters it enters with: { '+1/+1': 3 }, or null. */

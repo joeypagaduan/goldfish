@@ -1,7 +1,7 @@
 // Dice and coins. Little dice that show counters on cards, and big ones that are thrown across the table.
 import { esc } from './ui.js';
 
-const KIND = { '+1/+1': '#4fc06a', '-1/-1': '#8d5bd1', loyalty: '#ffb347', charge: '#4aa8f0', lore: '#d9b777', time: '#2fb9ad', shield: '#b9c4cf', stun: '#8fd6ff', defense: '#e56a54' };
+const KIND = { '+1/+1': '#4fc06a', '-1/-1': '#8d5bd1', loyalty: '#ffb347', charge: '#4aa8f0', level: '#f2d272', lore: '#d9b777', time: '#2fb9ad', shield: '#b9c4cf', stun: '#8fd6ff', defense: '#e56a54' };
 export const kindColor = k => KIND[k] || 'hsl(' + [...k].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 7) + ' 55% 62%)';
 const AT = { 1: [[50, 50]], 2: [[28, 28], [72, 72]], 3: [[25, 25], [50, 50], [75, 75]], 4: [[28, 28], [72, 28], [28, 72], [72, 72]], 5: [[26, 26], [74, 26], [50, 50], [26, 74], [74, 74]], 6: [[28, 22], [72, 22], [28, 50], [72, 50], [28, 78], [72, 78]] };
 const pips = n => '<svg viewBox="0 0 100 100" aria-hidden="true">' + (AT[n] || []).map(([x, y]) => '<circle cx="' + x + '" cy="' + y + '" r="10.500"/>').join('') + '</svg>';

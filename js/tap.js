@@ -32,6 +32,7 @@ function borrowed(s, c, defs, w, seen) {
 }
 /** Can mana that's only for some spells pay for this one? of: { type, cost, kind }, a spell being cast. null when that isn't clear. */
 function meant(rule, of, c) {
+  if (of.ability) return /to activate (?:an )?abilit(?:y|ies)\.?$/i.test(rule);
   const m = rule.match(/^Spend this mana only to cast (?:an? )?(.+?) spells?(?: of the chosen type)?(?:,? or (?:to )?activate .*|, and .*)?\.?$/i); if (!m) return null; const t = of.type.toLowerCase(), chosen = /of the chosen type/.test(rule);
   if (chosen && (!c.kind || !(of.every || new RegExp('\\b' + c.kind + '\\b', 'i').test(of.type)))) return false;
   const fits = m[1].toLowerCase().split(/,? (?:or|and) |, /).map(w => (w === 'multicolored' ? ALL.filter(z => of.cost.includes(z)).length > 1 : /^(legendary |noncreature )?(creature|artifact|enchantment|instant|sorcery|planeswalker)?$/.test(w) ? w.trim().split(' ').every(z => (z === 'noncreature' ? !t.includes('creature') : t.includes(z))) : /^[a-z]+$/.test(w) && w !== 'colorless' ? of.every || new RegExp('\\b' + w + '\\b').test(t) : null)); return fits.includes(true) ? true : fits.includes(null) ? null : false;
@@ -151,7 +152,12 @@ export function payment(s, p, i, way, a, defs, byHand) {
   const off = change(s, p, c, defs); if (off == null) return { odd: true }; const more = [], k = a.kick || {}, l = kicks(way.text || ''); if (k.with && k.with.length) k.with.forEach(z => { const q = l.find(y => y.cost === z); for (let n = 0; n < (q && q.many ? k.n : 1); n++) more.push(z); }); else if (k.n) return { odd: true };
   ['squad', 'offspring'].forEach(w => { const q = l.find(y => y.w === w); for (let n = 0; q && n < +(k[w] || 0); n++) more.push(q.cost); }); if (more.some(z => !/^(\{[^}]+\})+$/.test(z))) return { odd: true };
   const b = bill(way.cost.split(' // ')[0] + more.join(''), a.x, (c.z === 'command' ? (s.seats[p].tax[i] || 0) * 2 : 0)); b.any = Math.max(0, b.any + off);
+  return cover(s, p, i, b, Object.assign(facts(s, c, d), { type: way.type || facts(s, c, d).type, cost: way.cost }), defs, byHand);
+}
+/** How to pay for an ability of a permanent. cost: "{3}{W}". */
+export const dues = (s, p, i, cost, defs, byHand) => cover(s, p, i, bill(cost, 0, 0), Object.assign(facts(s, s.cards[i], defs[s.cards[i].d] || {}), { ability: true }), defs, byHand);
+function cover(s, p, i, b, of, defs, byHand) {
   const hand = s.seats[p].hand.filter(j => j !== i && s.cards[j]).map(j => { const o = defs[s.cards[j].d] || {}, f = (o.faces || [])[0] || o; return /Land/.test(f.type || '') || !f.cost ? null : { b: bill(String(f.cost).split(' // ')[0], 1), v: (o.cmc || 1) + (/Instant/.test(f.type) || /^Flash\b/m.test(f.text || '') ? 1.5 : 0) }; }).filter(Boolean).sort((x, y) => y.v - x.v).slice(0, 7);
-  const of = Object.assign(facts(s, c, d), { type: way.type || facts(s, c, d).type, cost: way.cost }), r = choose(wells(s, p, defs, byHand, of), b, s.seats[p].mana, hand); if (r) return r;
+  const r = choose(wells(s, p, defs, byHand, of), b, s.seats[p].mana, hand); if (r) return r;
   const q = doubts(s, p, defs, of); return Object.assign({ short: true }, q.unsure.length ? { unsure: q.unsure } : {}, q.dry.length ? { dry: q.dry } : {});
 }

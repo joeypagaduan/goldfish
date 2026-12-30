@@ -7,7 +7,7 @@ export function cues(a, b, acts, isHuman, isLand) {
   const out = [], T = new Set(acts.map(x => x.t)), who = acts[0].seat != null ? acts[0].seat : a.turn.seat, soft = isHuman(a.seats[who]) ? 1 : .65, add = (n, d, g) => { if (!out.some(x => x[0] === n && x[1] === (d || 0))) out.push([n, d || 0, (g || 1) * soft]); };
   const was = Object.values(a.cards), left = z => was.filter(c => c.z === 'battlefield' && ((b.cards[c.i] || { z: c.token ? 'graveyard' : '' }).z === z)), cast = acts.find(x => x.t === 'cast'), solved = acts.filter(x => x.t === 'resolve').map(x => x.id || a.stack[a.stack.length - 1]);
   if (cast) add((a.cards[cast.id] || {}).cmd ? 'chief' : 'cast'); else if (T.has('resolve') && b.stack.length < a.stack.length) add('resolve', 0, .8);
-  if (T.has('fire')) add('resolve', 0, .8); if (T.has('attack') && b.combat) add('attack'); if (T.has('block') && b.combat) add('block'); if (T.has('attach') || T.has('equip')) add('block', 0, .6);
+  if (T.has('fire')) add('resolve', 0, .8); if (T.has('attack') && b.combat) add('attack'); if (T.has('block') && b.combat) add('block'); if (T.has('level')) add('resolve', 0, .7); if (T.has('attach') || T.has('equip')) add('block', 0, .6);
   if (T.has('shuffle') || T.has('mulligan')) add('shuffle');
   if (T.has('tap') || T.has('untapAll')) { const n = v => Object.values(b.cards).filter(c => a.cards[c.i] && c.tapped === v && !!a.cards[c.i].tapped !== v).length; if (n(true)) add('tap'); else if (n(false)) add('untap'); }
   if (T.has('counter')) add(acts.find(x => x.t === 'counter').d > 0 ? 'count' : 'uncount');

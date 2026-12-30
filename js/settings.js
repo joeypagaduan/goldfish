@@ -72,6 +72,8 @@ const FEATURES = [
   ]],
   ['What cards do by themselves', [
     ['Triggers', 'The game spots when your cards trigger, such as entering, attacking, blocking, dying, or the start of a step. Simple ones happen by themselves, and it asks you about the rest.'],
+    ['Classes and Talents', 'They come in at level 1 with a counter that shows it. On your turn, right-click one to level it up: Goldfish taps the lands for it, and the next abilities start working. The + on the card changes the level for free.'],
+    ['Lifelink and other keywords from cards', 'A creature with lifelink from an Aura, an Equipment, a counter or a card like Whip of Erebos gains you life, in combat and outside it. Flying, trample, haste and the rest count too, and a tag on the card shows what it was given. Cards that stop players from gaining life, or change how much they gain, are followed.'],
     ['Sagas, tokens and copies', 'Sagas gain lore counters, play their chapters and leave when they finish. Tokens are made for you, including myriad and mobilize, and cards that double or stop triggers are followed.'],
     ['More ways to cast', 'Kicker, squad and offspring ask what you pay on top. Adventures and omens are cast from the same card, and a card on an adventure waits in exile until you cast the rest. Encore, unearth and eternalize are on the right-click menu of a card in your graveyard.'],
     ['Creature types and searching', 'Cards such as Roaming Throne ask for a creature type and use it. When a spell or trigger searches your library, you pick from the cards that fit, and it shuffles for you.'],
