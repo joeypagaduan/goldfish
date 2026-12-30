@@ -523,10 +523,12 @@ const aimsOf = c => (c.aims ? c.aims.map(x => (x.p != null ? 'p' + x.p : x.i)) :
 let tapped_ = { n: 0, ids: new Set() };
 const handy = () => { const k = st().clock; if (tapped_.n !== k || tapped_.G !== G) tapped_ = { n: k, G, ids: new Set() }; return tapped_.ids; };
 const noteTaps = l => l.forEach(a => { if (a.t === 'use') return handy().clear(); if (a.t === 'tap') (a.ids || []).forEach(j => { const c = card(j); if (!c || c.c !== me) return; if (c.tapped) handy().delete(j); else handy().add(j); }); });
+/** Why nothing was tapped for a spell. */
+const shortOf = r => { const l = [...new Set(r.unsure || r.dry || [])], names = l.slice(0, 2).join(' and ') + (l.length > 2 ? ' and others' : ''); return r.unsure ? 'Goldfish can\u2019t tell what ' + names + (l.length > 1 ? ' make' : ' makes') + ' here, so tap lands for this one yourself.' : r.dry ? names + (l.length > 1 ? ' have' : ' has') + ' no color to make yet, so you\u2019re short on mana. Nothing was tapped.' : 'You don\u2019t seem to have the mana for this, so nothing was tapped.'; };
 /** Taps lands for a spell, unless you'd rather do that yourself or it isn't clear what it costs. */
 function payFor_(i, way, a, then) {
   const c = card(i); if (!opt.autotap || !c || G.lesson || !/^(hand|command)$/.test(c.z) || a.copy) return then(a); const seat = a.seat, r = payment(st(), seat, i, way, a, G.defs, handy()), go = b => { handy().clear(); then(b); };
-  if (r.odd || r.short) { const some = handy().size || Object.keys(st().seats[seat].mana).length; if (!some) toast(r.odd ? 'This one\u2019s cost can change, so tap lands for it yourself.' : 'You don\u2019t seem to have the mana for this, so nothing was tapped.'); return go(a); }
+  if (r.odd || r.short) { const some = handy().size || Object.keys(st().seats[seat].mana).length; if (!some) toast(r.odd ? 'This one\u2019s cost can change, so tap lands for it yourself.' : shortOf(r)); return go(a); }
   const b = Object.assign({}, a, r.tap.length ? { tap: r.tap } : {}, Object.keys(r.mana).length ? { mana: r.mana } : {}); if (!r.hurt) return go(b);
   const m = modal('<h2>Take ' + r.hurt + ' damage for mana?</h2><p class="soft">' + esc(f(c).name) + ' can only be paid for by using ' + esc(r.tap.concat([...handy()]).map(j => card(j)).filter(z => z && /damage to you/.test(f(z).text || '')).map(z => f(z).name).join(', ') || 'a land that hurts you') + ' for colored mana.</p><div class="row"><button class="go" data-do="ok" autofocus>Take ' + r.hurt + ' damage</button><button data-do="self">Cast it, I\u2019ll tap myself</button><button class="plain" data-do="close">Don\u2019t cast it</button></div>', { ok: () => { closeModal(); go(Object.assign(b, { hurt: r.hurt })); }, self: () => { closeModal(); go(a); } }); return m;
 }

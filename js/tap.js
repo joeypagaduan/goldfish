@@ -5,25 +5,76 @@ const ALL = ['W', 'U', 'B', 'R', 'G'], LAND = { Plains: 'W', Island: 'U', Swamp:
 const syms = t => (t.match(/\{[^}]+\}/g) || []).map(z => z.slice(1, -1).toUpperCase());
 /** The colors of a player's commanders, for "any color in your commander's color identity". */
 function identity(s, p, defs) { const t = Object.values(s.cards).filter(c => c.cmd && c.o === p).map(c => { const d = defs[c.d] || {}; return [d, ...(d.faces || [])].map(f => (f.cost || '') + String(f.text || '').replace(/\([^)]*\)/g, '')).join(''); }).join(''); return ALL.filter(z => new RegExp('\\{[^}]*' + z + '[^}]*\\}').test(t)); }
-/** The ways a permanent makes mana just by tapping: each a list of mana, and each mana a list of colors it could be. hurt: the damage one deals you. */
-export function modesFor(s, c, defs) {
-  const f = faceOf(defs[c.d] || {}, c), out = [], put = (l, hurt) => { if (l.length && l.every(u => u.length) && !out.some(m => m.hurt === hurt && JSON.stringify(m.l) === JSON.stringify(l))) out.push({ l, hurt: hurt || 0 }); }, own = Object.keys(LAND).filter(k => new RegExp('\\b' + k + '\\b').test(f.type || '')).map(k => LAND[k]);
-  if (/Land/.test(f.type || '') && own.length) put([own]);
+/** A chosen color isn't written down anywhere, so it's taken to be one a player would pick: one of their commander's, or any. */
+const picked = (s, p, defs) => { const l = identity(s, p, defs); return l.length ? l : ALL; };
+/** What the rest of the table does to a land: types it gains, any color, or nonbasics that are now something else. */
+function gifts(s, c, defs) {
+  const out = { types: [], any: false, only: null }, basic = /\bBasic\b/.test(faceOf(defs[c.d] || {}, c).type || '');
+  s.seats.forEach((x, p) => (x.battlefield || []).forEach(i => {
+    const o = s.cards[i]; if (!o || o.down) return; const t = String(faceOf(defs[o.d] || {}, o).text || ''); if (!/\blands\b|each land/i.test(t)) return; let m;
+    t.replace(/\u2019/g, "'").split('\n').forEach(l => {
+      if ((m = l.match(/^Each land is an? (Plains|Island|Swamp|Mountain|Forest) in addition/i))) out.types.push(LAND[m[1]]); if (!basic && (m = l.match(/^Nonbasic lands are (Plains|Island|Swamp|Mountain|Forest)s?\.?$/i))) out.only = LAND[m[1]];
+      if (p !== c.c) return; if (/^Lands you control are every basic land type/i.test(l)) out.types.push(...ALL); if (/^Lands you control have ["\u201c]\{T\}: Add one mana of any color\.["\u201d]/i.test(l)) out.any = true;
+    });
+  })); return out;
+}
+/** Every color a land could make, whatever it costs or needs. seen: lands already asked, since two of them can ask about each other. */
+function could(s, c, defs, seen) {
+  if (seen.has(c.i)) return []; seen.add(c.i); const f = faceOf(defs[c.d] || {}, c), out = new Set(), g = gifts(s, c, defs), put = l => l.forEach(z => out.add(z)); if (g.only) return [g.only];
+  put(g.types); if (g.any) put(ALL); put(Object.keys(LAND).filter(k => new RegExp('\\b' + k + '\\b').test(f.type || '')).map(k => LAND[k]));
+  String(f.text || '').replace(/\u2019/g, "'").split('\n').forEach(l => { const m = l.match(/:\s*Add (.*)/); if (!m) return; const w = m[1]; if (/could produce/.test(w)) return put(borrowed(s, c, defs, w, seen)); put(syms(w).filter(z => /^[WUBRGC]$/.test(z))); if (/commander's color identity/.test(w)) return put(identity(s, c.c, defs)); if (/chosen color/.test(w)) put(picked(s, c.c, defs)); if (/any (?:one )?(?:color|type)|combination of colors/.test(w)) put(ALL); });
+  return [...out];
+}
+/** "Any color that a land an opponent controls could produce", and "any type that a land you control could". An opponent who is only a life total could have any land. */
+function borrowed(s, c, defs, w, seen) {
+  const foe = /an opponent controls/.test(w), out = new Set(); if (!foe && !/you control/.test(w)) return []; s.seats.forEach((x, p) => { if ((p !== c.c) !== foe || (foe && x.lost)) return; if (foe && x.kind === 'life') return ALL.forEach(z => out.add(z)); (x.battlefield || []).forEach(i => { const o = s.cards[i]; if (o && !o.down && /Land/.test(faceOf(defs[o.d] || {}, o).type || '')) could(s, o, defs, seen || new Set([c.i])).forEach(z => out.add(z)); }); });
+  return ALL.concat(/any type/.test(w) ? 'C' : []).filter(z => out.has(z));
+}
+/** Can mana that's only for some spells pay for this one? of: { type, cost, kind }, a spell being cast. null when that isn't clear. */
+function meant(rule, of, c) {
+  const m = rule.match(/^Spend this mana only to cast (?:an? )?(.+?) spells?(?: of the chosen type)?(?:,? or (?:to )?activate .*|, and .*)?\.?$/i); if (!m) return null; const t = of.type.toLowerCase(), chosen = /of the chosen type/.test(rule);
+  if (chosen && (!c.kind || !(of.every || new RegExp('\\b' + c.kind + '\\b', 'i').test(of.type)))) return false;
+  const fits = m[1].toLowerCase().split(/,? (?:or|and) |, /).map(w => (w === 'multicolored' ? ALL.filter(z => of.cost.includes(z)).length > 1 : /^(legendary |noncreature )?(creature|artifact|enchantment|instant|sorcery|planeswalker)?$/.test(w) ? w.trim().split(' ').every(z => (z === 'noncreature' ? !t.includes('creature') : t.includes(z))) : /^[a-z]+$/.test(w) && w !== 'colorless' ? of.every || new RegExp('\\b' + w + '\\b').test(t) : null)); return fits.includes(true) ? true : fits.includes(null) ? null : false;
+}
+/** Mana that can't go to nonartifact spells is mana only for artifact spells. */
+const plainer = l => l.replace(/\u2019/g, "'").replace(/This mana can't be spent to cast (?:a )?nonartifact spells?\.?/i, 'Spend this mana only to cast artifact spells.');
+/** The ways a permanent makes mana just by tapping: each a list of mana, and each mana a list of colors it could be. hurt: the damage one deals you. of: the spell it's for. */
+export function modesFor(s, c, defs, of) {
+  const f = faceOf(defs[c.d] || {}, c), land = /Land/.test(f.type || ''), out = [], put = (l, hurt) => { if (l.length && l.every(u => u.length) && !out.some(m => m.hurt === hurt && JSON.stringify(m.l) === JSON.stringify(l))) out.push({ l, hurt: hurt || 0 }); }, own = Object.keys(LAND).filter(k => new RegExp('\\b' + k + '\\b').test(f.type || '')).map(k => LAND[k]);
+  if (land) { const g = gifts(s, c, defs); if (g.only) return [{ l: [[g.only]], hurt: 0 }]; if (g.any) put([ALL], 0); const l = [...new Set(own.concat(g.types))]; if (l.length) put([l]); }
+  const mine = () => s.seats[c.c].battlefield.map(i => s.cards[i]).filter(Boolean), holds = (w, n) => mine().filter(x => faceOf(defs[x.d] || {}, x).type.includes(w)).length >= n;
   String(f.text || '').split('\n').forEach(l => {
-    const m = l.replace(/\u2019/g, "'").replace(/^\(|\)$/g, '').match(/^\{T\}: Add ([^.]+)\.(.*)$/); if (!m) return; const w = m[1], rest = m[2]; if (/activate only|spend this|only if|for each|equal to|where x|\bx\b/i.test(w + rest)) return;
-    const h = rest.match(/deals (\d) damage to you/), hurt = h ? +h[1] : 0; if (rest.replace(/\([^)]*\)/g, '').trim() && !h) return; let z;
-    if ((z = w.match(/^(one|two|three) mana of any (?:one )?color$/))) return ALL.forEach(k => put(Array(NUM[z[1]]).fill([k]), hurt)); if ((z = w.match(/^(two|three) mana in any combination of (?:colors|(\{.*))$/))) return put(Array(NUM[z[1]]).fill(z[2] ? syms(z[2]) : ALL), hurt);
+    const m = plainer(l).replace(/^\(|\)$/g, '').replace(/\s*\([^)]*\)?$/, '').match(/^\{T\}: Add ([^.]+)\.(.*)$/); if (!m) return; let w = m[1], rest = m[2].trim(), z;
+    // what happens because of the mana doesn't change what it can pay for
+    if (/^(?:when|if) (?:that|this) mana is spent|^when you (?:next cast|spend this mana)/i.test(rest)) rest = '';
+    if ((z = rest.match(/^Activate only if you control (three|four|five|six|seven) or more lands\.?$/i))) { if (!holds('Land', { three: 3, four: 4, five: 5, six: 6, seven: 7 }[z[1].toLowerCase()])) return; rest = ''; }
+    if ((z = w.match(/^(\{[WUBRGC]\}) for each (\S+) counter on (?:it|this \w+)$/))) { const n = Math.min(12, c.counters && c.counters[z[2]] || 0); return n && !rest ? put(Array(n).fill(syms(z[1])), 0) : undefined; }
+    if (/^spend this mana only/i.test(rest)) { if (!of || !meant(rest, of, c)) return; rest = ''; }
+    if ((z = rest.match(/^If (.+), (?:instead )?add ((?:\{C\})+)(?: instead)?\.?$/i))) { const q = z[1].match(/^you control an Urza's (Power-Plant|Mine) and an Urza's (Tower|Power-Plant)$/); if (q && holds(q[1], 1) && holds(q[2], 1)) w = z[2]; rest = ''; }
+    if ((z = rest.match(/^If ~?.* has a luck counter on it, instead add one mana of any color\.?$/i))) { if (c.counters && c.counters.luck) w = 'one mana of any color'; rest = ''; }
+    if (/^If (?:this creature has|you control) .*\badd (?:two|three) mana .*instead\.?$/i.test(rest)) rest = ''; // at least the smaller amount
+    if (/activate only|spend this|can't be spent|only if|for each|equal to|where x|\bx\b/i.test(w + rest)) return;
+    const h = rest.match(/deals (\d) damage to you/), hurt = h ? +h[1] : 0; if (rest && !h) return;
+    if (/^one mana of any (?:color|type) that a land (?:an opponent controls|you control) could produce$/.test(w)) return put([borrowed(s, c, defs, w)], hurt);
+    if ((z = w.match(/^(?:\{([WUBRG])\} or )?one mana of the chosen color$/))) return put([[...new Set((z[1] ? [z[1]] : []).concat(picked(s, c.c, defs)))]], hurt);
+    if ((z = w.match(/^(one|two|three) mana of any (?:one )?color$/))) return z[1] === 'one' ? put([ALL], hurt) : ALL.forEach(k => put(Array(NUM[z[1]]).fill([k]), hurt)); if ((z = w.match(/^(two|three) mana in any combination of (?:colors|(\{.*))$/))) return put(Array(NUM[z[1]]).fill(z[2] ? syms(z[2]) : ALL), hurt);
     if (/^one mana of any color in your commander's color identity$/.test(w)) return put([identity(s, c.c, defs)], hurt); if (!/^[{}WUBRGC, or]+$/.test(w)) return;
     if (/ or /.test(w)) { const parts = w.split(/, or |, | or /).map(syms); return parts.every(q => q.length === 1) ? put([parts.flat()], hurt) : parts.forEach(q => put(q.map(k => [k]), hurt)); } put(syms(w).map(k => [k]), hurt);
-  });
-  if (out.length === 5 && out.every(m => m.l.length === 1 && !m.hurt)) return [{ l: [ALL], hurt: 0 }]; return out;
+  }); return out;
 }
 /** Everything a player could tap for mana now. extra: lands they've already tapped by hand for this. */
-export function wells(s, p, defs, extra) {
+export function wells(s, p, defs, extra, of) {
   return s.seats[p].battlefield.map(i => s.cards[i]).filter(c => !c.down && (!c.tapped || (extra && extra.has(c.i)))).map(c => {
-    const d = defs[c.d] || {}, body = isCreature(c, d); if (body && c.since === s.clock && !has(c, d, 'haste')) return null; const modes = modesFor(s, c, defs); if (!modes.length) return null;
+    const d = defs[c.d] || {}, body = isCreature(c, d); if (body && c.since === s.clock && !has(c, d, 'haste')) return null; const modes = modesFor(s, c, defs, of); if (!modes.length) return null;
     const more = String(faceOf(d, c).text || '').split('\n').some(l => /\{T\}[^:]*:/.test(l) && !/^\(?\{T\}: Add /.test(l)); return { i: c.i, modes, done: c.tapped, body, more, key: JSON.stringify([modes, c.tapped, body && [stats(c, d).p, c.i], more]) };
   }).filter(Boolean);
+}
+/** When there doesn't seem to be enough: untapped cards that make mana in a way that isn't understood, and ones with no color to make yet. */
+function doubts(s, p, defs, of) {
+  const out = { unsure: [], dry: [] }; s.seats[p].battlefield.map(i => s.cards[i]).filter(c => c && !c.down && !c.tapped).forEach(c => {
+    const d = defs[c.d] || {}, l = String(faceOf(d, c).text || '').split('\n').map(plainer).filter(z => /^\(?\{T\}: Add /.test(z)); if (!l.length || (isCreature(c, d) && c.since === s.clock && !has(c, d, 'haste')) || modesFor(s, c, defs, of).length) return;
+    if (l.some(z => /could produce/.test(z))) out.dry.push(faceOf(d, c).name || d.name); else if (!l.every(z => /Activate only if|for each \S+ counter/.test(z) || (of && /Spend this mana only/i.test(z) && meant(z.slice(z.search(/Spend this mana only/i)), of, c) === false))) out.unsure.push(faceOf(d, c).name || d.name);
+  }); return out;
 }
 /** A cost in pieces: pips with the colors that pay each, and the rest. x: the value of each {X}. */
 export function bill(cost, x, more) {
@@ -101,5 +152,6 @@ export function payment(s, p, i, way, a, defs, byHand) {
   ['squad', 'offspring'].forEach(w => { const q = l.find(y => y.w === w); for (let n = 0; q && n < +(k[w] || 0); n++) more.push(q.cost); }); if (more.some(z => !/^(\{[^}]+\})+$/.test(z))) return { odd: true };
   const b = bill(way.cost.split(' // ')[0] + more.join(''), a.x, (c.z === 'command' ? (s.seats[p].tax[i] || 0) * 2 : 0)); b.any = Math.max(0, b.any + off);
   const hand = s.seats[p].hand.filter(j => j !== i && s.cards[j]).map(j => { const o = defs[s.cards[j].d] || {}, f = (o.faces || [])[0] || o; return /Land/.test(f.type || '') || !f.cost ? null : { b: bill(String(f.cost).split(' // ')[0], 1), v: (o.cmc || 1) + (/Instant/.test(f.type) || /^Flash\b/m.test(f.text || '') ? 1.5 : 0) }; }).filter(Boolean).sort((x, y) => y.v - x.v).slice(0, 7);
-  return choose(wells(s, p, defs, byHand), b, s.seats[p].mana, hand) || { short: true };
+  const of = Object.assign(facts(s, c, d), { type: way.type || facts(s, c, d).type, cost: way.cost }), r = choose(wells(s, p, defs, byHand, of), b, s.seats[p].mana, hand); if (r) return r;
+  const q = doubts(s, p, defs, of); return Object.assign({ short: true }, q.unsure.length ? { unsure: q.unsure } : {}, q.dry.length ? { dry: q.dry } : {});
 }
