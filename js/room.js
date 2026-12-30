@@ -3,8 +3,9 @@
 // No screen or network code. Messages come in through handle(), and go out through send(token, message).
 // Computer opponents play from here too: bot.js decides, and pilot() does it after a pause.
 import { tidySleeve } from './backs.js';
-import { at, stopAt, spend, tidyStops, waved, leaves, onward } from './steps.js';
+import { at, stopAt, spend, tidyStops, waved, leaves, onward, wantsStep } from './steps.js';
 import { newGame, reduce, nextUp, drawWaiting, seer } from './engine.js';
+import { answer as reply_ } from './answers.js';
 import { choose } from './pool.js';
 import { botSeat, think, touches } from './bot.js';
 import { rowsOf } from './study.js';
@@ -55,6 +56,9 @@ export function openRoom(R, send, changed, roll, later = soon) {
   /* ---------- waiting for each other ---------- */
   /** Who asked for a pause at this step of someone else's turn and hasn't let it go on. R.gate: the step that's being held open for them. */
   const here_ = () => R.g.clock + R.g.turn.phase, pausers = () => (waved(R.g) ? [] : awake().filter(q => q !== R.g.turn.seat && stopAt(R.seats[q].stops, R.g.turn.seat, R.g.turn.phase, R.g.clock)));
+  /** Players who could do something before this step ends, and want to be asked. x.prio: 0 for every step, 1 for combat and the end step. x.ff: they're passing until their next turn. */
+  let able = { g: null }; const could = q => { if (able.g !== R.g) able = { g: R.g, m: new Map() }; if (!able.m.has(q)) able.m.set(q, !!reply_(R.g, R.defs, q, null, false)); return able.m.get(q); };
+  const waiters = () => (waved(R.g) ? [] : awake().filter(q => q !== R.g.turn.seat && (stopAt(R.seats[q].stops, R.g.turn.seat, R.g.turn.phase, R.g.clock) || (!R.g.shared && !R.seats[q].ff && wantsStep(R.seats[q].prio, R.g.turn.phase) && could(q)))));
   /** What the table is waiting on: a spell, blocks, or the end of a turn, and who gets a say. */
   function asks() {
     const g = R.g; if (!g || !g.started || g.todo || g.end) return null; const but = q => awake().filter(p => p !== q);
@@ -62,7 +66,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
     if (g.stack.length) { const i = g.stack[g.stack.length - 1]; return { what: 'stack', key: 's' + i + ':' + g.stack.length, by: g.cards[i].c, who: but(g.cards[i].c) }; }
     if (g.combat && g.combat.step === 'declare' && botsIn()) return null; // they're choosing blocks
     if (g.combat) return { what: 'fight', key: 'f' + g.clock + ':' + g.combat.seat, by: g.combat.seat, who: but(g.combat.seat) };
-    if (R.gate && R.gate === here_()) { const w = pausers(); if (w.length) return { what: 'step', key: 'p' + R.gate, by: g.turn.seat, who: w }; }
+    if (R.gate && R.gate === here_()) { const w = waiters(); if (w.length) return { what: 'step', key: 'p' + R.gate, by: g.turn.seat, who: w }; }
     return R.ending ? { what: 'end', key: 'e' + g.clock, by: g.turn.seat, who: but(g.turn.seat) } : null;
   }
   const slow = () => [...new Set((R.g.trig || []).map(x => x.seat).concat(R.g.todo ? R.g.todo.p : [], R.g.seats.map((x, p) => p).filter(p => (R.g.seats[p].owe || []).length && !R.g.seats[p].lost)))].filter(on), botsIn = () => playing().some(sim); // still dealing with their triggers
@@ -86,7 +90,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
   /** The next step for a person whose turn moves along by itself. R.walk: how far it goes, or 'next' to end the turn. { gate }: someone wants a pause first; { end }: it's time to end the turn. */
   function stride() {
     const g = R.g; if (shut || !g || !g.started || g.end || g.turn.over || R.hold != null || R.ending || g.todo || g.stack.length || (g.hung || []).length || g.combat || sim(g.turn.seat) || busyNow().length || asks()) return null;
-    const k = at(g.turn.phase), goal = R.walk === 'next' ? 5 : R.walk ? at(R.walk) : k; if ((k < goal || (g.turn.phase === 'combat' && !g.turn.fought)) && pausers().length) return { gate: true };
+    const k = at(g.turn.phase), goal = R.walk === 'next' ? 5 : R.walk ? at(R.walk) : k; if ((k < goal || (g.turn.phase === 'combat' && !g.turn.fought)) && waiters().length) return { gate: true };
     if (k >= goal) { if (R.walk === 'next') return { end: true }; R.walk = null; return null; } return drawWaiting(g) ? null : onward(g, R.seats[g.turn.seat].prefs);
   }
   /** Takes that step. by: the player who asked for it just now, so taking back a move comes back to before it. */
@@ -110,7 +114,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
   function pilot() {
     if (due || shut) return; const m = botMove(); if (!m) { if (R.g && R.g.started && botsIn() && slow().length) due = later(() => { due = null; pilot(); }, 5000); return; }
     due = later(() => {
-      due = null; const x = botMove(); if (!x) return pilot(); let l = [].concat(x.act); if (sim(R.g.turn.seat) && l[0].t !== 'nextTurn' && !R.g.stack.length && leaves(R.g, l) && pausers().length) { R.gate = here_(); current(); show(); return progress(); } if (l[0].t === 'draw') l[0] = Object.assign({}, l[0], { linger: true }); if (l[0].t === 'nextTurn') { R.ending = true; current(); show(); return progress(); }
+      due = null; const x = botMove(); if (!x) return pilot(); let l = [].concat(x.act); if (sim(R.g.turn.seat) && l[0].t !== 'nextTurn' && !R.g.stack.length && leaves(R.g, l) && waiters().length) { R.gate = here_(); current(); show(); return progress(); } if (l[0].t === 'draw') l[0] = Object.assign({}, l[0], { linger: true }); if (l[0].t === 'nextTurn') { R.ending = true; current(); show(); return progress(); }
       if (l[0].t === 'fire' && (x.ask || playing().some(p => on(p) && R.seats[p].every))) l = [Object.assign({}, l[0], { t: 'hang', all: !!x.ask })];
       if (!apply(l, x.who, true)) { stuck = R.g; if (sim(R.g.turn.seat) && !R.ending) { R.ending = true; current(); show(); } } progress(); pilot();
     }, m.ms * [2.6, 1.7, .6][R.seats[0].pace == null ? 1 : R.seats[0].pace]);
@@ -136,7 +140,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
     if ([].concat(a.fx || []).some(f => f && (f.k === 'dredge' || f.k === 'until' || (f.k === 'ask' && f.what === 'dig')))) { const x = a.t === 'fire' ? (g.trig || []).find(y => y.k === a.k) : cards[0], d = x && R.defs[x.d]; if (!d || !/\blibrary\b/i.test([d.text, ...(d.faces || []).map(y => y.text)].join(' '))) return 'That didn\u2019t work.'; }
     if (OWN.test(a.t) || (a.t === 'sac' && a.owe != null)) { if (sim(seat) && /^(draw|discard)$/.test(a.t)) return null; if (seat !== p) return 'Only ' + nameOf(seat) + ' can do that.'; if (/^(fire|pass)$/.test(a.t)) { const l = (g.trig || []).filter(x => (a.t === 'fire' ? x.k === a.k : (a.ks || []).includes(x.k))); return l.length && l.every(x => x.seat === p) ? null : ''; } if (a.t === 'use' && cards.some(c => c.c !== p)) return 'You don\u2019t control that.'; return null; }
     if (TURN.test(a.t)) {
-      if (R.gate && R.gate === here_() && p === T && !g.stack.length && pausers().length) return pausers().map(nameOf).join(' and ') + ' paused the game here.';
+      if (R.gate && R.gate === here_() && p === T && !g.stack.length && waiters().length) return pausers().length ? pausers().map(nameOf).join(' and ') + ' paused the game here.' : waiters().map(nameOf).join(' and ') + ' can still respond.';
       if (p !== T) return 'It\u2019s ' + nameOf(T) + '\u2019s turn.'; if (R.hold != null && R.hold !== p) return nameOf(R.hold) + ' asked you to hold on.';
       if (a.t === 'nextTurn' || a.t === 'damage' || a.t === 'attack' || a.t === 'phase') { if (g.stack.length) return 'Something is still on the stack.'; if ((g.hung || []).length) return 'A trigger is still waiting for an answer.'; const l = busyNow(); if (l.length) return l[0] === p ? 'Deal with your triggers first, or skip them.' : nameOf(l[0]) + ' is dealing with triggers.'; }
       if (/^(nextTurn|phase)$/.test(a.t) && g.combat) return 'Finish combat first.'; if (a.t === 'damage') { const w = asks(); if (!w || w.what !== 'fight') return ''; if (w.who.some(q => !R.oks.includes(q)) || !g.combat.told) return 'Wait for ' + w.who.filter(q => !R.oks.includes(q)).map(nameOf).join(' and ') + ' first.'; } return null;
@@ -196,7 +200,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
     const seen = (acts || []).map(y => { const o = {}; ['t', 'seat', 'id', 'ids', 'sides', 'd', 'down', 'val'].forEach(k => { if (y[k] != null && !(y.t === 'arrange' && k === 'ids')) o[k] = y[k]; }); if (/^(handOrder|sortHand|keep)$/.test(y.t)) { delete o.id; delete o.ids; } if (Array.isArray(o.ids)) o.ids = o.ids.filter(i => s.cards[i]); if (o.id && !s.cards[o.id] && !(was && was.cards[o.id] && !secret(was.cards[o.id], p))) delete o.id; return o; });
     let top = past.length - 1; while (top >= 0 && past[top].sys) top--;
     send(x.token, Object.assign({ k: 'state', game: R.game, state: JSON.parse(text), defs: defs, mats: R.seats.map(y => y.mat), acts: seen, tales: tale || [], from: from, gone: gone,
-      live: { walk: R.walk, stops: p < 0 ? [] : x.stops || [], halted: a && a.what === 'end' ? pausers() : a && a.what === 'step' ? a.who : [], me: p, game: R.game, watch: p < 0, host: p === 0, code: R.code, on: R.seats.map((y, k) => near(k)), what: a ? a.what : '', key: a ? a.key : '', by: a ? a.by : null, need: a ? a.who.filter(q => !R.oks.includes(q)) : [], slow: R.g.started ? busyNow() : [], hold: R.hold, open: R.open, over: !!R.done, undo: p >= 0 && top >= 0 && past[top].p === p, alive: playing().length, more: R.more || [] } }, fresh ? { toks: deck_ ? deck_.tokens : [] } : {}, dressed === has.slv ? {} : { sleeves: R.seats.map(y => tidySleeve(y.sleeve)) })); has.slv = dressed;
+      live: { walk: R.walk, stops: p < 0 ? [] : x.stops || [], halted: a && /^(end|step)$/.test(a.what) ? pausers() : [], me: p, game: R.game, watch: p < 0, host: p === 0, code: R.code, on: R.seats.map((y, k) => near(k)), what: a ? a.what : '', key: a ? a.key : '', by: a ? a.by : null, need: a ? a.who.filter(q => !R.oks.includes(q)) : [], slow: R.g.started ? busyNow() : [], hold: R.hold, open: R.open, over: !!R.done, undo: p >= 0 && top >= 0 && past[top].p === p, alive: playing().length, more: R.more || [] } }, fresh ? { toks: deck_ ? deck_.tokens : [] } : {}, dressed === has.slv ? {} : { sleeves: R.seats.map(y => tidySleeve(y.sleeve)) })); has.slv = dressed;
   }
   function lobby() { const w = [...fans.values()].map(f => ({ name: f.name, photo: f.photo })), l = R.seats.map((x, p) => ({ name: x.name, photo: x.photo || '', on: near(p), busy: !!x.busy && near(p), bot: x.bot || null, deck: x.deck && { id: x.deck.id, name: x.deck.name, n: x.deck.main.length + x.deck.commanders.length, cmd: x.deck.commanders.map(i => x.deck.cards[i].name), img: ((x.deck.cards[x.deck.commanders[0]] || {}).img || '') } })); const tell = (t, p) => send(t, { k: 'room', ask: R.ask ? seatOf(R.ask) : null, code: R.code, me: p, fmt: R.fmt, life: R.life, max: R.max, list: R.list, lock: R.lock, fans: w, seats: l, going: !!R.g }); R.seats.forEach((x, p) => { if (on(p)) tell(x.token, p); }); fans.forEach((f, t) => tell(t, -1)); changed(); }
 
@@ -296,7 +300,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
       door: () => { const a = R.list, b = R.lock; if (typeof m.list === 'boolean') R.list = m.list; if (typeof m.lock === 'boolean') R.lock = m.lock; if (R.lock && !b) [...fans.keys()].forEach(t => unwatch(t, 'The players closed this table to spectators.')); if (R.list !== a) note(x.name + (R.list ? ' put the table back on the list' : ' hid the table')); if (R.lock !== b) note(x.name + (R.lock ? ' closed the table to spectators' : ' opened the table to spectators')); if (R.list !== a || R.lock !== b) lobby(); },
       eject: () => { const f = [...fans.values()].find(y => y.name === m.name); if (f) { bar(f); unwatch(f.token, 'You were removed from this table.'); } },
       won: () => { if (p || !R.g || !R.g.started || R.done || !R.g.seats[m.seat]) return; finish(m.seat, true); },
-      act: () => moves(p, m), delve: () => delve(p, m), grant: () => grant(p, m), look: () => peeks(p, m), undo: () => R.g && undo(p), defs: () => { if (R.g) { learn(m.defs); show(); } },
+      act: () => moves(p, m), burn: () => { const a = asks(); if (a && a.key === m.key && a.who.includes(p) && Number.isInteger(m.ms) && m.ms >= 0 && m.ms <= 60000 && calmly('burn ' + x.token)) { R.seats.forEach((y, q) => { if (q !== p && on(q)) send(y.token, { k: 'burn', p, key: m.key, ms: m.ms }); }); fans.forEach((f, t) => send(t, { k: 'burn', p, key: m.key, ms: m.ms })); } }, delve: () => delve(p, m), grant: () => grant(p, m), look: () => peeks(p, m), undo: () => R.g && undo(p), defs: () => { if (R.g) { learn(m.defs); show(); } },
       ok: () => { const a = current(); if (!a || m.key !== a.key || !a.who.includes(p) || R.oks.includes(p)) return; R.oks.push(p); show(); progress(); },
       // a trigger someone has an answer to
       stop: () => { const a = current(); if (!a || a.what !== 'trig' || m.key !== a.key || !a.who.includes(p)) return; if (apply([{ t: 'stop', seat: p }], p)) progress(); },
@@ -305,7 +309,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
       force: () => { const a = current(); if (!a || (a.by !== p && !(sim(a.by) && (!a.who.includes(p) || R.oks.includes(p)))) || m.key !== a.key) return; if (R.hold !== p) R.hold = null; R.oks = a.who.slice(); R.g = Object.assign({}, R.g, { trig: (R.g.trig || []).filter(t => t.seat === p || sim(t.seat)) }); show(); progress(); },
       skip: () => { if (!R.g || !R.g.started || near(R.g.turn.seat) || R.g.seats[p].lost) return; const q = R.g.turn.seat; R.ending = false; for (let k = 0; R.g.stack.length && k < 40; k++) if (!apply([{ t: 'resolve', seat: q }], p, true)) break; if (R.g.combat) apply([{ t: 'endCombat', seat: q }], p, true); apply([turnTo()], p, true); progress(); },
       show: () => { if (!R.g) return; const was = R.open; R.open = R.open.filter(q => q !== p).concat(m.on ? p : []); if (was.length !== R.open.length) { R.g = structuredClone(R.g); R.g.log.push({ n: R.g.turn.n, p: p, m: 1, text: m.on ? 'Is showing their hand to everyone' : 'Hid their hand again' }); show(); } },
-      prefs: () => { const was = !!x.peek; x.prefs = { stopAtUpkeep: !!m.stopAtUpkeep, manualDraw: !!m.manualDraw }; x.peek = !!m.peek; x.every = !!m.every; if ([0, 1, 2].includes(m.pace)) x.pace = m.pace; if (R.g && x.peek !== was) show(); else changed(); }, stops: () => { if (!R.g) return; x.stops = tidyStops(m.list, R.g.seats.length); if (R.gate && !pausers().length) R.gate = ''; show(); progress(); }, sleeve: () => { const y = tidySleeve(m); if (JSON.stringify(y) === JSON.stringify(tidySleeve(x.sleeve))) return; x.sleeve = y; dressed++; if (R.g) show(); else changed(); }, mat: () => { x.mat = clip(m.n, 20); if (R.g) show(); else lobby(); },
+      prefs: () => { const was = !!x.peek; x.prefs = { stopAtUpkeep: !!m.stopAtUpkeep, manualDraw: !!m.manualDraw }; x.peek = !!m.peek; x.every = !!m.every; if ([0, 1, 2].includes(m.pace)) x.pace = m.pace; const held = x.prio + '' + x.ff; x.prio = [0, 1].includes(m.prio) ? m.prio : 2; x.ff = !!m.ff; if (R.g && R.gate && held !== x.prio + '' + x.ff) { if (!waiters().length) R.gate = ''; show(); progress(); return; } if (R.g && x.peek !== was) show(); else changed(); }, stops: () => { if (!R.g) return; x.stops = tidyStops(m.list, R.g.seats.length); if (R.gate && !waiters().length) R.gate = ''; show(); progress(); }, sleeve: () => { const y = tidySleeve(m); if (JSON.stringify(y) === JSON.stringify(tidySleeve(x.sleeve))) return; x.sleeve = y; dressed++; if (R.g) show(); else changed(); }, mat: () => { x.mat = clip(m.n, 20); if (R.g) show(); else lobby(); },
       // choosing another deck, so the host knows to wait
       busy: () => { if (R.g || !!x.busy === !!m.on) return; x.busy = !!m.on; lobby(); },
       deck: () => { if (R.g) return no(p, 'The game has started, so decks can\u2019t change until the next one.'); const d = m.deck && deckOf(m.deck); if (m.deck && !d) return no(p, 'That deck is empty or couldn\u2019t be read.'); x.deck = d; x.busy = false; lobby(); },

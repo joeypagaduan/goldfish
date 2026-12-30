@@ -27,7 +27,8 @@ import { shown as shownFor } from './lands.js';
 import { payment, dues } from './tap.js';
 import { upTo, levelOf, isClass } from './levels.js';
 import { isRoom, openSides, doors, sideways, glow } from './rooms.js';
-import { STEPS, SACS, stepName, at, stopAt, turned, spend, waved, leaves, onward } from './steps.js';
+import { cord, burn, quench, breathe, paint } from './fuse.js';
+import { STEPS, SACS, stepName, at, stopAt, turned, spend, waved, leaves, onward, wantsStep, allowed } from './steps.js';
 import { mySleeve, paintSleeves, onSleeve } from './sleeves.js';
 import { MARKS, RING, icon, markName, held as holding, giving, bearer } from './marks.js';
 import { crumble } from './dust.js';
@@ -71,7 +72,7 @@ export function openTable(game, onLeave) {
   connect({ state: st, defs: () => G.defs, el: i => { const e = els[i]; return e && e.isConnected ? e : null; }, color: p => mat(p)[2], name: w => (/^p\d/.test(w) ? st().seats[+w.slice(1)].name : f(card(w)).name), copy: i => { const e = cardEl(i, true); e.onmouseenter = () => preview(i); return e; } }, arrows);
   stageAt({ name: p => (st().seats[p] || {}).name || 'Someone', tint, face: p => dot(p).replace('<button', '<i').replace('</button', '</i') + face(p), home: placeOf, middle: () => $('#md').getBoundingClientRect(), card: frontOf, slim: () => modalOpen() || aiming() || !!drag || !!sel.size && !!viewer, ready: () => !showing() && !!$('#md'), shared, whose: p => (p === me && !watching() ? 'your' : (st().seats[p] || {}).name + '\u2019s') });
   app.onsubmit = null; app.onclick = click; app.onchange = e => { optionChanged(e.target); };
-  app.innerHTML = '<div class="table' + (G.live ? ' live' : '') + (watching() ? ' watch' : '') + '"><div class="top" id="tp"></div><aside class="side"><div class="preview" id="pv"><p>Point at a card to see it here.' + (watching() ? '' : '<br><br>Right-click for everything you can do.') + '</p></div><div class="cardtext" id="pt"></div>' + (G.live ? logAndChat() + voiceBox() : '<div class="log" id="lg" aria-label="Game log"></div>') + '<details class="snd"' + (opt.mixer ? ' open' : '') + '><summary>Sound</summary>' + mixer(!!G.live) + '</details></aside><section class="mid" id="md"><div class="fallen" id="fl" aria-label="Eliminated players" hidden></div><div class="others" id="ot"></div><div id="ft" hidden></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside></div>';
+  app.innerHTML = '<div class="table' + (G.live ? ' live' : '') + (watching() ? ' watch' : '') + '"><div class="top" id="tp"></div><aside class="side"><div class="preview" id="pv"><p>Point at a card to see it here.' + (watching() ? '' : '<br><br>Right-click for everything you can do.') + '</p></div><div class="cardtext" id="pt"></div>' + (G.live ? logAndChat() + voiceBox() : '<div class="log" id="lg" aria-label="Game log"></div>') + '<details class="snd"' + (opt.mixer ? ' open' : '') + '><summary>Sound</summary>' + mixer(!!G.live) + '</details></aside><section class="mid" id="md"><div class="fallen" id="fl" aria-label="Eliminated players" hidden></div><div class="others" id="ot"></div><div id="ft" hidden></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside><section id="ph" class="track" aria-label="The turn"></section></div>';
   $('.snd').ontoggle = e => { if (e.target.open !== opt.mixer) { opt.mixer = e.target.open; keepOpts(); } };
   save();
   tense = false; mood_music(); render(); if (st().end) gameOver(500); if (G.live) chatDown(); if (!st().started) { sound('shuffle'); rollFirst(watching() ? () => {} : opening); } else { plan(); pump(); choosing(); }
@@ -81,7 +82,7 @@ export const peekTable = () => (G && $('.table') ? { state: st(), lesson: !!G.le
 /** Takes the table off the screen, when a live game ends or goes back to its lobby. */
 /** Something else needs the screen: the practice game on it is saved, to resume later. */
 export function putAway() { if (!$('.table')) return; if (G && !G.live) save(); closeModal(); closeTable(); }
-export function closeTable() { stageOff(); cancelAim(); [botT, pumpT, okT, slowT, saveT, rollT].forEach(clearTimeout); thrown = 0; coming = null; app.onclick = null; if ($('.table')) app.innerHTML = ''; ['#cbar', '#bigcard', '#aimbar', '#want'].forEach(q => { const x = $(q); if (x) x.remove(); }); }
+export function closeTable() { stageOff(); cancelAim(); [botT, pumpT, okT, slowT, saveT, rollT].forEach(clearTimeout); quench(); ff = null; thrown = 0; coming = null; app.onclick = null; if ($('.table')) app.innerHTML = ''; ['#cbar', '#bigcard', '#aimbar', '#want'].forEach(q => { const x = $(q); if (x) x.remove(); }); }
 /* ---------- live games: moves go to the host, and everyone's view comes back ---------- */
 /** Shows you cards of the library, then goes on with then(). In a shared library they have to come from the host first. what: 'search', or a way to look at the top n. */
 let reveal = null;
@@ -123,18 +124,30 @@ export function receive(v) {
 }
 const say = m => !watching() && G.link.send(m), names_ = l => l.map(p => (you(p) ? 'you' : st().seats[p].name)).join(' and ');
 const okay = () => { myKey = ''; if (G.live.key && G.live.need.includes(me)) say({ k: 'ok', key: G.live.key }); };
+const time = kind => allowed(kind, opt.reply);
+/** Passing every step until your next turn: the turn it was started on. Spells, attacks and the steps you paused at still stop the game. */
+let ff = null; const passing = () => !!ff && ff.G === G;
+function fast() {
+  if (watching() || !st().started || ended() || my().lost) return; ff = passing() ? null : { G, clock: st().clock, seat: me }; toast(ff ? 'Passing until your next turn. Spells and attacks still stop the game.' : 'You\u2019re asked at each step again.');
+  if (ff && you(st().turn.seat) && !theirs()) nextTurn(); if (G.live) planLive(); else if (ff && coming && coming.pause && coming.may_) return allow(); else if (!G.live) plan(); render();
+}
+const landed = () => { if (ff && ff.G === G && st().turn.seat === ff.seat && st().clock !== ff.clock) ff = null; };
+/** In the middle of something: the fuse waits. */
+const busy_ = () => showing() || aiming() || !!drag || (modalOpen() && !$('.dlg.lists')) || !$('#menu').hidden;
+/** Someone else's time to respond, so everyone sees the fuse. */
+export function burnt(m) { if (!G || !G.live || !$('.table') || G.live.key !== m.key || asked_() || !st().seats[m.p]) return; if (m.ms) burn(m.key + '/' + m.p, m.ms, mat(m.p)[2], null, null); else quench(); }
 /** Is the table waiting for your answer? */
 const asked_ = () => !!G.live && !watching() && !!G.live.key && G.live.need.includes(me);
 /** After every change in a live game: say yes for you when there's nothing you could do, or make sure you see the question. */
 function planLive() {
-  const L = G.live, s = st(); coming = null; ending = false; clearTimeout(okT); clearTimeout(slowT); mood(); const p = JSON.stringify({ k: 'prefs', stopAtUpkeep: !!opt.stopAtUpkeep, manualDraw: byHand_(), peek: !!opt.peek, every: !!opt.every, pace: opt.pace }); if (p !== sent && say(JSON.parse(p))) sent = p; const w = mySleeve(); if (w.v !== sentSlv && say({ k: 'sleeve', v: w.v, by: w.by })) sentSlv = w.v;
-  if (since.key !== L.key) { since = { key: L.key, at: Date.now() }; } why = ''; let auto = 0;
+  const L = G.live, s = st(); coming = null; ending = false; clearTimeout(okT); clearTimeout(slowT); landed(); mood(); const p = JSON.stringify({ k: 'prefs', stopAtUpkeep: !!opt.stopAtUpkeep, manualDraw: byHand_(), peek: !!opt.peek, every: !!opt.every, pace: opt.pace, prio: opt.prio, ff: passing() }); if (p !== sent && say(JSON.parse(p))) sent = p; const w = mySleeve(); if (w.v !== sentSlv && say({ k: 'sleeve', v: w.v, by: w.by })) sentSlv = w.v;
+  if (since.key !== L.key) { since = { key: L.key, at: Date.now() }; quench(); } why = ''; let auto = 0;
   if (asked_()) {
-    const top = s.stack.length ? card(s.stack[s.stack.length - 1]) : null; if (L.what !== 'step' && (L.what !== 'end' || opt.ends)) why = answer(s, G.defs, me, L.what === 'stack' ? top : null, L.what === 'fight');
+    const top = s.stack.length ? card(s.stack[s.stack.length - 1]) : null; const step = L.what === 'step' || L.what === 'end', marked_ = (L.halted || []).includes(me); if (!step || (!marked_ && !passing() && wantsStep(opt.prio, s.turn.phase) && !s.shared)) why = answer(s, G.defs, me, L.what === 'stack' ? top : null, L.what === 'fight');
     if (why && opt.mine && s.seats[L.by].bot && (L.what === 'stack' ? !concerns(s, G.defs, top) : L.what === 'trig' ? !touches(s, G.defs, L.by, hungTop().fx) : L.what === 'fight' && !s.combat.atk.some(a => you(a.to)))) why = ''; // computer opponents busy with each other
-    if (myKey !== L.key && !why && !(L.halted || []).includes(me) && (L.what === 'end' || (opt.auto && (/^(stack|trig)$/.test(L.what) || noBlocks(s, G.defs))))) auto = L.what === 'end' ? 60 : [2.6, 1.7, .6][opt.pace] * ({ fight: 1300, trig: 700 }[L.what] || 900);
-    if (auto && L.hold == null) okT = setTimeout(function go() { if (!$('.table') || !asked_()) return; if (L.what !== 'end' && (showing() || aiming() || drag || (modalOpen() && !$('.dlg.lists')))) { okT = setTimeout(go, 300); return; } okay(); }, auto);
-    else if (!auto && asked !== L.key) { calm = Date.now() + 450; sound('alert', 350); } if (!auto) asked = L.key;
+    if (myKey !== L.key && !marked_) auto = step ? (why ? time('step') : 60) : !opt.auto ? 0 : L.what === 'fight' ? (!why && noBlocks(s, G.defs) ? time('idle') * 1.2 : 0) : why ? time('able') : time('idle') * (L.what === 'trig' ? .75 : 1);
+    if (auto && L.hold == null) { if (auto === 60) { quench(); okT = setTimeout(okay, 60); } else { auto = Math.round(auto); if (told_ !== L.key) { told_ = L.key; say({ k: 'burn', key: L.key, ms: auto }); } burn(L.key, auto, mat(L.by)[2], busy_, () => { if ($('.table') && asked_()) okay(); }); } } else quench();
+    if ((!auto || why) && asked !== L.key) { calm = Date.now() + 450; sound('alert', 350); asked = L.key; }
   } else if (L.key && mayPush() && L.need.length) slowT = setTimeout(() => { if ($('.table') && !aiming()) { fight(); fit(); planLive(); } }, Math.max(400, 15500 - (Date.now() - since.at)));
   liveNote(auto);
 }
@@ -144,8 +157,8 @@ const hungTop = () => (st().hung || []).slice(-1)[0], slowly = () => mayPush() &
 /** Who the table is waiting for, on the panel it's about. */
 function liveNote(auto) {
   document.querySelectorAll('.note').forEach(x => x.remove()); const L = G.live, old = $('.stack.ask'); if (old) old.remove(); const me_ = asked_(); if (deciding() || !L.key) return;
-  if (L.what === 'step' || (L.what === 'end' && me_ && (L.halted || []).includes(me))) { const d = document.createElement('div'); d.className = 'stack ask'; d.style.cssText = tint(L.by); d.innerHTML = paused(L.by, me_); $('#md').append(d); }
-  else if (L.what === 'end' && (you(L.by) || watching() || (me_ && !auto))) { const d = document.createElement('div'); d.className = 'stack ask'; d.style.cssText = tint(L.by); d.innerHTML = '<b>' + (you(L.by) ? 'Ending your turn' : esc(st().seats[L.by].name) + ' is ending their turn') + '</b>' + (me_ ? '<div class="row"><button class="go" data-do="lok" title="Space">Go ahead</button></div>' : ''); $('#md').append(d); }
+  if (L.what === 'step' || (L.what === 'end' && me_ && (L.halted || []).includes(me))) { const d = document.createElement('div'); d.className = 'stack ask'; d.style.cssText = tint(L.by); d.innerHTML = paused(L.by, me_, L.what === 'end' && !(L.halted || []).includes(me), me_ && !(L.halted || []).includes(me)); $('#md').append(d); }
+  else if (L.what === 'end' && (you(L.by) || watching() || (me_ && !auto))) { const d = document.createElement('div'); d.className = 'stack ask'; d.style.cssText = tint(L.by); d.innerHTML = !you(L.by) && !watching() ? paused(L.by, true, true, true) : '<b>' + (you(L.by) ? 'Ending your turn' : esc(st().seats[L.by].name) + ' is ending their turn') + '</b>' + (me_ ? '<div class="row"><button class="go" data-do="lok" title="Space">Go ahead</button></div>' : ''); $('#md').append(d); }
   if (L.what === 'trig' && hungTop()) {
     const x = hungTop(), t = abilityOf(x, G.defs), by = st().seats[x.seat], c = card(x.i), d = document.createElement('div'), text = (by.bot && describe(st(), G.defs, x.fx)) || (t ? cap(t.label.replace(/~/g, 'this')) : 'its trigger'), at = (x.aims || []).map(w => (w.p != null ? (you(w.p) ? 'you' : st().seats[w.p].name) : card(w.i) ? f(card(w.i)).name : '')).filter(Boolean).join(', ');
     d.className = 'stack ask'; d.style.cssText = tint(x.seat); d.innerHTML = '<b>' + (you(x.seat) ? 'Your trigger' : esc(by.name)) + '</b><p>' + esc(nameOf(x)) + ': ' + esc(text) + (at ? ' <em>On ' + esc(at) + '.</em>' : '') + '</p><div class="cards"></div>' + (me_ ? '<div class="row"><button class="go" data-do="lok" title="Space">Let it happen</button><button data-do="lstop">I counter it</button></div>' : '');
@@ -153,15 +166,15 @@ function liveNote(auto) {
   }
   const box = $('.stack.ask') || $('.stack') || $('#ft .bar'), wait = L.hold != null ? [L.hold] : L.need.length ? L.need.filter(p => !you(p)) : L.slow.filter(p => !you(p)); if (!box) return;
   const d = document.createElement('div'); d.className = 'note' + (auto && L.hold == null ? ' auto' : '');
-  d.innerHTML = auto && L.hold == null ? '<span>No responses</span><button data-do="lwait">Wait</button><i style="animation-duration:' + auto + 'ms"></i>' : me_ && why ? '<span>You have ' + esc(why) + '</span>' : me_ ? '' : wait.length ? '<span>Waiting for ' + esc(names_(wait)) + '</span>' + (slowly() ? '<button data-do="lforce">Don\u2019t wait</button>' : '') : '';
-  if (d.innerHTML && !(auto && L.what === 'end')) box.append(d);
+  d.innerHTML = auto && L.hold == null ? '<span>' + (why ? 'You have ' + esc(why) : 'No responses') + '</span><button data-do="lwait" title="Stop the fuse and take your time">Wait</button>' : me_ && why ? '<span>You have ' + esc(why) + '</span>' : me_ ? '' : wait.length ? '<span>Waiting for ' + esc(names_(wait)) + '</span>' + (slowly() ? '<button data-do="lforce">Don\u2019t wait</button>' : '') : '';
+  if (d.innerHTML && auto !== 60) box.append(d);
 }
 /* ---------- going through the steps, and pausing at one ---------- */
 /** On your own: how far your turn is moving along by itself ('next' is all the way), and the turn that was last looked at. With friends the host does this (room.js). */
-let walk = null, walkAt = -1;
+let walk = null, walkAt = -1, told_ = ''; // told_: the question everyone knows you're thinking about
 const beat = () => (st().seats.filter(x => x.kind === 'deck' && !x.lost).length > 1 ? 130 : 60), stops = () => (G.live ? G.live.stops : G.stops) || [], setStops = l => { if (G.live) { G.live.stops = l; say({ k: 'stops', list: l }); } else { G.stops = l; clearTimeout(saveT); saveT = setTimeout(save, 400); } };
 /** The words on the panel while a turn waits at a step for someone. */
-const paused = (p, mine, may) => { const s = st(), n = you(p) ? 'Your' : esc(s.seats[p].name) + '\u2019s'; return '<b>' + n + ' ' + stepName[s.turn.phase] + '</b><p>' + (may ? 'Their turn is about to end.' : mine ? 'You paused here. Cast something, or carry on.' : 'Paused for a player.') + '</p>' + (mine ? '<div class="row"><button class="go" data-do="' + (G.live ? 'lok' : 'allow') + '" title="Space">Carry on</button></div>' : ''); };
+const paused = (p, mine, may, ask) => { const s = st(), n = you(p) ? 'Your' : esc(s.seats[p].name) + '\u2019s'; return '<b>' + n + ' ' + stepName[s.turn.phase] + '</b><p>' + (may && mine ? 'Their turn is about to end. You can still do something.' : ask ? 'You can do something before the turn moves on.' : mine ? 'You paused here. Cast something, or carry on.' : 'Paused for a player.') + '</p>' + (mine ? '<div class="row"><button class="go" data-do="' + (G.live ? 'lok' : 'allow') + '" title="Space">' + (ask ? 'Pass' : 'Carry on') + '</button></div>' : ''); };
 /** Is your turn on its way past this step? Once it's where you wanted to be, it's yours again. */
 const walking = () => { const w = G.live ? you(st().turn.seat) && G.live.walk : walk; return !!w && (w === 'next' || at(w) > Math.max(2, at(st().turn.phase))); };
 /** Your turn stops at a step you marked on your own turn. */
@@ -219,7 +232,7 @@ function makeSac(only) {
 }
 /* ---------- doing things ---------- */
 /** auto: an opponent's move. Undo goes back to your own last decision, not through each of theirs. */
-function act(a, auto) { actAt = Date.now(); if (!auto) noteTaps([].concat(a));
+function act(a, auto) { actAt = Date.now(); if (!auto) breathe(4000); if (!auto) noteTaps([].concat(a));
   if (G.live) return tell(a, auto);
   // answering a trigger with a card of yours: the trigger waits, with its target chosen, until you're done
   if (!auto && coming && coming.ask && coming.act.t === 'fire' && /^(cast|use)$/.test([].concat(a)[0].t)) a = [Object.assign({}, coming.act, { t: 'hang', all: true })].concat(a);
@@ -263,7 +276,7 @@ function over(title, text) {
   held = !G.live; duck(5000); sound('lose', 700); clearTimeout(overT);
   overT = setTimeout(() => { if (!$('.table') || ended()) return; const done = f => () => { closeModal(); held = false; f(); }; modal('<h2>' + esc(title) + '</h2><p class="soft">' + esc(text) + '</p><div class="row">' + (G.live ? '<button class="go" data-do="out">I\u2019m out, but I\u2019ll stay</button>' : '<button class="go" data-do="again">New game</button>') + '<button data-do="on">Keep playing</button><button data-do="undo">Undo that</button>' + (G.live ? '' : '<button class="plain" data-do="quit">Back to decks</button>') + '</div>', { out: done(() => act({ t: 'out', seat: me })), again: done(again), on: done(plan), undo: done(undo), quit: done(() => quit('', true)) }, { stay: true }); }, 700);
 }
-/** The game is over: play again, or look at how it ended. The button at the top right brings this back. */
+/** The game is over: play again, or look at how it ended. The button at the bottom right brings this back. */
 function gameOver(wait) {
   clearTimeout(overT); overT = setTimeout(() => {
     if (!$('.table') || !ended() || watching()) return;
@@ -279,21 +292,22 @@ function gameOver(wait) {
 /** Works out what the opponents do next, and does it after a short pause you can stop. */
 function plan() {
   if (G.live) return planLive();
-  clearTimeout(botT); const s = st(); if (isHuman(s.seats[s.turn.seat]) && !ending) skip = false;
+  clearTimeout(botT); landed(); const s = st(); if (isHuman(s.seats[s.turn.seat]) && !ending) skip = false;
   const go_ = stride(s); coming = go_ || think(s, G.defs, { ending: ending, all: !opt.mine && !skip }); if (coming && coming.next) coming = Object.assign({}, coming, { ms: beat() }); const T = s.turn;
   if (coming && !coming.next && !coming.walk && s.seats[T.seat].bot && !s.stack.length && !s.todo && !waved(s) && leaves(s, coming.act)) { // you asked to pause here
-    const q = stopAt(stops(), T.seat, T.phase, s.clock), may = !q && opt.ends && T.phase === 'end' && !skip && s.seats.some((x, p) => isHuman(x) && !x.lost && (why = answer(s, G.defs, p, null, false))); if (q || may) coming = { who: T.seat, ask: 'pause', pause: true, may_: !q, act: { t: 'wave', seat: T.seat, key: 'p' + s.clock + T.phase }, ms: 0 };
+    const q = stopAt(stops(), T.seat, T.phase, s.clock), may = !q && !G.lesson && !s.shared && wantsStep(opt.prio, T.phase) && !skip && !passing() && s.seats.some((x, p) => isHuman(x) && !x.lost && (why = answer(s, G.defs, p, null, false))); if (q || may) coming = { who: T.seat, ask: 'pause', pause: true, may_: !q, act: { t: 'wave', seat: T.seat, key: 'p' + s.clock + T.phase }, ms: may ? time('step') : 0, auto: !!may && !!time('step') };
   }
   easy(s); mood(); asking(); note();
   const now = waiting(); if (now && now !== asked) { calm = Date.now() + 450; if (!(coming && coming.auto)) sound('alert', 350); } asked = now; // a new question: a key or click meant for the last one doesn't answer it
-  if (!coming || held || (coming.ask && !coming.auto)) return;
-  botT = setTimeout(function go() {
+  if (!coming || held || (coming.ask && !coming.auto)) return quench();
+  const go = () => {
     if (!$('.table') || !coming || held) return;
     if (pending().length || modalOpen() || aiming() || !$('#menu').hidden || drag || showing() || (coming.auto && document.activeElement && document.activeElement.matches('[data-dmg]'))) { botT = setTimeout(go, 300); return; } // you're in the middle of something
     const turn = st().turn.seat, mine = () => { const p = st().turn.seat; if (p !== turn && isHuman(st().seats[p])) focus(p); }; // you may be playing more than one deck
     if (coming.next) { ending = false; act({ t: 'nextTurn', stopAtUpkeep: true, manualDraw: byHand_() }, true); return mine(); }
     const o = { stopAtUpkeep: true, manualDraw: byHand_() }; act([].concat(coming.act).map(x => (x.t === 'nextTurn' ? Object.assign({}, x, o) : x.t === 'draw' ? Object.assign({}, x, { linger: true }) : x)), true); mine();
-  }, coming.ms * [2.6, 1.7, .6][opt.pace]);
+  };
+  if (coming.auto) burn((now || coming.act.key || '') + '/' + coming.act.t, coming.ms, mat(coming.who)[2], busy_, go); else { quench(); botT = setTimeout(go, coming.ms * [2.6, 1.7, .6][opt.pace]); }
 }
 /** Nothing you could respond with? Then their spell, trigger or attack is only shown for a while. */
 function easy(s) {
@@ -301,7 +315,7 @@ function easy(s) {
   if (!asks && !spell && !fight) return;
   s.seats.forEach((x, p) => { if (!why && isHuman(x) && !x.lost) why = answer(s, G.defs, p, spell ? top : null, fight); });
   if (!opt.auto || why) return;
-  if (asks) Object.assign(coming, { auto: true, ms: 1500 }); else if (spell) coming = { who: top.c, act: { t: 'resolve', id: top.i, seat: top.c }, ms: 1500, auto: true }; else if (noBlocks(s, G.defs)) coming = { who: s.combat.seat, act: { t: 'damage', seat: s.combat.seat }, ms: 2200, auto: true };
+  if (asks) Object.assign(coming, { auto: true, ms: time('idle') * .75 }); else if (spell) coming = { who: top.c, act: { t: 'resolve', id: top.i, seat: top.c }, ms: time('idle'), auto: true }; else if (noBlocks(s, G.defs)) coming = { who: s.combat.seat, act: { t: 'damage', seat: s.combat.seat }, ms: time('idle') * 1.2, auto: true };
 }
 /** Someone else is choosing something for a spell: says so on the stack. */
 function deciding() { const t = st().todo; if (!t) return false; const box = $('.stack'), d = document.createElement('div'); if (box) { const row = $('.row', box); if (row) row.remove(); d.className = 'note'; d.innerHTML = '<span>' + (you(t.p) ? 'Waiting for your choice' : esc(st().seats[t.p].name) + ' is choosing') + '</span>'; box.append(d); } return true; }
@@ -309,13 +323,13 @@ function deciding() { const t = st().todo; if (!t) return false; const box = $('
 function note() {
   document.querySelectorAll('.note').forEach(x => x.remove()); if (deciding()) return; if (!waiting()) return;
   const box = $('.stack.ask') || $('.stack') || $('#ft .bar'), auto = coming && coming.auto && !held; if (!box || (!auto && !why)) return;
-  const d = document.createElement('div'); d.className = 'note' + (auto ? ' auto' : ''); d.innerHTML = auto ? '<span>No responses</span><button data-do="wait">Wait</button><i style="animation-duration:' + coming.ms * [2.6, 1.7, .6][opt.pace] + 'ms"></i>' : '<span>You have ' + esc(why) + '</span>'; box.append(d);
+  const d = document.createElement('div'); d.className = 'note' + (auto ? ' auto' : ''); d.innerHTML = auto ? '<span>' + (why ? 'You have ' + esc(why) : 'No responses') + '</span><button data-do="wait" title="Stop the fuse and take your time">Wait</button>' : '<span>You have ' + esc(why) + '</span>'; box.append(d);
 }
 /** What the game is waiting for you to answer, as a name for it, or '' when nothing is. */
 function waiting() { const s = st(); if (s.todo) return ''; const top = s.stack[s.stack.length - 1]; return coming && coming.ask ? coming.act.key : top && s.seats[card(top).c].bot ? top : s.combat && s.combat.step === 'damage' && s.seats[s.combat.seat].bot ? 'fight' + s.clock : ''; }
 /** An opponent's trigger that affects you, shown before it happens. */
 function asking() {
-  const old = $('.stack.ask'); if (old) old.remove(); if (!coming || !coming.ask) return; if (coming.pause) { const e = document.createElement('div'); e.className = 'stack ask'; e.style.cssText = tint(coming.who); e.innerHTML = paused(coming.who, true, coming.may_); $('#md').append(e); return; } const c = card(coming.act.id) || { d: coming.act.d2, face: coming.act.face }, d = document.createElement('div');
+  const s_ = st(), old = $('.stack.ask'); if (old) old.remove(); if (!coming || !coming.ask) return; if (coming.pause) { const e = document.createElement('div'); e.className = 'stack ask'; e.style.cssText = tint(coming.who); e.innerHTML = paused(coming.who, true, coming.may_ && s_.turn.phase === 'end', coming.may_); $('#md').append(e); return; } const c = card(coming.act.id) || { d: coming.act.d2, face: coming.act.face }, d = document.createElement('div');
   d.className = 'stack ask'; d.style.cssText = tint(coming.who); d.innerHTML = '<b>' + esc(st().seats[coming.who].name) + '</b><p>' + esc(f(c).name) + ': ' + esc(coming.ask) + '</p><div class="cards"></div><div class="row"><button class="go" data-do="allow" title="Space">Let it happen</button><button data-do="stop">I stop it</button></div>';
   if (coming.act.t === 'draw') d.innerHTML = '<b>' + esc(st().seats[coming.who].name) + '</b><p>Is about to draw for the turn. You can still change what’s on top.</p><div class="row"><button class="go" data-do="allow" title="Space">Let them draw</button></div>';
   if (c.i) $('.cards', d).append(cardEl(c.i, true)); $('#md').append(d); $('#md').classList.add('stacking'); fit();
@@ -327,7 +341,7 @@ let tense = false;
 function mood_music() { const s = st(), S = s.seats[me], k = S.life / s.startLife; tense = s.started && !S.lost && S.life > 0 && k <= (tense ? .34 : .25); setScene(tense ? 'danger' : 'table'); }
 const theirs = () => G.live ? st().turn.seat !== me || G.live.what === 'end' || G.live.what === 'step' : !isHuman(st().seats[st().turn.seat]) || ending;
 const nextWords = () => drawWaiting(st()) ? ['drawnow', 'Draw', 'D'] : ['next', at(st().turn.phase) < 2 && st().started ? 'To main phase' : 'Next turn', 'Space'];
-/** The button at the top right: end your turn, or hold the opponents while they act. */
+/** The button at the bottom right: end your turn, or hold the opponents while they act. */
 function mood() {
   const b = $('#nx'); if (!b) return; if (watching()) { b.dataset.do = 'none'; b.textContent = 'Watching'; b.className = ''; b.title = ''; b.disabled = true; return; } if (G.live && ended()) { b.dataset.do = 'theend'; b.textContent = 'Play again\u2026'; b.className = 'go' + ((G.live.more || []).some(p => !you(p)) ? ' nudge' : ''); b.title = 'The game is over'; b.disabled = false; return; } if (G.live) {
     const L = G.live, T = st().turn.seat, gone_ = T !== me && !L.on[T], held_ = L.hold != null; b.disabled = held_ && L.hold !== me; b.className = !held_ && T === me && L.what !== 'end' ? 'go' : held_ && L.hold === me ? 'go' : '';
@@ -335,7 +349,7 @@ function mood() {
   }
   b.disabled = false; if (ended()) { b.dataset.do = 'theend'; b.textContent = 'Play again\u2026'; b.className = 'go'; b.title = 'The game is over'; return; } if (coming && coming.walk) { b.dataset.do = 'none'; b.textContent = nextWords()[1]; b.className = 'go'; b.title = ''; b.disabled = true; return; }
   const t = theirs() || (coming && !coming.next);
-  if (theirs() && !skip && !held && waiting()) { b.dataset.do = 'skip'; b.textContent = 'Skip to my turn'; b.className = ''; b.title = 'Only stop for things that affect you'; return; }
+  if (theirs() && !skip && !held && waiting() && !(coming && coming.pause)) { b.dataset.do = 'skip'; b.textContent = 'Skip ahead'; b.className = ''; b.title = 'Only stop for things that affect you'; return; }
   b.dataset.do = t ? 'hold' : nextWords()[0]; b.textContent = t ? (held ? 'Continue' : 'Hold on') : nextWords()[1]; b.className = t && !held ? '' : 'go'; b.title = t ? 'Pause the opponents so you can respond' : 'Space'; }
 const save = () => G.live || G.lesson ? Promise.resolve() : setKv('game', { state: G.state, defs: G.defs, toks: G.toks, mats: G.mats, start: G.start, stops: G.stops }).catch(() => {});
 function undo() { if (G.live) { cancelAim(); ran.key = ''; return say({ k: 'undo' }); } cancelAim(); marked = []; if (!past.length) return; ran.key = ''; ran.on = null; future.push(st()); ending = held = skip = false; atk = pick = walk = null; G.state = past.pop(); walkAt = st().clock; if (st().started && at(st().turn.phase) < 2 && !halted_()) walk = 'main1'; sound('undo'); after(); if (!st().started) opening(); }
@@ -778,10 +792,15 @@ const dot = p => '<button class="dot" data-do="color" data-p="' + p + '" aria-la
 const PIC = { untap: 'M4 10a8.500 8.500 0 11-.4 5M4 4v6h6', upkeep: 'M7 3h10M7 21h10M8 3v4l4 5 4-5V3M8 21v-4l4-5 4 5v4', draw: 'M12.500 21H6a1.500 1.500 0 01-1.500-1.500v-15A1.500 1.500 0 016 3h9a1.500 1.500 0 011.500 1.500V11M18 14.500v7M14.500 18h7', main1: 'M12 8a4 4 0 100 8 4 4 0 000-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M18.700 5.300l-1.400 1.400M6.700 17.300l-1.400 1.400', combat: 'M4 4l12 12M20 4L8 16M13 18l5-5M6 13l5 5M16 16l4 4M8 16l-4 4', main2: 'M2.500 18h19M6.500 18a5.500 5.500 0 0111 0M12 4v5M9.500 6.800L12 9.200l2.500-2.400M4 11l1.600 1.100M20 11l-1.600 1.100', end: 'M20 14.500A8.500 8.500 0 019.500 4 8.500 8.500 0 1020 14.500z' };
 function phaseBar() {
   const s = st(), T = s.turn, now = PHASES.findIndex(x => x[0] === T.phase), set = stops().filter(q => q.e || q.u == null).length;
-  return '<div class="phases" style="--at:' + Math.max(0, now) + ';' + tint(T.seat) + '">' + PHASES.map((x, k) => {
+  return '<div class="phases" style="--at:' + Math.max(0, now) + '">' + PHASES.map((x, k) => {
     const q = !watching() && stopAt(stops(), T.seat, x[0], s.clock), on_ = q && (q.e || q.u == null);
     return '<button data-do="phase" data-v="' + x[0] + '" class="' + (x[0] === T.phase ? 'on' : k < now ? 'past' : '') + (on_ ? ' stop_' + (q.e ? ' every' : '') : '') + '"' + (x[0] === T.phase ? ' aria-current="step"' : '') + (you(T.seat) || x[0] === 'untap' ? '' : ' title="' + (on_ ? 'The game pauses here' + (q.e ? ' every turn' : '') + '. Click to change' : 'Click to pause here') + '"') + '><i>' + svg(PIC[x[0]]) + '</i>' + x[1] + '</button>';
-  }).join('') + (watching() ? '' : '<button class="pausers' + (set ? ' has' : '') + '" data-do="stops" title="Choose steps to pause at, on anyone\u2019s turn" aria-label="Pause at a step' + (set ? ', ' + set + ' set' : '') + '"><i>' + svg('M9 5v14M15 5v14') + (set ? '<b>' + set + '</b>' : '') + '</i>Pause</button>') + '</div>';
+  }).join('') + '</div>' + cord() + '<div class="acts">' + (watching() ? '' : '<button class="ff" data-do="ff" aria-pressed="' + passing() + '" title="' + (passing() ? 'You\u2019re passing every step until your next turn. Click to stop (Shift+Space)' : 'Fast-forward: pass every step until your next turn. Spells and attacks still stop the game (Shift+Space)') + '" aria-label="Fast-forward to my next turn">' + svg('M4 5l8 7-8 7zM12 5l8 7-8 7z') + '</button><button class="pausers' + (set ? ' has' : '') + '" data-do="stops" title="Choose steps to pause at, on anyone\u2019s turn" aria-label="Pause at a step' + (set ? ', ' + set + ' set' : '') + '"><i>' + svg('M9 5v14M15 5v14') + (set ? '<b>' + set + '</b>' : '') + '</i></button>') + '<button class="go" id="nx" data-do="next">Next turn</button></div>';
+}
+/** Whose turn it is, its steps, and how long you have to respond: at the bottom right. */
+function tracker() {
+  const s = st(), T = s.turn, x = PHASES.find(y => y[0] === T.phase), mine = you(T.seat);
+  return '<div class="turn' + (mine ? ' mine_' : '') + '">' + (s.started ? face(T.seat) + '<span title="' + esc(s.seats[T.seat].name) + '">' + (mine && (G.live || s.seats.filter(isHuman).length < 2) ? 'Your turn' : esc(s.seats[T.seat].name) + '</span><span class="s_">\u2019s turn') + '</span><b>Turn ' + esc(T.n) + '</b>' : '<b>Opening hands</b>') + '</div>' + (s.started && x ? '<div class="now_">' + x[1] + '</div>' : '') + phaseBar();
 }
 function render() {
   if (hover && !(card(hover) && card(hover).z === 'battlefield')) { const o = $('#cbar'); if (o) o.remove(); const z = $('#bigcard'); if (z) z.remove(); }
@@ -790,8 +809,8 @@ function render() {
   const from = shown && shown.me === me && shown.G === G ? snapshot(els, i => (shown.s.cards[i] || {}).z) : null;
   if (from && dropped) dropped.ids.forEach(i => { const f = from.get(i); if (f) Object.assign(f, dropped.at); }); dropped = null;
   $('.table').style.cssText = tint(me); if (s.started) led();
-  $('#tp').innerHTML = (G.live ? '' : '<button class="plain" data-do="home">' + svg('M15 5l-7 7 7 7') + 'Decks</button>') + '<div class="turn" style="' + tint(T.seat) + '"><b>' + (s.started ? 'Turn ' + esc(T.n) : 'Opening hands') + '</b>' + (s.started && decks > 1 ? '<span>' + esc(s.seats[T.seat].name) + '</span>' : '') + '</div>' + phaseBar() +
-    speaker('icon') + (G.live ? '<button class="plain crowd" data-do="crowd" title="Who\u2019s watching, and who may">' + EYE + (G.info && G.info.fans.length ? G.info.fans.length + ' watching' : '') + '</button>' : '') + (watching() ? '<button class="plain" data-do="leave">Leave</button><button id="nx"></button>' : '<button class="plain" data-do="dice" title="Dice and coins (R rolls a d20)">Dice</button><button class="plain" data-do="tokens" title="W">Tokens</button><button class="plain" data-do="more">More</button><button class="plain" data-do="leave">Quit</button><button class="icon" data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Redo (Ctrl+Y)" aria-label="Redo">' + svg('M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3') + '</button><button class="undo" data-do="undo"' + ((G.live ? G.live.undo : past.length) ? '' : ' disabled') + ' title="Take back your last move (Ctrl+Z)">' + svg('M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3') + 'Undo</button><button class="go" id="nx" data-do="next">Next turn</button>'); mood();
+  $('#tp').innerHTML = (G.live ? '' : '<button class="plain" data-do="home">' + svg('M15 5l-7 7 7 7') + 'Decks</button>') + '<i class="gap"></i>' +
+    speaker('icon') + (G.live ? '<button class="plain crowd" data-do="crowd" title="Who\u2019s watching, and who may">' + EYE + (G.info && G.info.fans.length ? G.info.fans.length + ' watching' : '') + '</button>' : '') + (watching() ? '<button class="plain" data-do="leave">Leave</button>' : '<button class="plain" data-do="dice" title="Dice and coins (R rolls a d20)">Dice</button><button class="plain" data-do="tokens" title="W">Tokens</button><button class="plain" data-do="more">More</button><button class="plain" data-do="leave">Quit</button><button class="icon" data-do="redo"' + (future.length ? '' : ' disabled') + ' title="Redo (Ctrl+Y)" aria-label="Redo">' + svg('M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3') + '</button><button class="undo" data-do="undo"' + ((G.live ? G.live.undo : past.length) ? '' : ' disabled') + ' title="Take back your last move (Ctrl+Z)">' + svg('M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3') + 'Undo</button>'); $('#ph').innerHTML = tracker(); $('#ph').style.cssText = tint(T.seat); paint(); mood();
   const o = $('#ot'), others = s.seats.map((x, p) => p).filter(p => p !== me); if (T.seat !== me || T.phase !== 'combat') atk = null; o.className = 'others' + (others.some(p => s.seats[p].kind === 'deck') ? ' boards' : ''); o.hidden = !others.length;
   const myCmds = Object.values(s.cards).filter(c => c.cmd && c.o === me), alive = others.filter(p => !away_(s.seats[p])), dead = others.filter(p => away_(s.seats[p])), before = shown && shown.G === G && shown.me === me && s.seats.some((x, p) => !!away_(x) !== !!away_(shown.s.seats[p])) ? new Map([...o.querySelectorAll('.opp')].map(e => [e.dataset.opp, e.getBoundingClientRect().width])) : null;
   const imOut = !!away_(S); $('.table').classList.toggle('imout', imOut); o.classList.toggle('alone', !alive.length); o.classList.toggle('four', alive.length > 3);
@@ -817,8 +836,7 @@ function render() {
   const pile = z => '<div class="pile" data-drop="' + z + '" ' + mine + '><div class="face" data-pile="' + z + '" ' + (z === 'library' ? 'data-do="draw" title="Click to draw, right-click for more"' : '') + '>' + (z === 'library' ? '<div class="back"></div>'.repeat(Math.min(3, Math.ceil(S.library.length / 25))) : '') + '</div><button class="plain" data-do="zone" ' + mine + ' data-v="' + z + '" aria-label="' + (z === 'library' ? 'Search library' : 'View ' + z) + '"><b>' + S[z].length + '</b> ' + z[0].toUpperCase() + z.slice(1) + '</button></div>';
   pl.classList.toggle('many', foes.length + anon.length > 3); pl.innerHTML = '<div class="me_"><div class="whose">' + dot(me) + face(me) + '<span title="' + esc(S.name) + '">' + esc(S.name) + '</span>' + (G.live ? micOf(me) : '') + '</div>' + (imOut ? '<span class="tag_">Eliminated</span>' + lifeOf_() : '') + '</div>' +
     '<button class="plain lists-btn" data-do="decks" ' + mine + '>' + (s.shared ? 'Deck list' : 'Deck lists') + '</button><div class="mana" title="Click to add mana, right-click to spend it">' + COLORS.map(([c, h]) => '<button data-do="mana" data-v="' + c + '" class="' + (S.mana[c] ? 'has' : '') + '" style="background:' + h + '" aria-label="' + c + ' mana, ' + (S.mana[c] || 0) + '">' + (S.mana[c] || c) + '</button>').join('') + '</div>' +
-    '<div class="cz"' + (s.shared && !S.command.length ? ' hidden' : '') + '><div class="cmds" data-drop="command" ' + mine + ' id="cz"></div>' + (myCmds.length ? '<div class="small">Command zone' + myCmds.filter(c => S.tax[c.i]).map(c => ', ' + esc(short(c)) + ' tax: ' + S.tax[c.i] * 2).join('') + '</div>' : '') + '</div>' +
-    '<div class="pilegrid' + (undrawn && you(T.seat) ? ' draw' : '') + '"' + (s.shared ? ' style="--slv:var(--slv0)"' : '') + '>' + (s.shared ? '<span class="common">Shared by everyone</span>' : '') + ['library', 'graveyard', 'exile'].map(pile).join('') + '</div>' + (undrawn && you(T.seat) ? '<button class="go drawbtn" data-do="draw" title="D">Draw for the turn</button>' : '') +
+    '<div class="pilegrid' + (undrawn && you(T.seat) ? ' draw' : '') + '"' + (s.shared ? ' style="--slv:var(--slv0)"' : '') + '>' + (s.shared ? '<span class="common">Shared by everyone</span>' : '') + ['library', 'graveyard', 'exile'].map(pile).join('') + '<div class="cz' + (S.command.length > 1 ? ' two' : '') + '"' + (s.shared && !S.command.length ? ' hidden' : '') + '><div class="cmds" data-drop="command" ' + mine + ' id="cz"></div>' + '<div class="small">' + (myCmds.some(c => S.tax[c.i]) ? '<b title="Commander tax: ' + myCmds.map(c => esc(short(c)) + ' ' + (S.tax[c.i] || 0) * 2).join(', ') + '">Tax: ' + myCmds.map(c => (S.tax[c.i] || 0) * 2).join(' / ') + '</b>' : 'Command') + '</div></div></div>' + (undrawn && you(T.seat) ? '<button class="go drawbtn" data-do="draw" title="D">Draw for the turn</button>' : '') +
     (foes.length || anon.length ? '<div class="chips"><div class="small">Commander damage' + (watching() ? '' : ' to you') + '</div>' + foes.map(c => foe(c.i, short(c), def(c).name)).join('') + anon.map(([x, p]) => foe('p' + p, x.name)).join('') + '</div>' : '');
   $('#cz').append(...S.command.map(i => cardEl(i)));
   ['graveyard', 'exile'].forEach(z => { const i = S[z][S[z].length - 1]; if (i) $('[data-pile="' + z + '"]').append(cardEl(i)); });
@@ -931,13 +949,13 @@ function click(e) {
   const v = b.dataset.v, p = b.dataset.p != null ? +b.dataset.p : me;
   if (/^(resolve|allow|stop|damage|skip)$/.test(b.dataset.do) && Date.now() < calm) return;
   ({
-    lok: () => { if (Date.now() >= calm) okay(); }, lstop: () => { if (Date.now() >= calm && G.live.what === 'trig') say({ k: 'stop', key: G.live.key }); }, lwait: () => { myKey = G.live.key; planLive(); }, lforce: () => say({ k: 'force', key: G.live.key }), lhold: () => say({ k: 'hold', on: G.live.hold == null }), lskip: () => say({ k: 'skip' }), crowd, decks: () => decklists(p), peek: () => peek(!opt.peek), none: () => {},
+    lok: () => { if (Date.now() >= calm) okay(); }, lstop: () => { if (Date.now() >= calm && G.live.what === 'trig') say({ k: 'stop', key: G.live.key }); }, lwait: () => { myKey = G.live.key; say({ k: 'burn', key: myKey, ms: 0 }); planLive(); }, lforce: () => say({ k: 'force', key: G.live.key }), lhold: () => say({ k: 'hold', on: G.live.hold == null }), lskip: () => say({ k: 'skip' }), crowd, decks: () => decklists(p), peek: () => peek(!opt.peek), none: () => {},
     home: () => quit(), leave: leaving, hold: () => hold(!held), foe: () => { const r = b.getBoundingClientRect(); foeMenu(p, r.left, r.bottom + 4); },
     allow: () => allow(), stop: () => allow(true), skip: () => { skip = true; if (coming && coming.pause) return allow(); plan(); if (waiting()) toast('This one affects you: answer it first.'); },
     aimat: () => { atk.to = p; render(); }, noattack: function no() { if (atk) atk.m.clear(); if (remind(no)) return render(); act({ t: 'endCombat', seat: me }); }, allin: () => { my().battlefield.forEach(i => { const c = card(i); if (isCreature(c, def(c)) && !c.tapped && (c.since !== st().clock || has(c, def(c), 'haste'))) { if (shared() && !landHeld(st(), G.defs, c, atk.to)) return; const l = forced(st(), G.defs, c); atk.m.set(i, l && !l.includes(atk.to) ? l[0] : atk.to); } }); render(); },
     attack: function go() { if (!atk || remind(go)) return; const l = [...atk.m].map(([id, to]) => ({ id, to })); atk = null; const a = { t: 'attack', seat: me, list: l }; act(!G.live && st().seats.some(x => x.bot && !x.lost) ? a : [a, { t: 'blocked', seat: me }]); }, damage: strike, nofight: () => act({ t: 'endCombat', seat: st().combat.seat }), undo, redo, dice: () => { const r = b.getBoundingClientRect(); diceMenu(r.left, r.bottom + 4); }, drawnow: drawNow, theend: () => gameOver(0), next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
     phase: () => { if (theirs() && !ending) { if (v === 'untap') return toast('Nobody can do anything in an untap step. Pause at upkeep instead.'); if (st().started) toast(mark(st().turn.seat, v)); return; } if (!st().started || st().combat || walking() || ending || undrawn_()) return; goTo(v); }, stops: stopsBox, color: () => colors(p), life: () => act({ t: 'life', seat: p, d: +v, run: runOf('life' + p) }), mark: () => act(giving(b.dataset.n, p, +v)), marks: () => { const r = b.getBoundingClientRect(); marksMenu(p, r.left, r.bottom + 4); },
-    cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v, run: runOf('cmd' + p + b.dataset.i) }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1 }), draw: drawOne, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }), arrange: () => arrange(!my().free),
+    cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v, run: runOf('cmd' + p + b.dataset.i) }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1 }), draw: drawOne, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }), ff: fast, arrange: () => arrange(!my().free),
     trgo: () => doTrigger(pending().find(x => x.k === +b.dataset.k)), trno: () => pass([+b.dataset.k]), trtok: () => makeFor((pending().find(x => x.k === +b.dataset.k) || {}).d), trall: () => pass(pending().map(x => x.k)), mute, wait: () => hold(true), resolve: () => { held = false; act({ t: 'resolve', seat: me }); }, counterspell: () => { held = false; const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
   })[b.dataset.do]();
 }
@@ -1243,7 +1261,7 @@ function again() {
   openTable({ state: newGame(start.seats, Object.assign({}, start.opts, start.opts.rolled ? { first: able[crypto.getRandomValues(new Uint32Array(1))[0] % able.length] } : {}, { seed: seed })), defs: G.defs, toks: G.toks, mats: G.mats, start: G.start, lesson: G.lesson }, leave);
 }
 function help() {
-  const k = [['D', 'Draw'], ['Space', 'Let it happen, resolve, confirm combat, or pass the turn'], ['N', 'Next turn'], ['P', 'Next phase'], ['U', 'Untap everything'], ['S', 'Shuffle'], ['Y', 'Look at the top cards'], ['/', 'Search your library'], ['M', 'Mill'], ['W', 'Make tokens'], ['R', 'Roll a d20'], ...(G.live ? [['I', 'Mute or unmute your mic'], ['Enter', 'Chat']] : []), ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Esc', 'Clear selection'],
+  const k = [['D', 'Draw'], ['Space', 'Let it happen, resolve, confirm combat, or pass the turn'], ['N', 'Next turn'], ['P', 'Next phase'], ['Shift+Space', 'Fast-forward: pass until your next turn'], ['U', 'Untap everything'], ['S', 'Shuffle'], ['Y', 'Look at the top cards'], ['/', 'Search your library'], ['M', 'Mill'], ['W', 'Make tokens'], ['R', 'Roll a d20'], ...(G.live ? [['I', 'Mute or unmute your mic'], ['Enter', 'Chat']] : []), ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Esc', 'Clear selection'],
     ['T', 'Tap or untap'], ['H', 'To hand'], ['B', 'To battlefield'], ['G', 'To graveyard'], ['E', 'Exile'], ['L', 'Top of library'], ['K', 'Bottom of library'], ['C', 'To command zone'], ['+ \u2212', 'Counters (loyalty on planeswalkers)'], ['O', 'Every kind of counter'], ['Z', 'Hold to enlarge a card'], ['A', 'Attach or detach'], ['F', 'Turn over'], ['V', 'Face down'], ['X', 'Copy'], ['Q', 'Use an ability on a target'], ['J', 'Goad']];
   modal('<h2>Keyboard shortcuts</h2><p class="soft">From T on, they act on the card you\u2019re pointing at, or on all selected cards. Drag a box, or Shift-click, to select.</p><div class="keys">' + k.map(x => '<div><span>' + esc(x[1]) + '</span><kbd>' + esc(x[0]) + '</kbd></div>').join('') + '</div><button class="go" data-do="close">Close</button>');
 }
@@ -1266,7 +1284,7 @@ document.addEventListener('keydown', e => {
     f: () => bf && act({ t: 'flip', ids: ids, seat: s }), v: () => (bf ? act({ t: 'down', ids: ids, seat: s }) : move(ids, 'battlefield', { down: true })), x: () => (bf || on.z === 'stack') && act({ t: 'copy', ids: ids, seat: s }), j: () => { const l = ids.filter(q => card(q).z === 'battlefield' && isCreature(card(q), def(card(q)))); if (l.length) goad(l); }, q: () => bf && isHuman(st().seats[on.c]) && abilityMenu(ids[0]) };
   if (cardKeys && cardKeys[key] && (!modalOpen() || (viewer && /^[hbgelk]$/.test(key)))) { e.preventDefault(); return cardKeys[key](); }
   if (modalOpen()) return;
-  const keys = { d: drawOne, n: nextTurn, p: nextPhase, u: () => act({ t: 'untapAll', seat: me }), s: () => act({ t: 'shuffle', seat: me }), y: () => look(), '/': () => view(me, 'library'), m: mill, w: () => tokens(), r: () => roll(20), '?': help, ' ': () => { if (e.repeat || Date.now() < calm) return; held = false; const again_ = Date.now() - Math.max(spaceAt, actAt) < 700; spaceAt = Date.now(); if (pending().length) { if ($('#trg') && Date.now() - shownAt > 700) doTrigger(pending()[0]); } // not the Space meant for the spell before it
+  const keys = { d: drawOne, n: nextTurn, p: nextPhase, u: () => act({ t: 'untapAll', seat: me }), s: () => act({ t: 'shuffle', seat: me }), y: () => look(), '/': () => view(me, 'library'), m: mill, w: () => tokens(), r: () => roll(20), '?': help, ' ': () => { if (e.repeat || Date.now() < calm) return; if (e.shiftKey) return fast(); held = false; const again_ = Date.now() - Math.max(spaceAt, actAt) < 700; spaceAt = Date.now(); if (pending().length) { if ($('#trg') && Date.now() - shownAt > 700) doTrigger(pending()[0]); } // not the Space meant for the spell before it
     else if (G.live) { if (asked_()) okay(); else if (st().combat && $('[data-do=damage]')) strike(); else if (!st().combat && !st().stack.length) passTurn(again_); } else if (coming && coming.ask) allow(); else if (st().stack.length) act({ t: 'resolve', seat: me }); else if (st().combat) { if (st().combat.step === 'damage') strike(); } else passTurn(again_); } };
   if (keys[key] && !(key === ' ' && e.target.matches('button'))) { e.preventDefault(); keys[key](); }
 });

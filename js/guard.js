@@ -26,6 +26,7 @@ const KINDS = {
   chat: m => list(m.list, x => obj(x) && str(x.text) && maybe(x.who, str) && maybe(x.p, Number.isInteger), 200),
   doing: m => list(m.list, d => obj(d) && Number.isInteger(d.p) && d.p >= 0 && d.p < 8 && /^(search|look|scry|surveil)$/.test(d.what) && num(d.n) && maybe(d.by, str) && maybe(d.of, Number.isInteger), 8),
   want: m => Number.isInteger(m.p) && m.p >= 0 && m.p < 8 && Number.isInteger(m.n) && m.n > 0,
+  burn: m => Number.isInteger(m.p) && m.p >= 0 && m.p < 8 && str(m.key) && Number.isInteger(m.ms) && m.ms >= 0 && m.ms <= 60000,
   react: m => Number.isInteger(m.e) && Number.isInteger(m.p) && str(m.who),
   voice: m => list(m.list, x => obj(x) && str(x.id) && str(x.name) && Number.isInteger(x.p), 100),
   decklist: m => Number.isInteger(m.seat) && Number.isInteger(m.game) && str(m.name) && list(m.rows, r => obj(r) && str(r.name) && str(r.type) && num(r.n) && num(r.cmc), 500),
