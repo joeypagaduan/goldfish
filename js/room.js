@@ -17,7 +17,7 @@ export const MAX = 5, FANS = 8; // players at a table, and people watching
 /** Stands in for a face-down card that isn't yours. */
 export const DOWN = { id: '~down', name: 'Face-down card', type: 'Creature', text: '', cost: '', p: '2', q: '2', cmc: 0 };
 const OWN = /^(waive|draw|shuffle|mulligan|keep|arrange|mana|sortHand|handOrder|discard|fire|pass|await|out|cast|use|told|kind|found|rise|stay|decide|cycle|door|bearer|level|layout|order|unlock)$/, TURN = /^(nextTurn|phase|attack|blocked|damage|endCombat)$/;
-const ANY = /^(move|mill|tap|untapAll|must|freeze|life|cmdDamage|seatCounter|title|tempt|tax|counter|mod|clearMod|flip|down|attach|detach|control|token|copy|hurt|sac|edict|roll|block|playon)$/;
+const ANY = /^(move|mill|tap|untapAll|must|freeze|life|cmdDamage|seatCounter|title|tempt|tax|counter|mod|clearMod|flip|down|attach|detach|control|token|copy|hurt|sac|edict|roll|block|playon|redirect|phaseout)$/;
 const clip = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const num = v => v == null || (typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e6);
 /** Amounts have to be numbers: they're shown as they are, and added up. */
@@ -67,7 +67,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
     const h = (g.hung || []).slice(-1)[0]; if (h && g.stack.length <= h.sl) return { what: 'trig', key: 't' + h.k, by: h.seat, who: but(h.seat).filter(p => h.all || R.seats[p].every) };
     if (g.stack.length) { const i = g.stack[g.stack.length - 1]; return { what: 'stack', key: 's' + i + ':' + g.stack.length, by: g.cards[i].c, who: but(g.cards[i].c) }; }
     if (g.combat && g.combat.step === 'declare' && botsIn()) return null; // they're choosing blocks
-    if (g.combat) return { what: 'fight', key: 'f' + g.clock + ':' + g.combat.seat, by: g.combat.seat, who: but(g.combat.seat) };
+    if (g.combat) return { what: 'fight', key: 'f' + g.clock + ':' + g.combat.seat + (g.combat.turns ? ':' + g.combat.turns : ''), by: g.combat.seat, who: but(g.combat.seat) };
     if (R.gate && R.gate === here_()) { const w = waiters(); if (w.length) return { what: 'step', key: 'p' + R.gate, by: g.turn.seat, who: w }; }
     return R.ending ? { what: 'end', key: 'e' + g.clock, by: g.turn.seat, who: but(g.turn.seat) } : null;
   }
@@ -153,6 +153,7 @@ export function openRoom(R, send, changed, roll, later = soon) {
       if (/^(nextTurn|phase)$/.test(a.t) && g.combat) return 'Finish combat first.'; if (a.t === 'damage') { const w = asks(); if (!w || w.what !== 'fight') return ''; if (w.who.some(q => !R.oks.includes(q)) || !g.combat.told) return 'Wait for ' + w.who.filter(q => !R.oks.includes(q)).map(nameOf).join(' and ') + ' first.'; } return null;
     }
     if (a.t === 'block') return cards[0] && cards[0].c !== p ? 'You don\u2019t control that creature.' : g.combat && g.combat.told ? 'Blocks are already set.' : null;
+    if (a.t === 'redirect' && g.combat && g.combat.told) return 'Blocks are already set.';
     return ANY.test(a.t) ? null : 'That can\u2019t be done in a live game.';
   }
   /** Notes in the log who did something to another player's side. */

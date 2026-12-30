@@ -1,6 +1,6 @@
 // The fuse under the steps of the turn: how long a player still has to respond. It stops burning while they're in the middle of something.
 const W = 200, H = 24, MID = H / 2, rnd = Math.random, still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-export const cord = () => '<div class="fuse" id="fz" aria-hidden="true"><svg class="cord" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><path d="M0 ' + MID + 'H' + W + '" vector-effect="non-scaling-stroke"/></svg><svg class="bolt" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + ['halo', 'body', 'vein', 'forks', 'core'].map(c => '<path class="' + c + '" vector-effect="non-scaling-stroke"/>').join('') + '</svg><svg class="spark" viewBox="-20 -20 40 40"><path class="burst"/><path class="heart"/><path class="embers"/></svg></div>';
+export const cord = own => '<div class="fuse"' + (own ? '' : ' id="fz"') + ' aria-hidden="true"><svg class="cord" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"><path d="M0 ' + MID + 'H' + W + '" vector-effect="non-scaling-stroke"/></svg><svg class="bolt" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' + ['halo', 'body', 'vein', 'forks', 'core'].map(c => '<path class="' + c + '" vector-effect="non-scaling-stroke"/>').join('') + '</svg><svg class="spark" viewBox="-20 -20 40 40"><path class="burst"/><path class="heart"/><path class="embers"/></svg></div>';
 /** Lightning from the start of the cord to x: sharp turns, up and down by turns, now and then a long one. */
 function jagged(to, wild) { const l = [[0, MID]]; let x = 0, s = rnd() < .5 ? 1 : -1; while ((x += 3 + rnd() * rnd() * 15) < to - 2) { l.push([x, MID + s * (2 + rnd() * wild)]); if (rnd() < .3 && x + 1.5 < to) l.push([x += 1.2, MID - s * (1 + rnd() * wild * .7)]); else s = -s; } l.push([to, MID]); return l; }
 const path = l => 'M' + l.map(p => p.map(v => v.toFixed(1)).join(' ')).join('L');
@@ -21,7 +21,11 @@ export function burn(key, time, color, busy, then) {
 export function quench() { clearInterval(tick); rope = null; paint(); }
 /** They did something: they get at least this long from now. */
 export const breathe = t => { if (rope && rope.then) rope.left = Math.max(rope.left, Math.min(rope.time, t)); };
+/** The panel of the spell, trigger or step in question. The fuse burns in there, and under the steps of the turn when there's no panel. */
+const panel = () => document.querySelector('.stack.ask') || document.querySelector('.stack');
 export function paint() {
-  const e = document.getElementById('fz'); if (!e) return; e.classList.toggle('lit', !!rope); if (!rope) return; const k = Math.max(0, Math.min(1, rope.left / rope.time));
+  const base = document.getElementById('fz'), box = rope && panel(); document.querySelectorAll('.stack .fuse').forEach(x => { if (x.parentNode !== box) x.remove(); }); if (box && base) base.classList.remove('lit');
+  if (box && !box.querySelector('.fuse')) { const t = document.createElement('div'); t.innerHTML = cord(true); box.insertBefore(t.firstChild, box.querySelector('.note')); }
+  const e = box ? box.querySelector('.fuse') : base; if (!e) return; e.classList.toggle('lit', !!rope); if (!rope) return; const k = Math.max(0, Math.min(1, rope.left / rope.time));
   e.style.setProperty('--left', (k * 100).toFixed(2) + '%'); e.style.setProperty('--fc', rope.color); e.classList.toggle('low', rope.left < Math.min(4000, rope.time * .3)); if (!still() || !e._k || Math.abs(e._k - k) > .02) { e._k = k; strike(e, k); }
 }

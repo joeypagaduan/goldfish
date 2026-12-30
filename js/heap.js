@@ -1,13 +1,13 @@
 // Creature tokens that are exactly alike can share one place on the board, with a number on them.
-import { isCreature } from './engine.js';
+import { remains, isCreature } from './engine.js';
 
 /** Where a card is and when it came doesn't make it different. Everything else does, even things added to the game later. */
-const SAME = /^(i|at|row|since|fresh|z)$/;
+const SAME = /^(i|at|row|since|fresh|z|out)$/;
 const plain = v => (Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.keys(v).sort().filter(k => solid(v[k])).map(k => [k, plain(v[k])]) : v), solid = v => v != null && v !== false && v !== 0 && !(typeof v === 'object' && !Object.keys(v).length);
 /** What a token has to share with another to be stacked with it, or '' for a card that always stands alone. */
 export function alike(s, defs, i, held) {
-  const c = s.cards[i]; if (!c || !c.token || c.down || c.att || c.z !== 'battlefield' || (held && held.has(i)) || !isCreature(c, defs[c.d] || { type: '' })) return '';
-  return JSON.stringify([Object.keys(c).sort().filter(k => !SAME.test(k) && solid(c[k])).map(k => [k, plain(c[k])]), c.since === s.clock]);
+  const c = s.cards[i]; if (!c || !c.token || c.down || c.att || !remains(c.z) || (held && held.has(i)) || !isCreature(c, defs[c.d] || { type: '' })) return '';
+  return JSON.stringify([Object.keys(c).sort().filter(k => !SAME.test(k) && solid(c[k])).map(k => [k, plain(c[k])]), c.since === s.clock, c.z]);
 }
 /** Puts ids that are alike together, in the order they came. note: more that keeps them apart, such as who they attack; null keeps a card on its own. */
 export function heaps(s, defs, ids, note) {

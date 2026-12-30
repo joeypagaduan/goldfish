@@ -28,6 +28,8 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/dig.js` cards that look at or exile from the top of another library, and who may cast what they find; `js/rooms.js` Rooms, their doors, and which cards lie sideways
 - `js/fuse.js` the lightning fuse under the steps: how long you have to respond
 - `js/heap.js` which creature tokens are exactly alike, so they can share one place on the board. `table.js` keeps the stacks it drew in `stacks`, and picks attackers in `atk` (`m`: who attacks whom, `g`: tapped but not pointed at anyone yet)
+- Phasing: `fade()` and `unfade()` in `js/engine.js` move a card between `battlefield` and its controller's `phased` list (zone `phased`, details in `c.out`), so everything else treats it as gone without anything leaving or entering. `drift()` does the start of a turn
+- `a.run` on an action merges quick clicks into one log line and one Undo step; `a.line` merges only the log line (tapping, drawing)
 - `js/study.js` a deck in numbers (curve, colors, types, opening hands), and `js/deckview.js` the window that shows them
 - `js/decklists.js` everyone's deck lists during a game, and `js/devices.js` which microphone and speakers to use
 - `js/lesson.js` the tutorial: a practice game with a fixed order of cards, never saved

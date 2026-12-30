@@ -456,3 +456,13 @@ body:has(.table) #invited { left: 12px; right: auto; width: 228px; } body:has(.t
 .heap .times { position: absolute; z-index: 6; left: 50%; bottom: 4px; transform: translateX(-50%); padding: 1px 9px; border-radius: 20px; background: var(--koi); color: var(--koi-ink); font-size: clamp(13px, calc(var(--w, 100px) * .23), 24px); line-height: 1.25; font-weight: 850; pointer-events: none; box-shadow: 0 2px 8px #000a; white-space: nowrap; }
 .hand .heap_ { position: absolute; right: 0; top: 92px; font-size: 12.5px; padding: 5px 9px; display: inline-flex; align-items: center; gap: 6px; color: #ffffffa8; } .heap_ svg { width: 15px; height: 15px; } .hand .heap_[aria-pressed=true] { color: var(--koi-ink); background: var(--koi); }
 #ft > .bar { position: relative; z-index: 86; } #ft > .bar:first-child { margin: -8px -12px; padding: 8px 12px; border-radius: 16px; background: color-mix(in srgb, var(--m2), #000 45%); } .charge .times { z-index: 6; }
+/* the fuse, under the question it's about */
+.stack .fuse { height: 28px; margin: 12px 2px 2px; } .stack .fuse + .note { margin-top: 6px; }
+/* an attack that goes to you after all */
+.mine.struck { box-shadow: inset 0 0 0 3px var(--ac), 0 0 34px color-mix(in srgb, var(--ac) 60%, #0000); }
+/* phased out: a ghost of the card, with light passing over it */
+.card.phased { background: none; box-shadow: none; cursor: help; } .card.phased > :is(img, .noimg) { opacity: .34; filter: grayscale(.85) brightness(1.25) contrast(.9); } .card.phased .tags, .card.phased > .pt { opacity: .6; }
+.card.phased .veil { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; box-shadow: inset 0 0 0 1.5px #a9e4ffb0, inset 0 0 18px #7fd0ff66, 0 0 16px #7fd0ff47; background: linear-gradient(160deg, #8fdcff24, #b9a5ff1f); }
+.card.phased .veil::after { content: ""; position: absolute; inset: -20% -60%; background: linear-gradient(105deg, #fff0 42%, #d9f4ff73 50%, #fff0 58%); animation: drift 5.200s ease-in-out infinite; }
+.card.phased .away_ { position: absolute; inset: 50% 0 auto; translate: 0 -50%; padding: .35em 0; text-align: center; background: linear-gradient(90deg, #0c1a2400, #0c1a24d9 18% 82%, #0c1a2400); color: #d5f1ff; font-size: min(calc(var(--w, 100px) * .155), 15px); font-weight: 700; letter-spacing: .01em; line-height: 1.2; white-space: nowrap; pointer-events: none; }
+@keyframes drift { 0%, 20% { translate: -55% 0; } 80%, 100% { translate: 55% 0; } } @media (prefers-reduced-motion: reduce) { .card.phased .veil::after { animation: none; opacity: 0; } }

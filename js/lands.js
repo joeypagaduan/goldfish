@@ -50,7 +50,7 @@ export const shown = (s, c, words, defs) => s.seats[c.c].hand.find(i => s.cards[
 export function arrive(was, s, a, defs, say) {
   if (!s.started) return;
   s.seats.flatMap(x => x.battlefield).map(i => s.cards[i]).forEach(c => {
-    const o = was.cards[c.i]; if (!c || c.down || (o && o.z === 'battlefield' && o.nth === c.nth) || (s.combat && s.combat.atk.some(x => x.id === c.i))) return; const name = face(defs[c.d], c).name; if (a.t === 'move' && a.tapped) return;
+    const o = was.cards[c.i]; if (!c || c.down || (o && /^(battlefield|phased)$/.test(o.z) && o.nth === c.nth) || (s.combat && s.combat.atk.some(x => x.id === c.i))) return; const name = face(defs[c.d], c).name; if (a.t === 'move' && a.tapped) return;
     const t = table(s, c, defs); if (t === 'up') { c.tapped = false; return; } if (c.tapped) return; if (t === 'down') { c.tapped = true; return; }
     const w = ownWay(s, c, defs), x = s.seats[c.c]; if (!w) return; if (w.tapped != null) { c.tapped = w.tapped; return; } if (w.unsure) return say(c.c, name + ' enters tapped unless ' + w.unsure);
     c.tapped = true; const id = w.show && shown(s, c, w.show, defs); if ((w.show && !id) || (w.pay && x.life < w.pay)) return; if (isHuman(x)) { c.door = w; return; }

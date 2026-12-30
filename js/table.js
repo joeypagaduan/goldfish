@@ -1,7 +1,7 @@
 // The table: draws the game and turns clicks, drags and keys into engine actions.
 import { $, esc, toast, modal, modalOpen, modalStays, closeModal, menu, closeMenu, avatar } from './ui.js';
 import { logAndChat, chatNow, chatDown } from './chat.js';
-import { newGame, reduce, drawWaiting, combatResult, isHuman, isCreature, has, canBlock, orders, forced, canAttack, nextLevel, offered, amount, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent, tally, holds, common, freeHand, landHeld, stranded, rises, asksKind, kindsIn, seer, mayPlay } from './engine.js';
+import { newGame, reduce, drawWaiting, combatResult, isHuman, isCreature, has, canBlock, orders, forced, canAttack, nextLevel, offered, amount, PHASES, ZONE_NAMES, faceOf, rowOf, ptOf, isPermanent, tally, holds, common, freeHand, landHeld, stranded, rises, asksKind, kindsIn, seer, mayPlay, remains } from './engine.js';
 import { matches } from './read.js';
 import { think, counterFor, touches, concerns, describe } from './bot.js';
 import { searchCards } from './cards.js';
@@ -149,7 +149,7 @@ function planLive() {
   if (!watching() && L.key && (asked_() || L.later)) {
     const top = s.stack.length ? card(s.stack[s.stack.length - 1]) : null; const step = L.what === 'step' || L.what === 'end', marked_ = (L.halted || []).includes(me); if (!step || (!marked_ && !passing() && wantsStep(opt.prio, s.turn.phase) && !s.shared)) why = answer(s, G.defs, me, L.what === 'stack' ? top : null, L.what === 'fight');
     if (why && opt.mine && s.seats[L.by].bot && (L.what === 'stack' ? !concerns(s, G.defs, top) : L.what === 'trig' ? !touches(s, G.defs, L.by, hungTop().fx) : L.what === 'fight' && !s.combat.atk.some(a => you(a.to)))) why = ''; // computer opponents busy with each other
-    if (myKey !== L.key && !marked_) auto = step ? (why || told_ === L.key ? time('step') : 60) : !opt.auto ? 0 : L.what === 'fight' ? (!why && noBlocks(s, G.defs) ? time('idle') * 1.2 : 0) : why ? time('able') : Math.max(100, time('idle') * (L.what === 'trig' ? .75 : 1) - (Date.now() - Math.max(since.from, actAt))); // playing something gives you that time again
+    if (myKey !== L.key && !marked_) auto = step ? (why || told_ === L.key ? time('step') : 60) : L.what === 'fight' ? (opt.auto && !why && noBlocks(s, G.defs) ? time('idle') * 1.2 : 0) : why || !opt.auto ? time('able') : Math.max(100, time('idle') * (L.what === 'trig' ? .75 : 1) - (Date.now() - Math.max(since.from, actAt))); // playing something gives you that time again
     if (L.later) { if (auto && !why && L.hold == null) okT = setTimeout(() => { if ($('.table') && G && G.live && G.live.key === L.key && G.live.later) okay(true); }, auto); return liveNote(0); } // others go first. With nothing to say, you pass along the way
     if (auto && L.hold == null) { if (auto === 60) { quench(); okT = setTimeout(() => okay(true), 60); } else { auto = Math.round(auto); if (told_ !== L.key) { told_ = L.key; say({ k: 'burn', key: L.key, ms: auto }); } burn(L.key, auto, mat(L.by)[2], busy_, () => { if ($('.table') && asked_()) okay(!why); }); } } else quench();
     if ((!auto || why) && asked !== L.key) { calm = Date.now() + 450; sound('alert', 350); asked = L.key; }
@@ -172,7 +172,7 @@ function liveNote(auto) {
   const box = $('.stack.ask') || $('.stack') || $('#ft .bar'), wait = L.hold != null ? [L.hold] : L.need.length ? L.need.filter(p => !you(p)) : L.slow.filter(p => !you(p)); if (!box) return;
   const d = document.createElement('div'); d.className = 'note' + (auto && L.hold == null ? ' auto' : '');
   d.innerHTML = auto && L.hold == null ? '<span>' + (why ? 'You have ' + esc(why) : 'No responses') + '</span>' + (L.what === 'step' || L.what === 'end' ? '' : '<button data-do="lwait" title="Stop the fuse and take your time">Wait</button>') : L.later ? '<span>You can respond after others have</span><button data-do="lok" title="Space. Nobody sees it until they\u2019ve answered">Pass now</button>' : me_ && why ? '<span>You have ' + esc(why) + '</span>' : me_ ? '' : wait.length ? '<span>Waiting for ' + esc(names_(wait)) + '</span>' + (slowly() ? '<button data-do="lforce">Don\u2019t wait</button>' : '') : '';
-  if (d.innerHTML && auto !== 60) box.append(d);
+  if (d.innerHTML && auto !== 60) box.append(d); paint();
 }
 /* ---------- going through the steps, and pausing at one ---------- */
 /** On your own: how far your turn is moving along by itself ('next' is all the way), and the turn that was last looked at. With friends the host does this (room.js). */
@@ -304,7 +304,7 @@ function plan() {
     const q = stopAt(stops(), T.seat, T.phase, s.clock), may = !q && !G.lesson && !s.shared && wantsStep(opt.prio, T.phase) && !skip && !passing() && s.seats.some((x, p) => isHuman(x) && !x.lost && (why = answer(s, G.defs, p, null, false))); if (q || may) coming = { who: T.seat, ask: 'pause', pause: true, may_: !q, act: { t: 'wave', seat: T.seat, key: 'p' + s.clock + T.phase }, ms: may ? time('step') : 0, auto: !!may && !!time('step') };
   }
   easy(s); mood(); asking(); note();
-  const now = waiting(); if (now && now !== asked) { calm = Date.now() + 450; if (!(coming && coming.auto)) sound('alert', 350); } asked = now; // a new question: a key or click meant for the last one doesn't answer it
+  const now = waiting(); if (now && now !== asked) { calm = Date.now() + 450; if (why || !(coming && coming.auto)) sound('alert', 350); } asked = now; // a new question: a key or click meant for the last one doesn't answer it
   if (!coming || held || (coming.ask && !coming.auto)) return quench();
   const go = () => {
     if (!$('.table') || !coming || held) return;
@@ -320,8 +320,8 @@ function easy(s) {
   if (coming && coming.pause) return; why = ''; if (s.todo) return; if (coming && coming.may) { why = coming.may; return; } const top = s.stack.length ? card(s.stack[s.stack.length - 1]) : null, asks = coming && coming.ask, spell = !coming && top && s.seats[top.c].bot, fight = !coming && !top && s.combat && s.combat.step === 'damage' && s.seats[s.combat.seat].bot;
   if (!asks && !spell && !fight) return;
   s.seats.forEach((x, p) => { if (!why && isHuman(x) && !x.lost) why = answer(s, G.defs, p, spell ? top : null, fight); });
-  if (!opt.auto || why) return;
-  if (asks) Object.assign(coming, { auto: true, ms: time('idle') * .75 }); else if (spell) coming = { who: top.c, act: { t: 'resolve', id: top.i, seat: top.c }, ms: time('idle'), auto: true }; else if (noBlocks(s, G.defs)) coming = { who: s.combat.seat, act: { t: 'damage', seat: s.combat.seat }, ms: time('idle') * 1.2, auto: true };
+  const long = why || !opt.auto ? time('able') : 0; if ((why || !opt.auto) && (fight || !long)) return; // attacks wait for you, and so does everything without a limit
+  if (asks) Object.assign(coming, { auto: true, ms: long || time('idle') * .75 }); else if (spell) coming = { who: top.c, act: { t: 'resolve', id: top.i, seat: top.c }, ms: long || time('idle'), auto: true }; else if (noBlocks(s, G.defs)) coming = { who: s.combat.seat, act: { t: 'damage', seat: s.combat.seat }, ms: time('idle') * 1.2, auto: true };
 }
 /** Someone else is choosing something for a spell: says so on the stack. */
 function deciding() { const t = st().todo; if (!t) return false; const box = $('.stack'), d = document.createElement('div'); if (box) { const row = $('.row', box); if (row) row.remove(); d.className = 'note'; d.innerHTML = '<span>' + (you(t.p) ? 'Waiting for your choice' : esc(st().seats[t.p].name) + ' is choosing') + '</span>'; box.append(d); } return true; }
@@ -607,7 +607,7 @@ function castNow(i, x, cast) {
   const quick = !G.live && !opt.stackAll && !(shared() && st().seats.some((q, p) => p !== cast.seat && isHuman(q) && !q.lost)) && isPermanent(x) && !counterFor(reduce(st(), cast, G.defs), G.defs, i);
   act(quick ? [cast, { t: 'resolve', id: i, seat: cast.seat }] : cast);
 }
-const drawOne = () => { if (!st().started) return; if (shared() && drawWaiting(st()) && you(st().turn.seat) && (st().stack.length || (st().hung || []).length)) return toast('Resolve the stack first: it could change your draw.'); act({ t: 'draw', seat: me, linger: true }); };
+const drawOne = () => { if (!st().started) return; if (shared() && drawWaiting(st()) && you(st().turn.seat) && (st().stack.length || (st().hung || []).length)) return toast('Resolve the stack first: it could change your draw.'); act({ t: 'draw', seat: me, linger: true, line: runOf('draw' + me) }); };
 /** With a shared deck the draw is easy to forget, since nothing does it for you. */
 const undrawn_ = () => { if (!drawWaiting(st()) || theirs()) return false; toast('You haven’t drawn for the turn yet.', 'Draw', drawOne); return true; };
 const drawNow = () => { focus(st().turn.seat); drawOne(); };
@@ -654,15 +654,15 @@ function cardEl(i, fresh) {
   const c = card(i), x = f(c); let el = !fresh && els[i];
   if (!el) { el = document.createElement('div'); el.dataset.i = i; if (!fresh) els[i] = el; }
   const pt = c.z === 'battlefield' ? ptOf(c, def(c)) : null, dice = Object.entries(c.counters), was = el._dice || {}, tags = dice.map(([k, v]) => counterDie(k, v, !fresh && el._key && was[k] !== v)).join('') + (c.z === 'stack' && c.x != null ? counterDie('X', c.x).replace(/title="[^"]*"/, 'title="X is ' + c.x + '"') : '') + (c.dmg ? '<span class="hurt">' + c.dmg + ' damage</span>' : '') + (c.kind ? '<span class="kind">' + esc(cap(c.kind)) + '</span>' : '') + (c.z === 'battlefield' ? keysOn(c) : '') + (c.upon != null && st().seats[c.upon] ? '<span class="kind">On ' + esc(st().seats[c.upon].name) + '</span>' : '') + (c.hack && c.hack.length ? '<span class="kind">' + c.hack.map(h => h.w.join(' \u2192 ')).join(', ') + '</span>' : '') + (c.adv ? '<span class="kind">On an adventure</span>' : '') + (c.z === 'stack' && c.half != null ? '<span class="kind">' + esc(x.name) + '</span>' : '') + (c.z === 'stack' && c.kick ? '<span class="kind">' + (c.kick.n ? 'Kicked' + (c.kick.n > 1 ? ' \u00d7' + c.kick.n : '') : c.kick.squad ? 'Squad ' + c.kick.squad : 'Offspring') + '</span>' : '') + (c.frozen ? '<span class="stay">stays tapped</span>' : '') + (bearer(c) ? '<span class="bears" title="Ring-bearer">' + icon('ring') + 'Ring</span>' : '') + (c.z === 'exile' && c.down ? '<span class="kind">' + (hid(c) ? 'Face down' : 'Only you see it') + '</span>' : '') + (c.z === 'exile' && c.may ? '<span class="kind may_">' + esc((c.may.p === me && !watching() ? 'You' : (st().seats[c.may.p] || {}).name) + ' may ' + (c.may.play ? 'play' : 'cast') + ' it') + '</span>' : ''), wide = c.z === 'battlefield' && sideways(def(c), c), led_ = c.z === 'battlefield' ? orders(st(), G.defs, c) : [], push = led_.length ? pushed(led_) : '';
-  const key = [JSON.stringify(c.hack || 0), c.d, x.img, c.face, c.down, dice.join(), c.z === 'stack' && c.x, c.kind, c.adv, c.half, c.z === 'stack' && !!c.kick, c.dmg, c.got, c.lent, !!c.hush, c.upon, c.frozen, bearer(c), pt && pt.p + '/' + pt.q, hid(c), c.z === 'exile' && (c.down || (c.may && c.may.p)), c.z === 'battlefield' && c.open, push].join('|');
+  const key = [JSON.stringify(c.hack || 0), c.d, x.img, c.face, c.down, dice.join(), c.z === 'stack' && c.x, c.kind, c.adv, c.half, c.z === 'stack' && !!c.kick, c.dmg, c.got, c.lent, !!c.hush, c.upon, c.frozen, bearer(c), pt && pt.p + '/' + pt.q, hid(c), c.z === 'exile' && (c.down || (c.may && c.may.p)), c.z === 'battlefield' && c.open, c.z === 'phased', push].join('|');
   if (el._key !== key) {
     el._key = key; el._dice = Object.assign({}, c.counters);
     const show = !hid(c);
-    el.innerHTML = (show ? (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '" draggable="false">' : '<div class="noimg"><b>' + esc(x.name) + '</b><br>' + esc(x.type) + '</div>') : '') + (tags || push ? '<div class="tags">' + tags + push + '</div>' : '') + (pt && (pt.changed || c.down) ? '<div class="pt' + (pt.changed ? ' changed' : '') + '">' + esc(pt.p + '/' + pt.q) + '</div>' : '') + (wide && isRoom(def(c)) ? glow(openSides(c)) : '');
+    el.innerHTML = (show ? (x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '" draggable="false">' : '<div class="noimg"><b>' + esc(x.name) + '</b><br>' + esc(x.type) + '</div>') : '') + (tags || push ? '<div class="tags">' + tags + push + '</div>' : '') + (pt && (pt.changed || c.down) ? '<div class="pt' + (pt.changed ? ' changed' : '') + '">' + esc(pt.p + '/' + pt.q) + '</div>' : '') + (c.z === 'phased' ? '<i class="veil"></i>' + (c.out && c.out.with ? '' : '<b class="away_">Phased out</b>') : '') + (wide && isRoom(def(c)) ? glow(openSides(c)) : '');
   } else if (!fresh) el.querySelectorAll('.tumbled').forEach(x => x.classList.remove('tumbled')); // a die only tumbles in the redraw that changed it
-  const cb = st().combat, fights = !!cb && cb.atk.some(a => a.id === i || a.by.includes(i)), turned = c.tapped && c.z === 'battlefield' && !fights;
+  const cb = st().combat, fights = !!cb && cb.atk.some(a => a.id === i || a.by.includes(i)), there = remains(c.z), turned = c.tapped && there && !fights;
   if (!fresh) { el._rot = (turned ? 90 : 0) + (wide ? 90 : 0); el.style.cssText = ''; if (atk && atk.m.has(i)) el.style.setProperty('--ac', mat(atk.m.get(i))[2]); }
-  el.className = 'card' + (atk && atk.m.has(i) ? ' charge' : atk && atk.g.has(i) ? ' charge ready' : '') + (pick === i ? ' sel' : '') + (marked.includes(i) || st().stack.some(x => aimsOf(card(x)).includes(i)) ? ' target' : '') + (c.cmd && c.z === 'battlefield' ? ' chief' : '') + (turned ? ' tapped' : '') + (wide ? ' wide' : '') + (c.down ? ' down peek' + (c.z === 'exile' && !hid(c) ? ' mine_' : '') : '') + (sel.has(i) ? ' sel' : '');
+  el.className = 'card' + (atk && atk.m.has(i) ? ' charge' : atk && atk.g.has(i) ? ' charge ready' : '') + (pick === i ? ' sel' : '') + (marked.includes(i) || st().stack.some(x => aimsOf(card(x)).includes(i)) ? ' target' : '') + (c.cmd && there ? ' chief' : '') + (c.z === 'phased' ? ' phased' : '') + (turned ? ' tapped' : '') + (wide ? ' wide' : '') + (c.down ? ' down peek' + (c.z === 'exile' && !hid(c) ? ' mine_' : '') : '') + (sel.has(i) ? ' sel' : '');
   return el;
 }
 function marks() { Object.entries(els).forEach(([i, el]) => el.classList.toggle('sel', sel.has(i))); }
@@ -670,7 +670,7 @@ const num = (label, v, minus, plus) => '<span class="num" title="' + esc(label) 
 /** A card on the battlefield with whatever is attached to it. */
 function slotOf(i) {
   const c = card(i), slot = document.createElement('div'); slot.className = 'slot';
-  const att = Object.values(st().cards).filter(x => x.att === i); slot._att = att.length;
+  const att = Object.values(st().cards).filter(x => x.att === i && x.z === c.z); slot._att = att.length;
   att.forEach((x, k) => { const e = cardEl(x.i); const w = document.createElement('div'); w.className = 'att'; w._k = att.length - k; w.append(e); slot.append(w); });
   slot.append(cardEl(i)); slot._tapped = els[i]._rot === 90; return slot;
 }
@@ -703,9 +703,18 @@ const sick = c => c.since === st().clock && !has(c, def(c), 'haste');
 function ready(i) {
   toast(''); const l = unit(i); if (atk.m.has(i)) l.forEach(x => atk.m.delete(x)); else if (atk.g.has(i)) l.forEach(x => atk.g.delete(x)); else { l.forEach(x => atk.g.add(x)); atk.last = l.slice(); if (sick(card(i))) toast(f(card(i)).name + ' came in this turn, so it needs haste.'); } render();
 }
+/* ---------- an attack that goes to someone else after all ---------- */
+const canTurn = i => { const cb = st().combat, a = cb && !cb.told && !watching() && !ended() && cb.atk.find(x => x.id === i); return !!a && others(i).length > 0; };
+/** The players it could attack instead. */
+const others = i => { const cb = st().combat, a = cb.atk.find(x => x.id === i); return st().seats.map((x, p) => p).filter(p => p !== cb.seat && p !== a.to && !st().seats[p].lost); };
+const turnTo = (ids, p) => { ids = ids.filter(i => canTurn(i) && others(i).includes(p)); if (ids.length) act(ids.map(i => ({ t: 'redirect', ids: [i], to: p, seat: me }))); };
+/** The player whose side the arrow is over: yours too, when someone else attacks. */
+function sideAt(e) { const l = document.elementsFromPoint(e.clientX, e.clientY); if (!l.length || l[0].closest('.lane')) return null; const o = l.map(x => x.closest('[data-opp], #mn, #pl')).find(Boolean), p = o ? (o.dataset.opp != null ? +o.dataset.opp : me) : null; return p != null && drag.ids.some(i => canTurn(i) && others(i).includes(p)) ? p : null; }
+function aimTurn(e) { const p = sideAt(e); if (p === drag.over) return; drag.over = p; document.querySelectorAll('.opp').forEach(x => x.classList.toggle('struck', p != null && +x.dataset.opp === p)); $('#mn').classList.toggle('struck', p === me); }
 /** Lightning from every attacker to its player, and from the ones you're still pointing to the pointer. */
 function bolts() {
-  if (!atk) return []; const seen = i => els[i] && els[i].isConnected && els[i], pull = drag && drag.hit ? drag.ids : [...atk.g], to = atk.over != null ? endOf('p' + atk.over) : pointer(), out = [];
+  const seen = i => els[i] && els[i].isConnected && els[i]; if (drag && drag.turn) return drag.ids.filter(seen).map(i => ({ from: els[i], to: drag.over != null ? endOf('p' + drag.over) : pointer(), color: mat(drag.over != null ? drag.over : me)[2], loose: drag.over == null }));
+  if (!atk) return []; const pull = drag && drag.hit ? drag.ids : [...atk.g], to = atk.over != null ? endOf('p' + atk.over) : pointer(), out = [];
   atk.m.forEach((p, i) => { if (seen(i) && !pull.includes(i)) out.push({ from: els[i], to: endOf('p' + p), color: mat(p)[2] }); }); if (!modalOpen() && $('#menu').hidden) pull.forEach(i => { if (seen(i)) out.push({ from: els[i], to, color: mat(atk.over != null ? atk.over : me)[2], loose: atk.over == null }); }); return out;
 }
 /** The strip where combat happens: choosing attackers, then each attacker with its blockers. */
@@ -781,7 +790,8 @@ function board(p) {
     const c = card(i); if (c.att) return;
     const cb = st().combat; if (cb && cb.atk.some(a => a.id === i || a.by.includes(i))) return; // it's in the fight
     const r = rowAt(c); if (!into.has(r)) into.set(r, []); into.get(r).push(i);
-  }); into.forEach((l, r) => heaped(l).forEach(x => rows[order.indexOf(r)].append(heapOf(x))));
+  }); (st().seats[p].phased || []).forEach(i => { const c = card(i); if (!c || c.att) return; const r = rowAt(c); if (!into.has(r)) into.set(r, []); into.get(r).push(i); }); // still shown, but as ghosts
+  into.forEach((l, r) => heaped(l).forEach(x => rows[order.indexOf(r)].append(heapOf(x))));
   return b;
 }
 function place(x, w) {
@@ -907,7 +917,7 @@ function render() {
   Object.keys(els).forEach(i => { if (!s.cards[i]) { if (!from || !from.has(i)) delete els[i]; } });
   fit(); if (before) regrow(o, before); if (from) travel(from, shown.s); else if (shown && shown.G === G) $('#mn').animate([{ opacity: .35 }, { opacity: 1 }], { duration: 240 });
   shown = { me: me, s: s, G: G }; Object.keys(els).forEach(i => { if (!s.cards[i]) delete els[i]; });
-  trigPanel(); if (viewer) viewer(); lightUp(); stageMoved();
+  trigPanel(); if (viewer) viewer(); lightUp(); stageMoved(); paint();
 }
 /** Players who are out keep a small place along the top, and everyone still in shares the rest evenly. */
 const fellOn = p => { const l = st().log.filter(x => x.p === p && / is out of the game$/.test(x.text)).slice(-1)[0]; return l ? 'turn ' + l.n : ''; };
@@ -974,7 +984,7 @@ function colors(p) {
 addEventListener('resize', () => { if ($('.table')) fit(); });
 function preview(i, d) {
   const c = i && card(i), x = d || (c && f(c)); if (!x || (c && hid(c))) return;
-  const p = $('#pv'); if (!p) return; p.classList.toggle('wide', !!x.img && sideways(c ? def(c) : x, c)); p.innerHTML = x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '">' : '<p>' + esc(x.name) + '</p>'; $('#pt').textContent = (c && c.z === 'battlefield' ? orders(st(), G.defs, c).map(o => reason(o) + '\n\n').join('') + (extra(c).length ? 'Gains ' + extra(c).join(', ') + '\n\n' : '') : '') + ((c && isRoom(def(c)) ? (c.z === 'battlefield' ? (openSides(c) ? 'Unlocked: ' + doors(def(c)).filter((q, k) => openSides(c) & (1 << k)).map(q => q.name).join(' and ') : 'Both doors are locked') + '\n\n' : '') + def(c).text : c && isClass(x.type) ? faceOf(def(c), Object.assign({}, c, { z: 'hand' })).text : x.text) || '');
+  const p = $('#pv'); if (!p) return; p.classList.toggle('wide', !!x.img && sideways(c ? def(c) : x, c)); p.innerHTML = x.img ? '<img src="' + esc(x.img) + '" alt="' + esc(x.name) + '">' : '<p>' + esc(x.name) + '</p>'; $('#pt').textContent = (c && c.z === 'phased' ? 'Phased out ' + backWhen(c) + '. Until then it\u2019s treated as if it doesn\u2019t exist.\n\n' : '') + (c && c.z === 'battlefield' ? orders(st(), G.defs, c).map(o => reason(o) + '\n\n').join('') + (extra(c).length ? 'Gains ' + extra(c).join(', ') + '\n\n' : '') : '') + ((c && isRoom(def(c)) ? (c.z === 'battlefield' ? (openSides(c) ? 'Unlocked: ' + doors(def(c)).filter((q, k) => openSides(c) & (1 << k)).map(q => q.name).join(' and ') : 'Both doors are locked') + '\n\n' : '') + def(c).text : c && isClass(x.type) ? faceOf(def(c), Object.assign({}, c, { z: 'hand' })).text : x.text) || '');
 }
 
 /** Leaves the table. to: 'main' for the opening screen; otherwise your decks. ended: throw this game away instead of keeping it. */
@@ -1011,13 +1021,13 @@ function click(e) {
     recall: () => { [...atk.m].forEach(([i, q]) => { if (q === p) atk.m.delete(i); }); render(); }, fewer: () => { atk.g.delete(atk.last.filter(i => atk.g.has(i)).pop()); render(); }, extra: () => { const i = atk.last.find(x => !atk.g.has(x) && !atk.m.has(x) && canCharge(x)); if (i) atk.g.add(i); render(); }, heap: () => { opt.heap = !opt.heap; keepOpts(); render(); }, noattack: function no() { if (atk) { atk.m.clear(); atk.g.clear(); } if (remind(no)) return render(); act({ t: 'endCombat', seat: me }); }, allin: () => { my().battlefield.forEach(i => { const c = card(i); if (isCreature(c, def(c)) && !c.tapped && !sick(c) && !atk.m.has(i)) atk.g.add(i); }); atk.last = []; render(); },
     attack: function go() {
       if (!atk) return; if (atk.g.size) { if (sole_() != null) charge([...atk.g], sole_()); else return toast(atk.g.size === 1 ? 'One creature isn\u2019t pointed at anyone yet. Click the board it attacks.' : atk.g.size + ' creatures aren\u2019t pointed at anyone yet. Click the board they attack.', 'Leave ' + (atk.g.size === 1 ? 'it' : 'them') + ' home', () => { if (!atk) return; atk.g.clear(); render(); go(); }); } if (!atk.m.size || remind(go)) return; toast(''); const l = [...atk.m].map(([id, to]) => ({ id, to })); atk = null; const a = { t: 'attack', seat: me, list: l }; act(!G.live && st().seats.some(x => x.bot && !x.lost) ? a : [a, { t: 'blocked', seat: me }]); }, damage: strike, nofight: () => act({ t: 'endCombat', seat: st().combat.seat }), undo, redo, dice: () => { const r = b.getBoundingClientRect(); diceMenu(r.left, r.bottom + 4); }, drawnow: drawNow, theend: () => gameOver(0), next: nextTurn, nextphase: nextPhase, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
-    phase: () => { if (theirs() && !ending) { if (v === 'untap') return toast('Nobody can do anything in an untap step. Pause at upkeep instead.'); if (st().started) toast(mark(st().turn.seat, v)); return; } if (!st().started || st().combat || walking() || ending || undrawn_()) return; goTo(v); }, stops: stopsBox, color: () => colors(p), life: () => act({ t: 'life', seat: p, d: +v, run: runOf('life' + p) }), mark: () => act(giving(b.dataset.n, p, +v)), marks: () => { const r = b.getBoundingClientRect(); marksMenu(p, r.left, r.bottom + 4); },
-    cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v, run: runOf('cmd' + p + b.dataset.i) }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1 }), draw: drawOne, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }), ff: fast, arrange: () => arrange(!my().free),
+    phase: () => { if (theirs() && !ending) { if (v === 'untap') return toast('Nobody can do anything in an untap step. Pause at upkeep instead.'); if (st().started) toast(mark(st().turn.seat, v)); return; } if (!st().started || st().combat || walking() || ending || undrawn_()) return; goTo(v); }, stops: stopsBox, color: () => colors(p), life: () => act({ t: 'life', seat: p, d: +v, run: runOf('life' + p) }), mark: () => { const m = giving(b.dataset.n, p, +v); act(m.t === 'seatCounter' ? Object.assign(m, { run: runOf('mark' + p + b.dataset.n) }) : m); }, marks: () => { const r = b.getBoundingClientRect(); marksMenu(p, r.left, r.bottom + 4); },
+    cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v, run: runOf('cmd' + p + b.dataset.i) }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1, run: runOf('mana' + v) }), draw: drawOne, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }), ff: fast, arrange: () => arrange(!my().free),
     trgo: () => doTrigger(pending().find(x => x.k === +b.dataset.k)), trno: () => pass([+b.dataset.k]), trtok: () => makeFor((pending().find(x => x.k === +b.dataset.k) || {}).d), trall: () => pass(pending().map(x => x.k)), mute, wait: () => hold(true), resolve: () => { held = false; act({ t: 'resolve', seat: me }); }, counterspell: () => { held = false; const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
   })[b.dataset.do]();
 }
 function clickCard(i, e) {
-  const c = card(i); if (!c) return; if (watching()) { if (/^(graveyard|exile)$/.test(c.z) && !modalOpen()) view(c.o, c.z); return; } if (aiming()) return choose(unit(i).find(x => !chosen(x)) || i);
+  const c = card(i); if (!c) return; if (c.z === 'phased') return toast(f(c).name + ' is phased out ' + backWhen(c) + '. Right-click it to bring it back sooner.'); if (watching()) { if (/^(graveyard|exile)$/.test(c.z) && !modalOpen()) view(c.o, c.z); return; } if (aiming()) return choose(unit(i).find(x => !chosen(x)) || i);
   if (aim) { const a = aim; aim = null; toast(''); if (c.z === 'battlefield') act({ t: 'attach', id: a, to: i, seat: whose(card(a)) }); render(); return; }
   const cb = st().combat;
   if (cb && cb.step === 'damage' && c.z === 'battlefield') {
@@ -1031,7 +1041,7 @@ function clickCard(i, e) {
     return ready(i);
   }
   if (e.shiftKey || e.ctrlKey || e.metaKey) { const on = sel.has(i); unit(i).forEach(x => (on ? sel.delete(x) : sel.add(x))); return marks(); }
-  if (c.z === 'battlefield') { const t = targets(i); act({ t: 'tap', ids: t, seat: whose(c) }); }
+  if (c.z === 'battlefield') { turn_(targets(i), whose(c)); }
   else if (c.z === 'hand' && st().started) play(i);
   else if (c.z === 'command') play(i);
   else if ((c.z === 'graveyard' || c.z === 'exile') && !modalOpen()) view(c.o, c.z);
@@ -1052,16 +1062,17 @@ let drag = null;
 document.addEventListener('pointerdown', e => {
   if (!$('.table') || e.button !== 0 || e.target.closest('button, input, select, #menu')) return;
   const el = e.target.closest('.card[data-i]');
-  if (el) { drag = { i: el.dataset.i, x: e.clientX, y: e.clientY, el: el, still: !!el.closest('#modal') }; return; }
+  if (el) { drag = { i: el.dataset.i, x: e.clientX, y: e.clientY, el: el, still: !!el.closest('#modal') || (card(el.dataset.i) || {}).z === 'phased' }; return; }
   if (e.target.closest('#modal')) return;
   if (e.target.closest('.mine, .opp .board')) { drag = { box: true, x: e.clientX, y: e.clientY }; }
 });
 document.addEventListener('pointermove', e => {
   if (atk && $('.table') && (atk.g.size || (drag && drag.hit))) { const p = foeAt(e); if (p !== atk.over) over_(p); }
-  if (!drag || drag.hit) return;
+  if (drag && drag.turn) return aimTurn(e); if (!drag || drag.hit) return;
   if (!drag.on) {
     if (drag.still || aiming() || watching() || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return; drag.on = true;
     if (!drag.box && !aim && canCharge(drag.i)) { drag.hit = true; drag.ids = [...new Set([...atk.g, ...targets(drag.i).filter(canCharge), ...unit(drag.i)])]; return lightUp(); } // an arrow, not a move
+    if (!drag.box && !aim && canTurn(drag.i)) { drag.turn = true; drag.ids = unit(drag.i).slice(); aimTurn(e); return lightUp(); }
     if (drag.box) { drag.m = document.createElement('div'); drag.m.className = 'marquee'; document.body.append(drag.m); }
     else { drag.ids = targets(drag.i); const g = drag.g = drag.el.cloneNode(true), r = drag.el; g.getAnimations().forEach(x => x.cancel()); g.className = 'card ghost'; g.style.cssText = '--w:' + r.offsetWidth + 'px'; g.removeAttribute('data-i'); document.body.append(g); drag.mv = dragGhost(g, drag.x, drag.y); drag.ids.forEach(i => els[i] && els[i].classList.add('away')); if (drag.ids.length > 1) g.insertAdjacentHTML('beforeend', '<div class="pt changed">' + drag.ids.length + '</div>'); }
   }
@@ -1079,6 +1090,9 @@ document.addEventListener('pointerup', e => {
 });
 function drop(e) {
   const d = drag; if (!d) return;
+  if (d.turn) { // to another player, or to a pile
+    const p = sideAt(e), z = dropAt(e), to = z && z.dataset.drop; endDrag(); $('#mn').classList.remove('struck'); document.querySelectorAll('.struck').forEach(x => x.classList.remove('struck')); if (/^(hand|library|graveyard|exile|command)$/.test(to || '')) return move(d.ids.filter(i => card(i)), to); return p != null ? turnTo(d.ids, p) : render();
+  }
   if (d.hit) { const p = foeAt(e); endDrag(); if (!atk) return; if (p != null) return charge(d.ids, p); over_(null); return render(); }
   if (!d.on) { drag = null; if (d.box) { if (aim) { aim = null; render(); } sel.clear(); marks(); if (atk && atk.g.size) { atk.g.clear(); render(); } } else { const k = e.target.closest && e.target.closest('.cdie'); if (k && card(d.i) && card(d.i).z === 'battlefield' && !aim) count(targets(d.i), k.dataset.k, 1); else clickCard(d.i, e); } return; }
   // a spell dropped right on what it targets
@@ -1132,7 +1146,7 @@ document.addEventListener('contextmenu', e => {
   if (!$('.table') || e.target.closest('input, textarea')) return;
   e.preventDefault(); if (drag) { endDrag(); settle(); } if (watching()) return;
   const el = e.target.closest('.card[data-i]'), m = e.target.closest('[data-do="mana"]');
-  if (m) return act({ t: 'mana', seat: me, c: m.dataset.v, d: -1 });
+  if (m) return act({ t: 'mana', seat: me, c: m.dataset.v, d: -1, run: runOf('mana' + m.dataset.v) });
   const k = e.target.closest('.cdie'); if (k && el && card(el.dataset.i) && card(el.dataset.i).z === 'battlefield') return count(targets(el.dataset.i), k.dataset.k, -1);
   if (e.target.closest('.dlg [data-nomenu]')) return;
   if (el && card(el.dataset.i)) return cardMenu(el.dataset.i, e.clientX, e.clientY);
@@ -1161,17 +1175,18 @@ function wants() {
 function cardMenu(i, x, y) {
   const c = card(i), ids = targets(i), s = whose(c), bf = c.z === 'battlefield', d = def(c), n = ids.length > 1 ? ' (' + ids.length + ')' : '';
   const to = (z, label, key, extra) => (c.z !== z || extra ? [label + n, key, () => move(ids, z, extra)] : false);
-  if (!st().started || aiming()) return; if (hid(c) && c.z === 'exile') return menu(x, y, [to('graveyard', 'To graveyard', 'G'), to('hand', 'To its owner\u2019s hand', 'H'), to('library', 'Bottom of library', 'K', { pos: 'bottom' }), to('battlefield', 'Onto the battlefield, face down', '', { down: true })]); const cr = ids.filter(q => card(q).z === 'battlefield' && isCreature(card(q), def(card(q))));
+  if (!st().started || aiming()) return; if (c.z === 'phased') return menu(x, y, [['Phase in' + n, '', () => fade_(ids, true)]]); if (hid(c) && c.z === 'exile') return menu(x, y, [to('graveyard', 'To graveyard', 'G'), to('hand', 'To its owner\u2019s hand', 'H'), to('library', 'Bottom of library', 'K', { pos: 'bottom' }), to('battlefield', 'Onto the battlefield, face down', '', { down: true })]); const cr = ids.filter(q => card(q).z === 'battlefield' && isCreature(card(q), def(card(q))));
   menu(x, y, [
     bf && unit(i).length > 1 && !unit(i).every(q => sel.has(q)) && ['Select all ' + unit(i).length, '', () => { sel.clear(); unit(i).forEach(q => sel.add(q)); marks(); }],
     bf && isHuman(st().seats[c.c]) && ['Target\u2026', 'Q', () => abilityMenu(i)],
     shared() && bf && !c.down && !(c.tapped && usesOf(d) && usesOf(d).tap) && isHuman(st().seats[c.c]) && usesOf(d) && [cap([usesOf(d).cost.replace(/[{}]/g, ''), usesOf(d).sac ? 'sacrifice' : 'tap'].filter(Boolean).join(', ')) + ': ' + usesOf(d).says, '', () => useLand(i)],
     shared() && c.z === 'hand' && cycling(d) && ['Cycle (' + cycling(d).replace(/[{}]/g, '') + ')', '', () => act({ t: 'cycle', id: i, seat: c.o })],
+    ...(bf && canTurn(i) ? others(i).map(p => ['Attack ' + (p === me ? 'you' : st().seats[p].name) + ' instead', '', () => turnTo(unit(i), p)]) : []),
     bf && ['Sacrifice', '', () => act({ t: 'sac', ids: ids, seat: c.c })],
     bf && isHuman(st().seats[c.c]) && !c.down && own(d, c).length > 0 && ['Trigger' + (own(d, c).length > 1 ? '\u2026' : ''), '', () => byHand(i)],
     bf && isHuman(st().seats[c.c]) && st().turn.seat === c.c && nextLevel(d, c) && ['Level up to ' + nextLevel(d, c).n + ' (' + nextLevel(d, c).cost.replace(/[{}]/g, '') + ')', '', () => levelUp(i)],
     ...(bf && !c.down && isRoom(d) ? doors(d).flatMap((q, k) => (openSides(c) & (1 << k) ? [['Lock ' + q.name, '', () => act({ t: 'unlock', hand: true, id: i, side: k, seat: c.c })]] : [isHuman(st().seats[c.c]) && ['Unlock ' + q.name + ' (' + q.cost.replace(/[{}]/g, '') + ')', '', () => unlock(i, k)], ['Unlock ' + q.name + ' without paying', '', () => act({ t: 'unlock', hand: true, id: i, side: k, seat: c.c })]])) : []),
-    bf && [c.tapped ? 'Untap' + n : 'Tap' + n, 'T', () => act({ t: 'tap', ids: ids, val: !c.tapped, seat: s })],
+    bf && [c.tapped ? 'Untap' + n : 'Tap' + n, 'T', () => turn_(ids, s, !c.tapped)],
     !bf && c.z !== 'stack' && (c.z !== 'exile' || c.o === me || mayPlay(c, me)) && [rowOf(f(c)) === 2 ? 'Play' : shared() && c.z === 'graveyard' && reuse(d) ? reuse(d).how + ' (' + [reuse(d).cost.replace(/[{}]/g, ''), reuse(d).toss && 'discard a card', reuse(d).sac && 'sacrifice a creature'].filter(Boolean).join(', ') + ')' : 'Cast', '', () => play(i)],
     !bf && c.z !== 'stack' && d.faces && ['Play ' + d.faces[1].name, '', () => play(i, 1)],
     !bf && c.z !== 'stack' && isPermanent(f(c)) && ['Put onto the battlefield' + n, 'B', () => move(ids, 'battlefield')],
@@ -1186,15 +1201,21 @@ function cardMenu(i, x, y) {
     bf && cr.length > 0 && null, bf && cr.length > 0 && ['Goad' + (cr.length > 1 ? ' (' + cr.length + ')' : ''), 'J', () => goad(cr)], bf && cr.length > 0 && ['Must attack\u2026', '', () => mustAttack(cr)], cr.some(q => card(q).must) && ['No longer has to attack', '', () => act({ t: 'must', off: true, ids: cr, seat: me })],
     null,
     bf && (c.att ? ['Detach', 'A', () => act({ t: 'detach', ids: ids, seat: s })] : ['Attach to\u2026', 'A', () => startAim(i)]), d.faces && bf && ['Turn over' + n, 'F', () => act({ t: 'flip', ids: ids, seat: s })], bf && [(c.down ? 'Turn face up' : 'Turn face down') + n, 'V', () => act({ t: 'down', ids: ids, seat: s })],
-    (bf || c.z === 'stack') && ['Copy' + n, 'X', () => act({ t: 'copy', ids: ids, seat: s })], bf && [c.frozen ? 'Untaps normally' : 'Doesn\u2019t untap' + n, '', () => act({ t: 'freeze', ids: ids, seat: s })],
+    (bf || c.z === 'stack') && ['Copy' + n, 'X', () => act({ t: 'copy', ids: ids, seat: s })], bf && [c.frozen ? 'Untaps normally' : 'Doesn\u2019t untap' + n, '', () => act({ t: 'freeze', ids: ids, seat: s })], bf && ['Phase out' + n, '', () => fade_(ids)],
     bf && st().seats.filter(q => q.kind === 'deck' && !q.lost).length > 1 && ['Give control\u2026', '', () => give(ids)],
     null,
     to('hand', 'To hand', 'H'), to('graveyard', bf ? 'To graveyard' : c.z === 'hand' ? 'Discard' : 'To graveyard', 'G'), to('exile', 'Exile', 'E'), c.z !== 'exile' && ['Exile face down' + n, '', () => move(ids, 'exile', { down: true, by: me })], c.z === 'exile' && ['Turn ' + (c.down ? 'face up' : 'face down'), '', () => act({ t: 'down', ids: ids, seat: s, by: me })], to('library', 'Top of library', 'L', { pos: 0 }), to('library', 'Bottom of library', 'K', { pos: 'bottom' }), ['Into library, from the top\u2026', '', () => ask('How many cards from the top?', 2, v => move(ids, 'library', { pos: Math.max(0, v - 1) }))],
     (c.cmd || d.type && /Legendary/.test(d.type)) && to('command', 'To command zone', 'C'),
-    c.cmd && null, c.cmd && ['Commander tax +2', '', () => act({ t: 'tax', id: i, d: 1, seat: c.o })], c.cmd && ['Commander tax \u22122', '', () => act({ t: 'tax', id: i, d: -1, seat: c.o })]
+    c.cmd && null, c.cmd && ['Commander tax +2', '', () => act({ t: 'tax', id: i, d: 1, seat: c.o, run: runOf('tax' + i) })], c.cmd && ['Commander tax \u22122', '', () => act({ t: 'tax', id: i, d: -1, seat: c.o, run: runOf('tax' + i) })]
   ].filter(q => q !== false && q !== undefined && q !== ''));
 }
-const count = (ids, name, d) => act({ t: 'counter', ids: ids, name: name, d: d, seat: whose(card(ids[0])) });
+const count = (ids, name, d) => act({ t: 'counter', ids: ids, name: name, d: d, seat: whose(card(ids[0])), run: runOf('counter' + name + ids) });
+/** Tapping things one after another is one line in the log. Undo still goes back one at a time. */
+const turn_ = (ids, p, val) => act(Object.assign({ t: 'tap', ids, seat: p, line: runOf('tap' + p) }, val == null ? {} : { val }));
+/** Phases cards out, or back in. */
+const fade_ = (ids, back) => { ids = ids.filter(i => card(i) && card(i).z === (back ? 'phased' : 'battlefield')); if (ids.length) act(Object.assign({ t: 'phaseout', ids, seat: whose(card(ids[0])) }, back ? { in: true } : {})); sel.clear(); marks(); };
+/** When a card that's phased out returns. */
+const backWhen = c => { const h = c.out && st().cards[c.out.with ? (st().cards[c.out.with] || {}).out && st().cards[c.out.with].out.hold : c.out.hold]; return h ? 'until ' + f(h).name + ' leaves' : 'until ' + (c.c === me ? 'your' : st().seats[c.c].name + '\u2019s') + ' next turn'; };
 function startAim(i) { closeMenu(); aim = i; render(); toast('Click the card to attach it to. Esc to stop.'); }
 function give(ids) { const c = card(ids[0]); const m = modal('<h2>Give control to</h2><div class="row">' + st().seats.map((q, p) => (q.kind === 'deck' && !q.lost && p !== c.c ? '<button data-do="to" data-p="' + p + '">' + esc(q.name) + '</button>' : '')).join('') + '</div>', { to: b => { closeModal(); act({ t: 'control', ids: ids, to: +b.dataset.p }); } }); return m; }
 function libraryMenu(x, y) {
@@ -1203,8 +1224,8 @@ function libraryMenu(x, y) {
 }
 const mill = () => ask('Mill how many?', 1, n => act({ t: 'mill', n: n, seat: me }));
 function moreMenu(x, y) {
-  const flip = k => () => { opt[k] = !opt[k]; keepOpts(); if (k === 'auto') { plan(); return toast(opt.auto ? 'The game carries on when you can\u2019t respond.' : 'The game waits for you even when you can\u2019t respond.'); } if (k === 'ends') { plan(); return toast(opt.ends ? 'You\u2019re asked before a turn ends when you could still do something.' : 'Turns end without asking you.'); } if (k === 'mine') { plan(); return toast(opt.mine ? 'Opponents only stop for things that affect you.' : 'Opponents stop for you on every spell and attack.'); } toast(k === 'stackAll' ? (opt[k] ? 'Every spell now waits on the stack.' : 'Permanents now resolve right away.') : k === 'manualDraw' ? (opt[k] ? 'Every turn now waits for you to draw.' : 'After turn one, cards are drawn for you.') : opt[k] ? 'Turns now stop at upkeep.' : 'Turns no longer stop at upkeep.'); };
-  menu(x, y, [['Untap everything', 'U', () => act({ t: 'untapAll', seat: me })], [(my().free ? '\u2713 ' : '') + 'Place my cards freely', '', () => arrange(!my().free)], ['Make tokens\u2026', 'W', tokens], ['Find any card\u2026', '', () => tokens(true)], ['Make a player sacrifice\u2026', '', () => makeSac()], ['Pause at a step\u2026', '', stopsBox], ['Deck lists\u2026', '', () => decklists(me)], st().seats.some((q, p) => p !== me && creaturesOf(p).length) && ['Goad all opponents\u2019 creatures', '', () => goad(st().seats.flatMap((q, p) => (p === me ? [] : creaturesOf(p))))], ['Add a counter to yourself\u2026', '', () => askText('Counter name', 'Energy', n => act({ t: 'seatCounter', name: n, d: 1, seat: me }))], null,
+  const flip = k => () => { opt[k] = !opt[k]; keepOpts(); if (k === 'auto') { plan(); return toast(opt.auto ? 'The game carries on when you can\u2019t respond.' : 'You get the longer time even when you can\u2019t respond.'); } if (k === 'ends') { plan(); return toast(opt.ends ? 'You\u2019re asked before a turn ends when you could still do something.' : 'Turns end without asking you.'); } if (k === 'mine') { plan(); return toast(opt.mine ? 'Opponents only stop for things that affect you.' : 'Opponents stop for you on every spell and attack.'); } toast(k === 'stackAll' ? (opt[k] ? 'Every spell now waits on the stack.' : 'Permanents now resolve right away.') : k === 'manualDraw' ? (opt[k] ? 'Every turn now waits for you to draw.' : 'After turn one, cards are drawn for you.') : opt[k] ? 'Turns now stop at upkeep.' : 'Turns no longer stop at upkeep.'); };
+  menu(x, y, [['Untap everything', 'U', () => act({ t: 'untapAll', seat: me })], [(my().free ? '\u2713 ' : '') + 'Place my cards freely', '', () => arrange(!my().free)], ['Make tokens\u2026', 'W', tokens], ['Find any card\u2026', '', () => tokens(true)], ['Make a player sacrifice\u2026', '', () => makeSac()], my().battlefield.length > 0 && ['Phase out everything I control', '', () => fade_(my().battlefield.slice())], (my().phased || []).length > 0 && ['Phase everything back in', '', () => fade_(my().phased.slice(), true)], ['Pause at a step\u2026', '', stopsBox], ['Deck lists\u2026', '', () => decklists(me)], st().seats.some((q, p) => p !== me && creaturesOf(p).length) && ['Goad all opponents\u2019 creatures', '', () => goad(st().seats.flatMap((q, p) => (p === me ? [] : creaturesOf(p))))], ['Add a counter to yourself\u2026', '', () => askText('Counter name', 'Energy', n => act({ t: 'seatCounter', name: n, d: 1, seat: me }))], null,
     ['Roll a d20', 'R', () => roll(20)], ['Roll a d6', '', () => roll(6)], ['Roll another die\u2026', '', () => ask('How many sides?', 12, roll)], ['Flip a coin', '', () => roll(2)], null,
     [(opt.stackAll ? '\u2713 ' : '') + 'Use the stack for every spell', '', flip('stackAll')], [(opt.stopAtUpkeep ? '\u2713 ' : '') + 'Stop at my upkeep each turn', '', flip('stopAtUpkeep')], shared() ? [(opt.sharedAuto ? '' : '\u2713 ') + 'Draw by hand every turn', '', () => { opt.sharedAuto = !opt.sharedAuto; keepOpts(); plan(); toast(opt.sharedAuto ? 'With a shared deck, cards are now drawn for you after turn one.' : 'Every turn now waits for you to draw.'); }] : [(opt.manualDraw ? '\u2713 ' : '') + 'Draw by hand every turn', '', flip('manualDraw')], ...(G.live ? [[(opt.auto ? '\u2713 ' : '') + 'Skip when I can\u2019t respond', '', flip('auto')], [(opt.ends ? '\u2713 ' : '') + 'Ask me before each turn ends', '', flip('ends')], null, [G.live.open.includes(me) ? 'Hide my hand again' : 'Show everyone my hand', '', showHand], [(opt.peek ? '\u2713 ' : '') + 'Let people watching see my hand', '', () => peek(!opt.peek)], ['Who\u2019s watching\u2026', '', crowd]] : []), ...(st().seats.some(x => x.bot) ? [[(opt.mine ? '\u2713 ' : '') + 'Only stop me for things that affect me', '', flip('mine')], [(opt.auto ? '\u2713 ' : '') + 'Skip when I can\u2019t respond', '', flip('auto')], ...['slow', 'normal', 'fast'].map((n, k) => [(opt.pace === k ? '\u2713 ' : '') + 'Opponents play at ' + n + ' speed', '', () => { opt.pace = k; keepOpts(); plan(); }])] : []), null, ['Settings\u2026', '', () => openSettings(() => { render(); plan(); })], !G.live && ['Restart this game\u2026', '', restart], ['Quit\u2026', '', leaving], ['Keyboard shortcuts', '?', help]]);
 }
@@ -1347,7 +1368,7 @@ document.addEventListener('keydown', e => {
   if (e.altKey || !st().started) return;
   const c = hover && card(hover), ids = c ? targets(hover) : [...sel], on = ids.length && card(ids[0]), s = on && whose(on), bf = on && on.z === 'battlefield';
   const cardKeys = on && { h: () => move(ids, 'hand'), g: () => move(ids, 'graveyard'), e: () => move(ids, 'exile'), b: () => on.z !== 'battlefield' && move(ids, 'battlefield'), l: () => move(ids, 'library', { pos: 0 }), k: () => move(ids, 'library', { pos: 'bottom' }), c: () => move(ids, 'command'),
-    t: () => bf && act({ t: 'tap', ids: ids, seat: s }), '+': () => bf && count(ids, mainKind(on), 1), '=': () => bf && count(ids, mainKind(on), 1), '-': () => bf && count(ids, mainKind(on), -1), o: () => bf && counters(ids), a: () => bf && (on.att ? act({ t: 'detach', ids: ids, seat: s }) : startAim(ids[0])),
+    t: () => bf && turn_(ids, s), '+': () => bf && count(ids, mainKind(on), 1), '=': () => bf && count(ids, mainKind(on), 1), '-': () => bf && count(ids, mainKind(on), -1), o: () => bf && counters(ids), a: () => bf && (on.att ? act({ t: 'detach', ids: ids, seat: s }) : startAim(ids[0])),
     f: () => bf && act({ t: 'flip', ids: ids, seat: s }), v: () => (bf ? act({ t: 'down', ids: ids, seat: s }) : move(ids, 'battlefield', { down: true })), x: () => (bf || on.z === 'stack') && act({ t: 'copy', ids: ids, seat: s }), j: () => { const l = ids.filter(q => card(q).z === 'battlefield' && isCreature(card(q), def(card(q)))); if (l.length) goad(l); }, q: () => bf && isHuman(st().seats[on.c]) && abilityMenu(ids[0]) };
   if (cardKeys && cardKeys[key] && (!modalOpen() || (viewer && /^[hbgelk]$/.test(key)))) { e.preventDefault(); return cardKeys[key](); }
   if (modalOpen()) return;

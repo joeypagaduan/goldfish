@@ -14,6 +14,7 @@ const about = (w, who, more) => { const s = subject(who); return s && Object.ass
 /** One event in words, as a list of things to watch for, or null when it isn't one the game can see. */
 export function eventOf(t) {
   t = t.replace(/^(?:when|whenever|at) /, '').trim(); let m; if (/ of the chosen type\b/.test(t)) { const e = eventOf(t.replace(/ of the chosen type\b/g, '')); return e && e.map(x => (x.on ? Object.assign(x, { chosen: true }) : x)); } const two = t.match(/^(.+?) and (?:when|whenever|at) (.+)$/); if (two) { const l = [eventOf(two[1]), eventOf(two[2])].filter(Boolean).flat(); return l.length ? l : null; }
+  if (/ enters(?: the battlefield)? during the declare attackers step$/.test(t)) { const e = eventOf(t.replace(/ during the declare attackers step$/, '')); return e && e.map(x => Object.assign(x, { war: true })); }
   const l = (...x) => (x.every(Boolean) ? x : null); let once = false; t = t.replace(/ for the first time each turn$/, () => { once = true; return ''; }); const o = { once };
   if ((m = t.match(/^the beginning of (?:(your|each|each player's|each opponent's|the) )?(upkeep|draw step|end step|combat|(?:first |second |precombat |postcombat )?main phase)( on your turn)?$/))) return [{ w: { upkeep: 'upkeep', 'draw step': 'draw', 'end step': 'end', combat: 'combat' }[m[2]] || (/second|post/.test(m[2]) ? 'main2' : 'main1'), whose: m[3] || m[1] === 'your' ? 'you' : /opponent/.test(m[1] || '') ? 'foe' : 'any' }];
   if (t === 'you unlock this door') return [{ w: 'unlock', self: true, at: [0] }]; if (/^you (fully )?unlock an? (door|room)$/.test(t)) return [{ w: /fully/.test(t) ? 'full' : 'unlock', any: true }];
@@ -70,8 +71,9 @@ function given(l, c, s, defs) {
 /* ---------- what a move sets off ---------- */
 /** What happened between two states, as [{ w, c: the card it happened to, seat, to }]. */
 const SAGA = (c, defs) => !c.down && /\bSaga\b/.test(String((faceOf(defs[c.d] || {}, c) || {}).type || ''));
+const still = z => z === 'battlefield' || z === 'phased'; // phasing out isn't leaving, and phasing in isn't entering
 function happenings(a, b, acts, defs) {
-  const out = [], T = new Set(acts.map(x => x.t)), add = (w, x) => out.push(Object.assign({ w }, x)), at = (s, c) => s.cards[c.i], stayed = c => { const o = a.cards[c.i], n = b.cards[c.i]; return !!o && !!n && o.z === 'battlefield' && n.z === 'battlefield' && o.nth === n.nth; };
+  const out = [], T = new Set(acts.map(x => x.t)), add = (w, x) => out.push(Object.assign({ w }, x)), at = (s, c) => s.cards[c.i], stayed = c => { const o = a.cards[c.i], n = b.cards[c.i]; return !!o && !!n && still(o.z) && still(n.z) && o.nth === n.nth; };
   Object.values(b.cards).forEach(c => { if (c.z === 'battlefield' && !stayed(c)) add('enter', { c }); });
   const old = new Set((a.dead || []).map(x => x.k)); (b.dead || []).forEach(x => { if (old.has(x.k)) return; add('die', { c: x.c, seat: x.c.c }); if (x.sac) add('sac', { c: x.c, seat: x.c.c, to: x.c.c }); });
   Object.values(a.cards).forEach(c => { if (c.z === 'battlefield' && !stayed(c)) add('leave', { c }); });
@@ -108,7 +110,7 @@ function met(q, p, s, defs, c) {
   return null;
 }
 function fitting(e, h, me, s, defs) {
-  if (e.w !== h.w || (e.when && !holds(e.when, h, me, s, defs))) return false; if (h.step) return e.whose === 'any' || (e.whose === 'you') === (h.seat === me.c); if (e.w === 'lore' || e.w === 'level') return h.c.i === me.i && e.at.includes(h.n);
+  if (e.war && !s.combat) return false; if (e.w !== h.w || (e.when && !holds(e.when, h, me, s, defs))) return false; if (h.step) return e.whose === 'any' || (e.whose === 'you') === (h.seat === me.c); if (e.w === 'lore' || e.w === 'level') return h.c.i === me.i && e.at.includes(h.n);
   if (e.w === 'unlock' || e.w === 'full') return e.self ? h.c.i === me.i && e.at.includes(h.n) : h.seat === me.c;
   if (e.w === 'gain' || e.w === 'drew') return (h.seat === me.c) === !e.foe && (!e.nth || e.nth === h.nth); if (e.w === 'swing') return h.seat === me.c && h.n >= e.n;
   if ((e.up && h.c.tapped) || (e.low && !h.c.tapped)) return false; if (e.alone && !h.alone) return false; if (e.me && h.to !== me.c) return false; if (e.by && (e.by === 'you' ? h.seat !== me.c : e.by === 'an opponent' ? h.seat === me.c : false)) return false;
@@ -128,7 +130,7 @@ export function fired(a, b, acts, defs) {
   // Sneaky Snacker: every one that was in the shared graveyard when a player drew their third card of the turn comes back for that player
   if (b.shared && !b.quiet) Object.entries(b.turn.third || {}).forEach(([p, l]) => { if ((a.turn.third || {})[p] && a.clock === b.clock) return; l.forEach(([i, nth]) => { const c = b.cards[i], t = c && (defs[c.d] || {}).name === 'Sneaky Snacker' && triggers(defs[c.d], 0)[0]; if (t && !b.seats[p].lost) out.push({ i, d: c.d, face: 0, seat: +p, n: t.n, pool: true, nth }); }); });
   // cards that just left still see everything that left with them
-  const here = new Map(); b.seats.forEach(x => x.battlefield.forEach(i => here.set(i, { c: b.cards[i] }))); a.seats.forEach(x => x.battlefield.forEach(i => { const o = a.cards[i], c = b.cards[i], h = o.att && b.cards[o.att]; if (!c || c.z !== 'battlefield') here.set(i, { c: o, gone: true }); else if (o.att && c.att !== o.att && (!h || h.z !== 'battlefield')) here.set(i, { c: Object.assign({}, c, { att: o.att }) }); }));
+  const here = new Map(); b.seats.forEach(x => x.battlefield.forEach(i => here.set(i, { c: b.cards[i] }))); a.seats.forEach(x => x.battlefield.forEach(i => { const o = a.cards[i], c = b.cards[i], h = o.att && b.cards[o.att]; if (c && c.z === 'phased') return; if (!c || c.z !== 'battlefield') here.set(i, { c: o, gone: true }); else if (o.att && c.att !== o.att && (!h || h.z !== 'battlefield')) here.set(i, { c: Object.assign({}, c, { att: o.att }) }); }));
   acts.filter(x => x.t === 'cast').forEach(x => { const h = ev.find(e => e.w === 'cast' && e.c.i === x.id); if (h && !here.has(x.id)) here.set(x.id, { c: h.c, cast: true }); });
   here.forEach(({ c, gone, cast }) => {
     if (c.down || b.seats[c.c].lost || (b.quiet && isHuman(b.seats[c.c]))) return; const def = defs[c.d]; if (!def) return; const S = gone ? a : b, R = gone ? were : L; if (!cast && muted(R, c, S, defs)) return;
