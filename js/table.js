@@ -286,7 +286,7 @@ const hold = v => { held = v; plan(); };
 let tense = false;
 function mood_music() { const s = st(), S = s.seats[me], k = S.life / s.startLife; tense = s.started && !S.lost && S.life > 0 && k <= (tense ? .34 : .25); setScene(tense ? 'danger' : 'table'); }
 const theirs = () => G.live ? st().turn.seat !== me || G.live.what === 'end' || G.live.what === 'step' : !isHuman(st().seats[st().turn.seat]) || ending;
-const nextWords = () => ['next', drawWaiting(st()) ? 'Draw' : at(st().turn.phase) < 2 && st().started ? 'To main phase' : 'Next turn', 'Space'];
+const nextWords = () => drawWaiting(st()) ? ['drawnow', 'Draw', 'D'] : ['next', at(st().turn.phase) < 2 && st().started ? 'To main phase' : 'Next turn', 'Space'];
 /** The button at the top right: end your turn, or hold the opponents while they act. */
 function mood() {
   const b = $('#nx'); if (!b) return; if (watching()) { b.dataset.do = 'none'; b.textContent = 'Watching'; b.className = ''; b.title = ''; b.disabled = true; return; } if (G.live) {
@@ -296,7 +296,7 @@ function mood() {
   b.disabled = false; if (coming && coming.walk) { b.dataset.do = 'none'; b.textContent = nextWords()[1]; b.className = 'go'; b.title = ''; b.disabled = true; return; }
   const t = theirs() || (coming && !coming.next);
   if (theirs() && !skip && !held && waiting()) { b.dataset.do = 'skip'; b.textContent = 'Skip to my turn'; b.className = ''; b.title = 'Only stop for things that affect you'; return; }
-  b.dataset.do = t ? 'hold' : 'next'; b.textContent = t ? (held ? 'Continue' : 'Hold on') : nextWords()[1]; b.className = t && !held ? '' : 'go'; b.title = t ? 'Pause the opponents so you can respond' : 'Space'; }
+  b.dataset.do = t ? 'hold' : nextWords()[0]; b.textContent = t ? (held ? 'Continue' : 'Hold on') : nextWords()[1]; b.className = t && !held ? '' : 'go'; b.title = t ? 'Pause the opponents so you can respond' : 'Space'; }
 const save = () => G.live || G.lesson ? Promise.resolve() : setKv('game', { state: G.state, defs: G.defs, toks: G.toks, mats: G.mats, start: G.start, stops: G.stops }).catch(() => {});
 function undo() { if (G.live) { cancelAim(); return say({ k: 'undo' }); } cancelAim(); marked = []; if (!past.length) return; future.push(st()); ending = held = skip = false; atk = pick = walk = null; G.state = past.pop(); walkAt = st().clock; if (st().started && at(st().turn.phase) < 2 && !halted_()) walk = 'main1'; sound('undo'); after(); if (!st().started) opening(); }
 function redo() { cancelAim(); if (!future.length) return; past.push(st()); walk = null; G.state = future.pop(); walkAt = -1; sound('undo'); after(); }
@@ -509,8 +509,9 @@ function castNow(i, x, cast) {
 const drawOne = () => { if (!st().started) return; if (shared() && drawWaiting(st()) && you(st().turn.seat) && (st().stack.length || (st().hung || []).length)) return toast('Resolve the stack first: it could change your draw.'); act({ t: 'draw', seat: me, linger: true }); };
 /** With a shared deck the draw is easy to forget, since nothing does it for you. */
 const undrawn_ = () => { if (!drawWaiting(st()) || theirs()) return false; toast('You haven’t drawn for the turn yet.', 'Draw', drawOne); return true; };
+const drawNow = () => { focus(st().turn.seat); drawOne(); };
 function nextTurn() {
-  if (aiming()) return; if (drawWaiting(st()) && !theirs()) { focus(st().turn.seat); return drawOne(); }
+  if (aiming()) return; if (drawWaiting(st()) && !theirs()) return shared() ? undrawn_() : drawNow();
   if (!st().started || theirs()) return; if (pending().length) return toast('Deal with your triggers first, or skip them.'); if (remind(nextTurn)) return;
   if (st().combat || st().stack.length) return toast(st().combat ? 'Finish combat first.' : 'Resolve the stack first.');
   if (walking()) return; if (G.live) { atk = null; return act({ t: 'nextTurn', seat: me }); }
@@ -824,7 +825,7 @@ function click(e) {
     home: () => quit(), leave: leaving, hold: () => hold(!held), foe: () => { const r = b.getBoundingClientRect(); foeMenu(p, r.left, r.bottom + 4); },
     allow: () => allow(), stop: () => allow(true), skip: () => { skip = true; if (coming && coming.pause) return allow(); plan(); if (waiting()) toast('This one affects you: answer it first.'); },
     aimat: () => { atk.to = p; render(); }, noattack: function no() { if (atk) atk.m.clear(); if (remind(no)) return render(); act({ t: 'endCombat', seat: me }); }, allin: () => { my().battlefield.forEach(i => { const c = card(i); if (isCreature(c, def(c)) && !c.tapped && (c.since !== st().clock || has(c, def(c), 'haste'))) { if (shared() && !landHeld(st(), G.defs, c, atk.to)) return; const l = forced(st(), G.defs, c); atk.m.set(i, l && !l.includes(atk.to) ? l[0] : atk.to); } }); render(); },
-    attack: function go() { if (!atk || remind(go)) return; const l = [...atk.m].map(([id, to]) => ({ id, to })); atk = null; const a = { t: 'attack', seat: me, list: l }; act(!G.live && st().seats.some(x => x.bot && !x.lost) ? a : [a, { t: 'blocked', seat: me }]); }, damage: strike, nofight: () => act({ t: 'endCombat', seat: st().combat.seat }), undo, redo, dice: () => { const r = b.getBoundingClientRect(); diceMenu(r.left, r.bottom + 4); }, next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
+    attack: function go() { if (!atk || remind(go)) return; const l = [...atk.m].map(([id, to]) => ({ id, to })); atk = null; const a = { t: 'attack', seat: me, list: l }; act(!G.live && st().seats.some(x => x.bot && !x.lost) ? a : [a, { t: 'blocked', seat: me }]); }, damage: strike, nofight: () => act({ t: 'endCombat', seat: st().combat.seat }), undo, redo, dice: () => { const r = b.getBoundingClientRect(); diceMenu(r.left, r.bottom + 4); }, drawnow: drawNow, next: nextTurn, tokens, more: () => { const r = b.getBoundingClientRect(); moreMenu(r.left, r.bottom + 4); },
     phase: () => { if (theirs() && !ending) { if (v === 'untap') return toast('Nobody can do anything in an untap step. Pause at upkeep instead.'); if (st().started) toast(mark(st().turn.seat, v)); return; } if (!st().started || st().combat || walking() || ending || undrawn_()) return; goTo(v); }, stops: stopsBox, color: () => colors(p), life: () => act({ t: 'life', seat: p, d: +v }), mark: () => act(giving(b.dataset.n, p, +v)), marks: () => { const r = b.getBoundingClientRect(); marksMenu(p, r.left, r.bottom + 4); },
     cdmg: () => act({ t: 'cmdDamage', seat: p, from: b.dataset.i, d: +v }), mana: () => act({ t: 'mana', seat: me, c: v, d: 1 }), draw: drawOne, zone: () => view(p, v), focus: () => { focus(p); if (!st().started) opening(); }, sort: () => act({ t: 'sortHand', seat: me }),
     trgo: () => doTrigger(pending().find(x => x.k === +b.dataset.k)), trno: () => pass([+b.dataset.k]), trtok: () => makeFor((pending().find(x => x.k === +b.dataset.k) || {}).d), trall: () => pass(pending().map(x => x.k)), mute, wait: () => hold(true), resolve: () => { held = false; act({ t: 'resolve', seat: me }); }, counterspell: () => { held = false; const i = st().stack[st().stack.length - 1]; move([i], 'graveyard'); }
