@@ -155,7 +155,8 @@ let walk = null, walkAt = -1;
 const beat = () => (st().seats.filter(x => x.kind === 'deck' && !x.lost).length > 1 ? 130 : 60), stops = () => (G.live ? G.live.stops : G.stops) || [], setStops = l => { if (G.live) { G.live.stops = l; say({ k: 'stops', list: l }); } else { G.stops = l; clearTimeout(saveT); saveT = setTimeout(save, 400); } };
 /** The words on the panel while a turn waits at a step for someone. */
 const paused = (p, mine, may) => { const s = st(), n = you(p) ? 'Your' : esc(s.seats[p].name) + '\u2019s'; return '<b>' + n + ' ' + stepName[s.turn.phase] + '</b><p>' + (may ? 'Their turn is about to end.' : mine ? 'You paused here. Cast something, or carry on.' : 'Paused for a player.') + '</p>' + (mine ? '<div class="row"><button class="go" data-do="' + (G.live ? 'lok' : 'allow') + '" title="Space">Carry on</button></div>' : ''); };
-const walking = () => (G.live ? you(st().turn.seat) && !!G.live.walk && G.live.walk !== 'main1' : !!walk && walk !== 'main1');
+/** Is your turn on its way past this step? Once it's where you wanted to be, it's yours again. */
+const walking = () => { const w = G.live ? you(st().turn.seat) && G.live.walk : walk; return !!w && (w === 'next' || at(w) > Math.max(2, at(st().turn.phase))); };
 /** Your turn stops at a step you marked on your own turn. */
 function halt(s) { const T = s.turn; if (stopAt(stops(), T.seat, T.phase, s.clock)) { G.stops = spend(stops(), T.seat, T.phase, s.clock); return true; } return T.phase === 'upkeep' && !!opt.stopAtUpkeep; }
 /** The next step of a person's turn that is moving along by itself, or null. */
@@ -285,7 +286,7 @@ const hold = v => { held = v; plan(); };
 let tense = false;
 function mood_music() { const s = st(), S = s.seats[me], k = S.life / s.startLife; tense = s.started && !S.lost && S.life > 0 && k <= (tense ? .34 : .25); setScene(tense ? 'danger' : 'table'); }
 const theirs = () => G.live ? st().turn.seat !== me || G.live.what === 'end' || G.live.what === 'step' : !isHuman(st().seats[st().turn.seat]) || ending;
-const nextWords = () => ['next', at(st().turn.phase) < 2 && st().started ? 'To main phase' : 'Next turn', 'Space'];
+const nextWords = () => ['next', drawWaiting(st()) ? 'Draw' : at(st().turn.phase) < 2 && st().started ? 'To main phase' : 'Next turn', 'Space'];
 /** The button at the top right: end your turn, or hold the opponents while they act. */
 function mood() {
   const b = $('#nx'); if (!b) return; if (watching()) { b.dataset.do = 'none'; b.textContent = 'Watching'; b.className = ''; b.title = ''; b.disabled = true; return; } if (G.live) {
@@ -509,7 +510,7 @@ const drawOne = () => { if (!st().started) return; if (shared() && drawWaiting(s
 /** With a shared deck the draw is easy to forget, since nothing does it for you. */
 const undrawn_ = () => { if (!drawWaiting(st()) || theirs()) return false; toast('You haven’t drawn for the turn yet.', 'Draw', drawOne); return true; };
 function nextTurn() {
-  if (aiming()) return; if (undrawn_()) return;
+  if (aiming()) return; if (drawWaiting(st()) && !theirs()) { focus(st().turn.seat); return drawOne(); }
   if (!st().started || theirs()) return; if (pending().length) return toast('Deal with your triggers first, or skip them.'); if (remind(nextTurn)) return;
   if (st().combat || st().stack.length) return toast(st().combat ? 'Finish combat first.' : 'Resolve the stack first.');
   if (walking()) return; if (G.live) { atk = null; return act({ t: 'nextTurn', seat: me }); }
