@@ -5,6 +5,10 @@ const num = w => (w === 'x' ? 'x' : /^\d+$/.test(w) ? +w : NUM[w] || 0);
 const N = '(a|an|one|two|three|four|five|six|seven|eight|nine|ten|x|\\d+)';
 const TYPES = ['creature', 'artifact', 'enchantment', 'planeswalker', 'land', 'battle', 'instant', 'sorcery'], COLOR = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
 
+/** A card's text for reading: lower case, without reminders, and with ~ for the card itself (Locke isn't in "blocked"). */
+export const low = (text, name) => { let t = String(text || '').toLowerCase().replace(/\u2019/g, "'").replace(/\([^)]*\)/g, ''); const full = String(name || '').toLowerCase().split(' // ')[0]; [full, full.split(',')[0]].forEach(n => { if (n.length > 3) t = t.replace(new RegExp('(?<!\\p{L})' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?!\\p{L})', 'gu'), '~'); }); return t.replace(/\bthis (card|creature|artifact|enchantment|land|permanent|equipment|vehicle|token|spell|aura|saga|class|spacecraft|room|case|battle)\b/g, '~'); };
+/** Keywords one card can give another. */
+export const LENDS = /^(unblockable|flying|trample|deathtouch|lifelink|haste|vigilance|first strike|double strike|indestructible|hexproof|reach|menace|shroud|(?!.*\b(?:chosen|your choice)\b)(?:fear|intimidate|skulk|shadow|horsemanship|(?:(?:nonbasic|legendary|snow|artifact) )?[a-z]+walk|protection from .+|can't block.*|can block only .+|can't be blocked .+))$/;
 /** "nonblack creature with power 4 or greater" as something to test cards against, or null when a word isn't understood. */
 export function reading(phrase) {
   const on = { any: [], not: [] }; let t = ' ' + phrase.trim() + ' ';
@@ -12,7 +16,7 @@ export function reading(phrase) {
   eat(/ (an opponent controls|your opponents control|you don.t control|that player controls|defending player controls) /g, () => { on.foe = true; });
   if (/ you control /.test(t)) { on.mine = true; t = t.replace(/ you control /g, ' '); }
   eat(/ that (?:aren't|isn't) of type ([a-z'-]+) /, m => { on.unkind = m[1]; }); eat(/ of type ([a-z'-]+) /, m => { on.kind = m[1]; });
-  eat(/ with (power|toughness|mana value) (\d+)(?: or (greater|less))? /, m => { on.stat = [m[1], +m[2], m[3] ? m[3] === 'greater' : null]; });
+  eat(/ with power or toughness (\d+) or less /, m => { on.small = +m[1]; }); eat(/ with (power|toughness|mana value) (\d+)(?: or (greater|less))? /, m => { on.stat = [m[1], +m[2], m[3] ? m[3] === 'greater' : null]; });
   eat(/ with flying /, () => { on.fly = true; }); eat(/ without flying /, () => { on.fly = false; });
   eat(/ non-?(\w+),? /g, m => { on.not.push(m[1]); }); eat(/ non-?(\w+),? /g, m => { on.not.push(m[1]); });
   eat(/ (attacking or blocking|attacking|blocking|tapped) /, m => { on.is = m[1]; });
@@ -31,6 +35,7 @@ export function fits(on, x) {
   if ((on.kind && !ofKind(x, on.kind)) || (on.unkind && ofKind(x, on.unkind))) return false;
   if (on.not.some(t => (COLOR[t] ? x.cost.includes(COLOR[t]) : t === 'token' ? x.token : ty.includes(t)))) return false;
   if (on.color && !x.cost.includes(on.color)) return false;
+  if (on.small != null && x.p > on.small && x.q > on.small) return false;
   if (on.fly != null && on.fly !== x.fly) return false;
   if (on.token && !x.token) return false;
   if (on.is === 'tapped' ? !x.tapped : on.is && !x.fighting) return false;

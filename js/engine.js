@@ -76,15 +76,20 @@ function tick(s, p, a, d, say) {
 const KW = new Map();
 export function has(c, def, word) {
   if (c.lent && c.lent.includes(word)) return true; if (c.z === 'battlefield' && ((c.got && c.got.includes(word)) || (c.counters && c.counters[word] > 0))) return true; if (c.down || c.hush) return false;
-  const t = face(def, c).text || ''; let k = KW.get(t);
-  if (!k) { k = new Set(); t.replace(/\([^)]*\)/g, '').split('\n').filter(l => !/\b(has|have|gets?|gains?|loses?|when|whenever|until|target)\b|[:"\u201c]/i.test(l)).forEach(l => l.split(/[,;]/).forEach(x => k.add(x.trim().toLowerCase()))); if (/can(\u2019|')t be blocked\.?(\s|$)/i.test(t)) k.add('unblockable'); KW.set(t, k); }
-  return k.has(word);
+  return printed(face(def, c).text || '').has(word);
 }
+function printed(t) {
+  let k = KW.get(t);
+  if (!k) { k = new Set(); t.replace(/\([^)]*\)/g, '').split('\n').filter(l => !/\b(has|have|gets?|gains?|loses?|when|whenever|until|target)\b|[:"\u201c]/i.test(l)).forEach(l => l.split(/[,;]/).forEach(x => k.add(x.trim().toLowerCase()))); KW.set(t, k); }
+  return k;
+}
+const given = (l, gain) => { const no = l.filter(w => /^(unblockable|can't|can block)/.test(w)).map(w => (w === 'unblockable' ? "can't be blocked" : w)), got = l.filter(w => !/^(unblockable|can't|can block)/.test(w)); return (got.length ? [gain + ' ' + got.join(' and ')] : []).concat(no).join(' and ').replace(/'/g, '\u2019'); };
+/** Every keyword it has, its own and what it was given. */
+export const words = (c, def) => [...new Set((c.lent || []).concat(c.z === 'battlefield' ? (c.got || []).concat(Object.keys(c.counters || {}).filter(k => c.counters[k] > 0)) : [], c.down || c.hush ? [] : [...printed(face(def, c).text || '')]))];
 const lead = t => { const m = String(t).match(/[+-]?\d+/g); return m ? m.reduce((a, b) => a + +b, 0) : 0; };
 export function stats(c, def) { const x = ptOf(c, def); return x ? { p: Math.max(0, lead(x.p)), q: lead(x.q) } : { p: 0, q: 0 }; }
 export const isCreature = (c, def) => c.down || /Creature/.test(String(face(def, c).type || '').split(' // ')[0]);
 export const isLand = (c, def) => !c.down && rowOf(face(def, c)) === 2;
-export const canBlock = (b, bd, a, ad) => !b.tapped && !(b.lent || []).includes('can\'t block') && !has(a, ad, 'unblockable') && !(bearer(a) && stats(b, bd).p > stats(a, ad).p) && !(a.slip && has(a, ad, 'swampwalk')) && (!has(a, ad, 'flying') || has(b, bd, 'flying') || has(b, bd, 'reach'));
 
 /** Dandân and its kin can only attack a player who has a certain land. */
 export function landHeld(s, defs, c, k) { const m = !c.down && (face(defs[c.d], c).text || '').match(/can(?:\u2019|')t attack unless defending player controls an? (Plains|Island|Swamp|Mountain|Forest)\b/); return !m || s.seats[k].battlefield.some(i => !s.cards[i].down && (face(defs[s.cards[i].d], s.cards[i]).type || '').includes(m[1])); }
@@ -438,7 +443,7 @@ const sturdy = (c, defs) => has(c, defs[c.d], 'indestructible');
 function wound(s, c, n, defs, to) { const k = !isCreature(c, defs[c.d]) && ['loyalty', 'defense'].find(x => c.counters[x]); if (k) { c.counters[k] = Math.max(0, c.counters[k] - n); if (c.counters[k]) return false; delete c.counters[k]; perish(s, c, to); return true; } c.dmg = (c.dmg || 0) + n; const q = stats(c, defs[c.d]).q; if (c.dmg >= q && !sturdy(c, defs)) { perish(s, c, to); return true; } return false; }
 /** What fits() needs to know about a card. */
 const ALSO = /is the chosen type in addition/i;
-export const facts = (s, c, def) => { const f = face(def || {}, c), x = stats(c, def || {}), l = String(f.type || '').split(' // '), type = l.length > 1 && !/Instant|Sorcery/.test(l[0]) ? l[0] : f.type || ''; return { every: !c.down && (has(c, def || {}, 'changeling') || (!!s.seats[c.c].hive && c.z === 'battlefield' && /Creature/.test(type))), type: c.down ? 'Creature' : type + (c.kind && ALSO.test(f.text || '') ? ' ' + c.kind : ''), cost: c.down ? '' : f.cost || '', cmc: (def || {}).cmc || 0, p: x.p, q: x.q, fly: has(c, def || {}, 'flying'), tapped: c.tapped, token: c.token, fighting: !!s.combat && s.combat.atk.some(a => a.id === c.i || a.by.includes(c.i)) }; };
+export const facts = (s, c, def) => { const f = face(def || {}, c), x = stats(c, def || {}), l = String(f.type || '').split(' // '), type = l.length > 1 && !/Instant|Sorcery/.test(l[0]) ? l[0] : f.type || ''; return { every: !c.down && (has(c, def || {}, 'changeling') || (!!s.seats[c.c].hive && c.z === 'battlefield' && /Creature/.test(type))), type: c.down ? 'Creature' : type + (c.kind && ALSO.test(f.text || '') ? ' ' + c.kind : ''), cost: c.down || /^devoid\b/im.test(f.text || '') ? '' : f.cost || (/^Token/.test(type) ? String((def || {}).colors || '') : ''), cmc: (def || {}).cmc || 0, p: x.p, q: x.q, fly: has(c, def || {}, 'flying'), tapped: c.tapped, token: c.token, fighting: !!s.combat && s.combat.atk.some(a => a.id === c.i || a.by.includes(c.i)) }; };
 /** Every card a board wipe from this seat would hit. */
 export function wiped(s, p, fx, defs) {
   return s.seats.flatMap(x => x.battlefield).map(i => s.cards[i]).filter(c => (!fx.on.foe || c.c !== p) && fits(fx.on, facts(s, c, defs[c.d])) && (fx.by === 'dmg' || fx.by === 'shrink' ? isCreature(c, defs[c.d]) && stats(c, defs[c.d]).q - (c.dmg || 0) <= fx.n : true) && (fx.by === 'exile' || fx.by === 'bounce' || fx.by === 'shrink' || !sturdy(c, defs)));
@@ -539,7 +544,7 @@ function effect(s, p, src, fx, defs, nm) {
   if (fx.k === 'give') { if (t && t.z === 'battlefield') { const n = nm(t); perish(s, t, null, true); say('sacrificed ' + n); } return; }
   if (fx.k === 'vanish') { if (src.z !== 'battlefield' || !src.counters.time) return; src.counters.time--; if (src.counters.time) return say(src.counters.time + ' time counters left'); delete src.counters.time; say('its time ran out'); return perish(s, src, null, true); }
   if (fx.k === 'turnover') { const d = defs[src.d]; if (src.z !== 'battlefield') return; if (src.token || !d || (!d.faces && !fx.front)) { put(s, src, 'exile', {}); return say('exiled'); } put(s, src, 'exile', {}); put(s, src, 'battlefield', { face: fx.front ? 0 : 1, seat: p }); return say('came back as ' + nm(src)); }
-  if (fx.k === 'lend') { if (fx.all) { const l = crew(p).filter(c => !fx.on || (!(fx.on.other && c.i === src.i) && fits(fx.on, facts(s, c, defs[c.d])))); l.forEach(c => { c.lent = (c.lent || []).concat(fx.words); }); return say(l.length + (l.length === 1 ? ' creature gains ' : ' creatures gain ') + fx.words.join(' and ')); } if (t && t.z === 'battlefield') { t.lent = (t.lent || []).concat(fx.words); say(nm(t) + ' gains ' + fx.words.join(' and ')); } return; }
+  if (fx.k === 'lend') { if (fx.all) { const l = (fx.every ? s.seats.flatMap((x, k) => crew(k)) : crew(p)).filter(c => !fx.on || (!(fx.on.other && c.i === src.i) && fits(fx.on, facts(s, c, defs[c.d])))); l.forEach(c => { c.lent = (c.lent || []).concat(fx.words); }); return say(l.length + (l.length === 1 ? ' creature ' : ' creatures ') + given(fx.words, l.length === 1 ? 'gains' : 'gain')); } if (t && t.z === 'battlefield') { t.lent = (t.lent || []).concat(fx.words); say(nm(t) + ' ' + given(fx.words, 'gains')); } return; }
   if (fx.k === 'ramp' || fx.k === 'tutor') { const l = fx.ids.map(i => s.cards[i]).filter(c => c && c.z === 'library'), n = l.map(nm).join(', '); l.forEach(c => put(s, c, fx.k === 'ramp' && !fx.hand ? 'battlefield' : 'hand', { tapped: fx.tapped })); shuffle(s, me.library); return say(l.length ? 'found ' + n : 'found nothing'); }
   if (fx.k === 'raise') { if (t && t.z === 'battlefield' && fx.hand) { put(s, t, 'hand', {}); return say(nm(t) + ' went back to hand'); } if (!t || t.z !== 'graveyard') return say('nothing happens'); const n = nm(t); put(s, t, fx.hand ? 'hand' : 'battlefield', fx.hand ? {} : { seat: p, tapped: fx.tapped }); if (fx.plus) t.counters[fx.plus] = 1; return say(n + ' came back'); }
   if (fx.k === 'grow') { const l = fx.who === 'all' ? crew(p).filter(c => !fx.other || c.i !== src.i) : [fx.who === 'self' ? src : t]; l.filter(c => c && c.z === 'battlefield').forEach(c => { c.counters['+1/+1'] = (c.counters['+1/+1'] || 0) + counted(s, defs, p, c, '+1/+1', fx.n); }); return say('+' + fx.n + ' +1/+1 on ' + (l.length === 1 && l[0] ? nm(l[0]) : l.length + ' creatures')); }
@@ -582,7 +587,7 @@ function settle(s, defs) {
   // what was exiled until a card left comes back; creature types are chosen for opponents; and does anything make every creature every type?
   Object.values(s.cards).forEach(c => { if (!c.held) return; if (c.z !== 'exile') { c.held = null; return; } const h = s.cards[c.held]; if (h && remains(h.z)) return; c.held = null; put(s, c, 'battlefield', { seat: c.o }); log(s, c.o, (face(defs[c.d], c).name || 'A card') + ' came back from exile'); });
   s.seats.forEach((x, p) => { x.battlefield.forEach(i => { const c = s.cards[i]; if (x.bot && !c.kind && asksKind(defs[c.d], c)) typed(s, c, kindsIn(s, p, defs)[0] || 'Human', defs); }); const h = x.battlefield.some(i => !s.cards[i].down && /^creatures you control are every creature type/im.test(face(defs[s.cards[i].d], s.cards[i]).text || '')); if (h || x.hive) x.hive = h; });
-  Object.values(s.cards).forEach(c => { if (c.aura && c.z === 'battlefield' && !c.att) perish(s, c); }); if (s.shared) { charmed(s, defs); lone(s, defs); if (s.combat) s.combat.atk.forEach(x => { const c = s.cards[x.id]; if (c) c.slip = has(c, defs[c.d], 'swampwalk') && s.seats[x.to].battlefield.some(i => /\bSwamp\b/.test(face(defs[s.cards[i].d], s.cards[i]).type || '')); }); }
+  Object.values(s.cards).forEach(c => { if (c.aura && c.z === 'battlefield' && !c.att) perish(s, c); }); if (s.shared) { charmed(s, defs); lone(s, defs); }
   if (!s.end) { const gone = s.seats.map((x, p) => p).filter(p => !s.seats[p].lost && doomed(s.seats[p])); if (gone.length && !s.on && finale(s, gone)) return s; gone.filter(p => !isHuman(s.seats[p])).forEach(p => fall(s, p)); }
   if (!s.combat) fates(s, 'combat'); return s;
 }

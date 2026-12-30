@@ -1,11 +1,11 @@
 // Could a player respond right now? Reads their hand, board, graveyard and untapped mana. When it isn't sure it says yes:
 // stopping once too often is better than taking a chance to respond away.
-import { reworded, faceOf, isHuman, isCreature, has, canBlock, combatResult } from './engine.js';
-import { read } from './read.js';
+import { reworded, faceOf, isHuman, isCreature, has, combatResult } from './engine.js';
+import { blockers } from './evade.js';
+import { read, low } from './read.js';
 import { kindFits } from './bot.js';
 
 const NONE = {}, ALL = 'WUBRGC';
-const low = (text, name) => { let t = String(text || '').toLowerCase().replace(/\u2019/g, "'").replace(/\([^)]*\)/g, ''); const full = String(name || '').toLowerCase().split(' // ')[0]; [full, full.split(',')[0]].forEach(n => { if (n.length > 3) t = t.split(n).join('~'); }); return t.replace(/\bthis (card|creature|artifact|enchantment|land|permanent|equipment|vehicle|token|spell|aura|saga|class|spacecraft|room|case|battle)\b/g, '~'); };
 /** The separate things a card can be cast as: its two sides, both halves of a split card, or a creature and its adventure. */
 export function halves(d) {
   if (d.faces) return d.faces.map(x => ({ type: x.type, cost: x.cost, text: low(x.text, x.name) }));
@@ -106,5 +106,5 @@ export function noBlocks(s, defs) {
   const cb = s.combat, D = c => defs[c.d] || NONE, r = combatResult(s, defs); if (!cb) return false;
   return s.seats.every((x, p) => { if (!isHuman(x) || x.lost) return true; const at = cb.atk.filter(a => a.to === p).map(a => s.cards[a.id]); if (!at.length) return true;
     if ((r.life[p] || 0) >= x.life || r.cmd.some(h => h.to === p && (x.cmd[h.from] || 0) + h.n >= 21) || at.some(a => /infect|toxic|poison/i.test(D(a).text || ''))) return false;
-    return !x.battlefield.map(i => s.cards[i]).some(b => isCreature(b, D(b)) && at.some(a => canBlock(b, D(b), a, D(a)))); });
+    return !blockers(s, defs, p, at); });
 }

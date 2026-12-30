@@ -1,5 +1,6 @@
 // Cards that change what other cards do: trigger again, don't trigger, lose their abilities, get new ones, or make more tokens and counters.
-import { reading, fits, ofKind } from './read.js';
+import { reading, fits, ofKind, LENDS } from './read.js';
+import { limits } from './evade.js';
 import { facts, faceOf } from './engine.js';
 import { ways } from './spells.js';
 import { keyed } from './keywords.js';
@@ -21,7 +22,7 @@ export function suits(e, me, c, s, defs) {
   if (e.self && c.i === me.i) return true; if (e.host) return me.att === c.i; if (!e.on || (c.i === me.i && (e.other || e.self)) || (e.mine && c.c !== me.c) || (e.foe && c.c === me.c)) return false;
   const f = facts(s, c, defs[c.d] || {}), w = f.type.toLowerCase(); return fits(e.on, f) && (!e.chosen || (!!me.kind && ofKind(f, me.kind))) && (!e.sub || (e.sub === 'historic' ? /legendary|artifact|saga/.test(w) : e.sub === 'colorless' ? !/[WUBRG]/.test(f.cost) : w.includes(e.sub) || (f.every && !NOT_KIND.test(e.sub)) || (/ves$/.test(e.sub + 's') && w.includes(e.sub.replace(/ve$/, 'f')))));
 }
-const WORD = /^(unblockable|flying|trample|deathtouch|lifelink|haste|vigilance|first strike|double strike|indestructible|hexproof|reach|menace|shroud)$/, HUE = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+const WORD = LENDS, HUE = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
 /** Who gets keywords from a card: a list of subjects, with what else has to be true of them. */
 function whose(t) {
   let m; if ((m = t.match(/^~ and (.+)$/))) return [{ self: true }].concat(whose(m[1]) || []); if ((m = t.match(/^(other )?([a-z]+) and ([a-z]+) you control$/))) return [m[2], m[3]].flatMap(w => whose((m[1] || '') + w + ' you control') || []);
@@ -29,11 +30,11 @@ function whose(t) {
   const o = subject(t); return o && [Object.assign(o, more)];
 }
 /** "creatures you control get +1/+1 and have lifelink": which keywords a line gives, and to whom. */
-function lends(l) {
+function lends(l, need) {
   const more = {}; l = l.replace(/\([^)]*\)/g, '').trim().replace(/^during your turn, | during your turn(?=\.?$)/, () => { more.turn = true; return ''; }).replace(/^as long as an opponent has three or more poison counters, /, () => { more.ill = true; return ''; });
-  const m = l.match(/^((?:~ and )?(?:(?:equipped|enchanted) (?:creature|permanent)|[^.:",]+? you control(?: with [^.:",]+?)?|all [a-z' -]+?)|~) (gets?|has|have|is|are|can't) (.+)$/); if (!m) return [];
-  const rest = m[3].replace(/"[^"]*"/g, '').replace(/\.(?: .*)?$/, ''); if (/\b(as long as|unless|until)\b/.test(rest)) return [];
-  const words = ((m[2] === "can't" ? "can't " : '') + rest).split(/,? and |, /).map(w => w.trim().replace(/^(?:has|have) /, '').replace(/^can't be blocked$/, 'unblockable').match(/^(.+?)(?: if it's (white|blue|black|red|green))?$/)).filter(w => w && WORD.test(w[1])).map(w => [w[1], HUE[w[2]] || '']);
+  const m = l.match(/^((?:~ and )?(?:(?:equipped|enchanted) (?:creature|permanent)|[^.:",]+? you control(?: of the chosen type)?(?: with [^.:",]+?)?|all [a-z' -]+?|(?:other )?[a-z' -]*?[a-z]s(?: of the chosen type)?(?: with [^.:",]+?)?)|~) (gets?|has|have|is|are|can't) (.+)$/); if (!m) return [];
+  const rest = m[3].replace(/"[^"]*"/g, '').replace(/\.(?: .*)?$/, ''); if (/\b(as long as|if|unless|until|this turn)\b/.test(rest.replace(/ if it's (white|blue|black|red|green)\b/g, ''))) return [];
+  const words = ((m[2] === "can't" ? "can't " : '') + rest).replace(/(protection from [a-z ]+?),? and from /g, '$1, protection from ').split(/,? and |, /).map(w => w.trim().replace(/^it (?=can't )/, '').replace(/^(?:has|have) /, '')).flatMap(w => (/^can't |^can block/.test(w) ? limits(w).filter(x => m[1] !== '~' || need) : [w])).map(w => w.match(/^(.+?)(?: if it's (white|blue|black|red|green))?$/)).filter(w => w && WORD.test(w[1])).map(w => [w[1], HUE[w[2]] || '']);
   return words.length ? (whose(m[1]) || []).map(on => Object.assign({ k: 'lend', on, words }, more)) : [];
 }
 /** What a line says about gaining life: who can't, who gains more, and who loses it instead. */
@@ -50,7 +51,7 @@ export function rules(def, side) {
   let kept = memo.get(def); if (!kept) memo.set(def, kept = []); side = side || 0; if (kept[side]) return kept[side]; const out = [], own_ = String((faceOf(def, { face: side }) || {}).name || '').toLowerCase(); let lv = 1, need = 0; // an Aura can be named Lifelink
   ways(def, side)[0].text.split('\n').forEach(raw => {
     const up = rung(raw); if (up) { lv = up.n; return; } const full = raw.trim().match(/^(\d+)\+/); if (full) need = +full[1]; let l = raw.trim().replace(/^\u2022 /, '').replace(/^[^\u2014:.{"]{3,40} \u2014 (?=\S)/, ''), m, worn = false; if (/^(when|whenever|at) /.test(l) || /^[^"]*:/.test(l) || /until end of turn/.test(l)) return; l = l.replace(/^as long as ~ is equipped, /, () => { worn = true; return ''; });
-    const add = o => out.push(Object.assign(o, worn ? { worn } : {}, lv > 1 ? { lv } : {}, need ? { need } : {})); if (!/^\s*\u2022/.test(raw)) lends(WORD.test(own_) ? l.replace(/\b(has|have) ~/, '$1 ' + own_) : l).concat(living(l)).forEach(add);
+    const add = o => out.push(Object.assign(o, worn ? { worn } : {}, lv > 1 ? { lv } : {}, need ? { need } : {})); if (!/^\s*\u2022/.test(raw)) lends(WORD.test(own_) ? l.replace(/\b(has|have) ~/, '$1 ' + own_) : l, need).concat(living(l)).forEach(add);
     if ((m = l.match(/^if (.+?) causes? a triggered ability of a permanent you control to trigger, (?:that ability|it) triggers an additional time/))) {
       const c = m[1]; let z; if ((z = c.match(/^you casting (?:or copying )?(?:an? )?(.*?) ?spells?$/))) { const on = z[1] ? reading(z[1] + ' spell') : { any: [], not: [], all: true }; if (on) add({ k: 'again', by: { w: ['cast'], on, sub: '', cast: true } }); return; }
       if ((z = c.match(/^(.+?) (entering or leaving|entering|leaving|attacking|dying)(?: the battlefield)?( under your control)?$/))) { const o = subject(z[1]); if (o) { if (z[3]) o.mine = true; add({ k: 'again', by: Object.assign(o, { w: { a: ['attack', 'swing'], d: ['die'], l: ['leave', 'die'], e: / or /.test(z[2]) ? ['enter', 'leave', 'die'] : ['enter'] }[z[2][0]] }) }); } } return;
@@ -72,13 +73,15 @@ export function inPlay(s, defs) {
   const mutes = all.filter(x => x.r.k === 'mute'); return mutes.length ? all.filter(x => x.r.k === 'mute' || !mutes.some(z => suits(z.r.on, z.me, x.me, s, defs))) : all;
 }
 export const muted = (l, c, s, defs) => l.some(x => x.r.k === 'mute' && x.me.i !== c.i && suits(x.r.on, x.me, c, s, defs));
+/** The names of the cards that give c a keyword. */
+export const lenders = (s, defs, c, w) => { const by = []; lending(s, defs, (i, x, me) => { if (i === c.i && x === w && me.i !== i) by.push(faceOf(defs[me.d], me).name); }); return by; };
 /** The keywords every permanent has from other cards, as { id: [words] }, and the ids of those that lost their own. */
-export function lending(s, defs) {
+export function lending(s, defs, tell) {
   const all = inPlay(s, defs), l = all.filter(x => x.r.k === 'lend'), mute = all.some(x => x.r.k === 'mute'), got = {}, hush = new Set(); if (!l.length && !mute) return { got, hush };
   const worn = (c, w) => (w === 'commander' ? !!c.cmd : w === 'modified' && Object.entries(c.counters).some(([k, n]) => n > 0 && k) ? true : w === 'attacking' ? !!s.combat && s.combat.atk.some(x => x.id === c.i) : Object.values(s.cards).some(q => q.att === c.i && q.z === 'battlefield' && (w === 'equipped' ? /Equipment/ : w === 'modified' ? /Equipment|Aura/ : /Aura/).test(faceOf(defs[q.d], q).type || '')));
   s.seats.forEach(x => x.battlefield.forEach(i => {
     const c = s.cards[i], d = defs[c.d]; if (!d) return; if (mute && muted(all, c, s, defs)) hush.add(i);
-    l.forEach(({ me, r }) => { const e = r.on; if ((r.turn && s.turn.seat !== me.c) || (r.ill && !s.seats.some((q, p) => p !== me.c && !q.lost && (q.counters.Poison || 0) > 2)) || !suits(e, me, c, s, defs)) return; if (!e.self || c.i !== me.i) { if ((e.ctr && !(e.ctr === true ? Object.values(c.counters).some(n => n > 0) : c.counters[e.ctr] > 0)) || (e.now && !worn(c, e.now)) || (e.tox && !/\btoxic \d/i.test(faceOf(d, c).text || ''))) return; } r.words.forEach(([w, hue]) => { if ((!hue || String(faceOf(d, c).cost || '').includes(hue)) && !(got[i] || []).includes(w)) (got[i] = got[i] || []).push(w); }); });
+    l.forEach(({ me, r }) => { const e = r.on; if ((r.turn && s.turn.seat !== me.c) || (r.ill && !s.seats.some((q, p) => p !== me.c && !q.lost && (q.counters.Poison || 0) > 2)) || !suits(e, me, c, s, defs)) return; if (!e.self || c.i !== me.i) { if ((e.ctr && !(e.ctr === true ? Object.values(c.counters).some(n => n > 0) : c.counters[e.ctr] > 0)) || (e.now && !worn(c, e.now)) || (e.tox && !/\btoxic \d/i.test(faceOf(d, c).text || ''))) return; } r.words.forEach(([w, hue]) => { if (hue && !String(faceOf(d, c).cost || '').includes(hue)) return; if (tell) tell(i, w, me); if (!(got[i] || []).includes(w)) (got[i] = got[i] || []).push(w); }); });
   })); return { got, hush };
 }
 /** What seat p really gains when it would gain n life: { n, by: the card that changed it }. Less than nothing means it's lost instead. l: the rules in play, when they're already known. */

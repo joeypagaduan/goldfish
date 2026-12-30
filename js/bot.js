@@ -1,6 +1,7 @@
 // Simulated opponents. Each pilots a real deck: read.js turns its cards into things it can do, and think() looks at the
 // state and answers with the next engine action. It needs no screen and no memory, so undo and saved games just work.
-import { reworded, landHeld, isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack, nextLevel, offered, amount } from './engine.js';
+import { canBlock, crowd } from './evade.js';
+import { reworded, landHeld, isHuman, isCreature, isLand, has, stats, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack, nextLevel, offered, amount } from './engine.js';
 import { read, fits, playable, effects } from './read.js';
 import { abilityOf, outcome } from './triggers.js';
 import { aimed, legal } from './spells.js';
@@ -134,12 +135,12 @@ export function chooseAttack(s, defs, p) {
     const able = free.concat([...made.keys()].filter(c => made.get(c).includes(k))).filter(c => landHeld(s, defs, c, k)), walls = crew(s, defs, k).filter(c => !c.tapped), life = s.seats[k].life, total = able.reduce((n, c) => n + stats(c, D(c)).p, 0);
     const go = able.filter(a => {
       if (made.has(a)) return true;
-      const bl = walls.filter(b => canBlock(b, D(b), a, D(a))); if (!bl.length) return true;
+      const bl = walls.filter(b => canBlock(s, defs, b, a)); if (bl.length < crowd(s, defs, a, k).min) return true;
       const killers = bl.filter(b => beats(b, D(b), a, D(a))); if (!killers.length) return true;
       const even = killers.every(b => beats(a, D(a), b, D(b)) && worth(b, D(b)) >= worth(a, D(a)) - g * .8);
       return (even && g > 0) || (g === 2 && able.length > walls.length + 1);
     });
-    const open = able.filter(a => !walls.some(b => canBlock(b, D(b), a, D(a)))).reduce((n, c) => n + stats(c, D(c)).p, 0);
+    const open = able.filter(a => walls.filter(b => canBlock(s, defs, b, a)).length < crowd(s, defs, a, k).min).reduce((n, c) => n + stats(c, D(c)).p, 0);
     const list = open >= life || (able.length > walls.length && total * (1 - walls.length / able.length) >= life) ? able : go, hit = list.reduce((n, c) => n + stats(c, D(c)).p, 0);
     if (!list.length) return;
     const v = hit / Math.max(8, life) * 8 + luck(s, 'foe' + p + k) * 5; if (!best || v > best.v) best = { v: v, to: k, list: list, win: list === able && hit >= life };
@@ -160,11 +161,11 @@ export function chooseBlocks(s, defs, p) {
   let free = crew(s, defs, p).filter(c => !c.tapped); const out = [], held = new Set(), life = s.seats[p].life;
   const put = (b, a) => { out.push({ t: 'block', seat: p, id: b.i, on: a.i }); free = free.filter(x => x !== b); held.add(a.i); };
   const coming = () => lanes.filter(a => !held.has(a.i)).reduce((n, a) => n + stats(a, D(a)).p * (has(a, D(a), 'double strike') ? 2 : 1), 0);
-  const ok = a => free.filter(b => canBlock(b, D(b), a, D(a))).sort((x, y) => worth(x, D(x)) - worth(y, D(y)));
-  const lone = a => !has(a, D(a), 'menace');
+  const ok = a => free.filter(b => canBlock(s, defs, b, a)).sort((x, y) => worth(x, D(x)) - worth(y, D(y)));
+  const need = new Map(lanes.map(a => [a, crowd(s, defs, a, p).min])), lone = a => need.get(a) < 2;
   lanes.filter(lone).forEach(a => { const l = ok(a), safe = l.filter(b => !beats(a, D(a), b, D(b))), b = safe.find(x => beats(x, D(x), a, D(a))) || (coming() >= life * .25 && safe[0]) || l.find(x => beats(x, D(x), a, D(a)) && worth(a, D(a)) >= worth(x, D(x)) - .5); if (b) put(b, a); });
   // about to die: throw anything in front of the biggest attackers
-  lanes.filter(a => !held.has(a.i)).sort((a, b) => stats(b, D(b)).p - stats(a, D(a)).p).forEach(a => { if (coming() < life) return; const l = ok(a); if (lone(a) ? l.length : l.length > 1) { put(l[0], a); if (!lone(a)) put(l[1], a); } });
+  lanes.filter(a => !held.has(a.i)).sort((a, b) => stats(b, D(b)).p - stats(a, D(a)).p).forEach(a => { if (coming() < life) return; const l = ok(a); if (l.length >= need.get(a)) l.slice(0, need.get(a)).forEach(b => put(b, a)); });
   return out;
 }
 

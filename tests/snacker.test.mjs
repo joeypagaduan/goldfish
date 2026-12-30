@@ -1,6 +1,7 @@
 // every card of the Sneaky Snacker deck, and what happens when they meet
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
-import { newGame, reduce, drawWaiting, canBlock } from '../js/engine.js';
+import { newGame, reduce, drawWaiting } from '../js/engine.js';
+import { canBlock } from '../js/evade.js';
 import { botSeat, think } from '../js/bot.js';
 import { parse, ways, aimed, modesOf } from '../js/spells.js';
 import { script, choose, reply, usesOf, usesFx, meddle } from '../js/pool.js';
@@ -78,7 +79,7 @@ test('Peppersmoke and Funeral Charm', () => {
   let s = base(), a, b, c; [s, a] = give(s, 1, SN, 'battlefield'); [s, c] = give(s, 0, 'Peppersmoke'); let t = top(cast(s, 0, c, [[a]])); assert.equal(z(t, a), 'graveyard'); assert.equal(hand(t, 0), 0, 'no Faerie'); [s, b] = give(s, 0, SN, 'battlefield'); t = top(cast(s, 0, c, [[a]])); assert.equal(hand(t, 0), 1); t = top(cast(s, 0, c, [[b]])); assert.equal(z(t, b), 'graveyard'); assert.equal(hand(t, 0), 1, 'it was still there when it counted'); sane(t);
   let u = structuredClone(s); u.turn.drawn = { 0: 2 }; join(u); u = top(cast(u, 0, c, [[b]])); assert.equal((u.trig || []).length, 0, 'it died after the third draw');
   let d; [s, d] = give(s, 0, 'Funeral Charm'); t = top(cast(s, 0, d, [[a]], { text: mode('Funeral Charm', 1) })); assert.equal(z(t, a), 'graveyard'); [t] = give(s, 1, 'Island'); [t] = give(t, 1, SN); t = top(cast(t, 0, d, [['p1']], { text: mode('Funeral Charm', 0) })); assert.equal(t.todo.p, 1, 'they choose'); assert.equal(reduce(t, { t: 'decide', k: t.todo.k, seat: 0, ids: [t.seats[1].hand[0]] }, D), t); t = say(t, { ids: [t.seats[1].hand[1]] }); assert.equal(hand(t, 1), 1); assert.equal(t.turn.tossed[1], 1); sane(t);
-  t = top(cast(s, 0, d, [[b]], { text: mode('Funeral Charm', 2) })); const hit = q => { q = reduce(q, { t: 'attack', seat: 0, list: [{ id: b, to: 1 }] }, D); return canBlock(q.cards[a], D[SN], q.cards[b], D[SN]); }; assert.equal(hit(t), true, 'no Swamp'); [t] = give(t, 1, 'Fetid Pools', 'battlefield'); assert.equal(hit(t), false); [s] = give(s, 1, 'Fetid Pools', 'battlefield'); assert.equal(hit(s), true);
+  t = top(cast(s, 0, d, [[b]], { text: mode('Funeral Charm', 2) })); const hit = q => { q = reduce(q, { t: 'attack', seat: 0, list: [{ id: b, to: 1 }] }, D); return canBlock(q, D, q.cards[a], q.cards[b]); }; assert.equal(hit(t), true, 'no Swamp'); [t] = give(t, 1, 'Fetid Pools', 'battlefield'); assert.equal(hit(t), false); [s] = give(s, 1, 'Fetid Pools', 'battlefield'); assert.equal(hit(s), true);
 });
 test('Cabal Therapy names a card, shows the hand, and can be cast again for a creature', () => {
   let s = base(), c, a, b, f; [s, a] = give(s, 1, 'Brainstorm'); [s, b] = give(s, 1, 'Brainstorm'); [s] = give(s, 1, 'Predict'); [s, c] = give(s, 0, 'Cabal Therapy'); s = top(cast(s, 0, c, [['p1']])); assert.equal(say(s, { name: 'Island' }), s, 'not a land'); s = say(s, { name: 'Brainstorm' }); assert.equal(z(s, a) + z(s, b), 'graveyardgraveyard'); assert.match(s.log.map(l => l.text).join('|'), /Showed their hand: Brainstorm, Brainstorm, Predict/); assert.equal(s.todo.what, 'peek'); s = say(s, { ids: [] }); assert.equal(z(s, c), 'graveyard'); assert.equal(s.turn.tossed[1], 2); sane(s);

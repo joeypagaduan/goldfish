@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, reduce, has, stats, canBlock, tally, rises, asksKind, kindsIn, faceOf } from '../js/engine.js';
+import { newGame, reduce, has, stats, tally, rises, asksKind, kindsIn, faceOf } from '../js/engine.js';
+import { canBlock } from '../js/evade.js';
 import { triggers, outcome } from '../js/triggers.js';
 import { ways, parse, aimed, kicks, kicked, startsWith, asksType, withType } from '../js/spells.js';
 import { sought, matches } from '../js/read.js';
@@ -103,5 +104,5 @@ test('saga chapters: searching, tapping everything, and coming back', () => {
 });
 test('more effects: teams, blocking, mana, and until end of turn first', () => {
   const p = t => parse(t, null, {}), k = t => { const r = p(t); return [r.fx.map(f => f.k).join(), r.left.length]; }; assert.deepEqual(k('other creatures you control get +2/+2 and gain trample until end of turn.'), ['rally,lend', 0]); assert.deepEqual(k('untap all creatures you control and draw a card.'), ['turnAll,draw', 0]); assert.deepEqual(k('add {w}{w}, {u}{u}, and {g}{g}.'), ['mana', 0]); assert.equal(p('add {w}{w}, {u}{u}, and {g}{g}.').fx[0].list, 'WWUUGG'); assert.deepEqual(k('add {w} or {u}.')[1], 1);
-  assert.deepEqual(k('until end of turn, target creature you control gains trample and gets +x/+x, where x is the number of lands you control.'), ['lend,pump', 0]); assert.deepEqual(k('you and target opponent each draw two cards.'), ['draw,draw', 0]); assert.deepEqual(k('tap target creature an opponent controls. put a stun counter on it.'), ['turn,count', 0]); let s = game(); const a = put(s, 0, 'Bear'), b = put(s, 1, 'Bear'), r = p("target creature can't block this turn."); s = go(s, { t: 'use', id: a, seat: 0, fx: aimed(s, 0, r, [[b]]), aims: [{ i: b, z: 'battlefield' }], left: [] }); assert(!canBlock(s.cards[b], defs.Bear, s.cards[a], defs.Bear)); assert(canBlock(s.cards[a], defs.Bear, s.cards[b], defs.Bear));
+  assert.deepEqual(k('until end of turn, target creature you control gains trample and gets +x/+x, where x is the number of lands you control.'), ['lend,pump', 0]); assert.deepEqual(k('you and target opponent each draw two cards.'), ['draw,draw', 0]); assert.deepEqual(k('tap target creature an opponent controls. put a stun counter on it.'), ['turn,count', 0]); let s = game(); const a = put(s, 0, 'Bear'), b = put(s, 1, 'Bear'), r = p("target creature can't block this turn."); s = go(s, { t: 'use', id: a, seat: 0, fx: aimed(s, 0, r, [[b]]), aims: [{ i: b, z: 'battlefield' }], left: [] }); assert(!canBlock(s, defs, s.cards[b], s.cards[a])); assert(canBlock(s, defs, s.cards[a], s.cards[b]));
 });

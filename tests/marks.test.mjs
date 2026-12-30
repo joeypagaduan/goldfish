@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, reduce, canBlock } from '../js/engine.js';
+import { newGame, reduce } from '../js/engine.js';
+import { canBlock } from '../js/evade.js';
 import { bearer } from '../js/marks.js';
 import { parse, aimed } from '../js/spells.js';
 import { gameOk, moveOk } from '../js/guard.js';
@@ -24,7 +25,7 @@ test('rad counters: mill, and lose life for each nonland card', () => {
 });
 test('the Ring: four steps, one bearer', () => {
   let s = game(); const a = put(s, 0, 'bear'); s = go(s, { t: 'tempt', seat: 0, d: 1 }); assert.equal(s.seats[0].ring, 1); assert.ok(bearer(s.cards[a]), 'the only creature carries it'); const b = put(s, 0, 'ox'); s = go(s, { t: 'tempt', seat: 0, d: 1 }); assert.equal(s.seats[0].bear, true, 'with two, the player chooses'); s = go(s, { t: 'bearer', ids: [b], seat: 0 }); assert.ok(bearer(s.cards[b]) && !bearer(s.cards[a]) && !s.seats[0].bear);
-  const big = put(s, 1, 'bear'), small = put(s, 1, 'ox'); assert.equal(canBlock(s.cards[big], defs.bear, s.cards[b], defs.ox), false); assert.equal(canBlock(s.cards[small], defs.ox, s.cards[b], defs.ox), true); const n = s.seats[0].hand.length, t = go(s, { t: 'attack', seat: 0, list: [{ id: b, to: 1 }] }); assert.equal(t.seats[0].hand.length, n + 1);
+  const big = put(s, 1, 'bear'), small = put(s, 1, 'ox'); assert.equal(canBlock(s, defs, s.cards[big], s.cards[b]), false); assert.equal(canBlock(s, defs, s.cards[small], s.cards[b]), true); const n = s.seats[0].hand.length, t = go(s, { t: 'attack', seat: 0, list: [{ id: b, to: 1 }] }); assert.equal(t.seats[0].hand.length, n + 1);
   s = go(s, { t: 'tempt', seat: 0, d: 1 }, { t: 'bearer', ids: [b], seat: 0 }); assert.equal(fight(s, [b], 1, small).cards[small].z, 'graveyard'); s = go(s, { t: 'tempt', seat: 0, d: 1 }, { t: 'bearer', ids: [b], seat: 0 }, { t: 'tempt', seat: 0, d: 1 }); assert.equal(s.seats[0].ring, 4); const h = fight(s, [b], 1); assert.deepEqual(h.seats.map(x => x.life), [40, 36, 37]);
   assert.equal(go(s, { t: 'control', ids: [b], to: 1 }).cards[b].c === 1 && bearer(go(s, { t: 'control', ids: [b], to: 1 }).cards[b]), false); s = go(s, ...Array(4).fill({ t: 'tempt', seat: 0, d: -1 })); assert.ok(!bearer(s.cards[b])); assert.equal(go(game(), { t: 'tempt', seat: 1, d: 1 }).seats[1].ring, 1); assert.ok(!moveOk({ t: 'tempt', seat: 0, d: 9 }, 3) && !moveOk({ t: 'title', what: 'seats', seat: 0 }, 3));
 });
