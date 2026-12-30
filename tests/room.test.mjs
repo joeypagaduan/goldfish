@@ -77,7 +77,7 @@ test('random games: nothing hidden gets out, and nobody gets stuck', () => {
       else if (!roll(12)) o.say(p, { k: 'undo' }); else if (p && !roll(25)) { o.room.left(o.all[p]); o.room.join(o.all[p]); }
       seen();
     }
-    if (o.R.g.end) { o.act(1, { t: 'playon', seat: 1 }); assert.ok(!o.R.g.end); } // everyone but one had lost
+    if (o.R.g.end) { o.act(1, { t: 'playon', seat: 1 }); assert.ok(o.R.g.end, 'a game that ended stays ended'); assert.equal(o.room.about(), null); continue; }
     // from any mess, answering what you're asked always gets the game going again
     for (let turn = 0; turn < 4; turn++) { const was = o.R.g.clock; for (let k = 0; k < 400 && o.R.g.clock === was; k++) { const p = k % n, L = o.see(p).live, s = o.see(p).state, x = (s.trig || []).filter(y => y.seat === p); if (x.length) o.act(p, { t: 'pass', ks: x.map(y => y.k), seat: p }); else if (L.need.includes(p)) ok(o, p); else if (s.turn.seat === p && s.combat) o.act(p, { t: 'damage', seat: p }); else if (s.turn.seat === p && !L.what) o.act(p, s.turn.phase === 'draw' && !s.turn.drew ? { t: 'draw', seat: p } : { t: 'nextTurn' }); } assert.notEqual(o.R.g.clock, was, 'stuck in game ' + g); seen(); }
     o.all.forEach((t, p) => { Object.keys(o.defs[t]).forEach(i => assert.ok(i === DOWN.id || i[0] === 'abcd'[p] || open.has(i), t + ' was shown ' + i)); });
@@ -155,4 +155,13 @@ test('one player can open a table and play alone', () => {
 test('sleeves reach everyone once, and only safe ones', () => {
   const o = table(['Ana', 'Bob']), sent = () => o.out.filter(([t, m]) => m.sleeves).length, n = sent(); o.say(1, { k: 'sleeve', v: '#a62a2a', by: 'me' }); assert.deepEqual(o.box.host.state.sleeves.map(x => x.v), ['', '#a62a2a']); assert.equal(sent(), n + 2); o.say(1, { k: 'sleeve', v: '#a62a2a', by: 'me' }); o.act(0, { t: 'life', seat: 0, d: -1 }); assert.equal(sent(), n + 2);
   o.say(1, { k: 'sleeve', v: 'url(https://example.com/x)' }); assert.equal(o.R.seats[1].sleeve.v, ''); assert.equal(o.see(0).sleeves[1].v, ''); o.say(0, { k: 'sleeve', v: 'data:image/jpeg;base64,/9j/' }); o.room.watch('w1', 'Fay', {}); assert.equal(o.box.w1.state.sleeves[0].v, 'data:image/jpeg;base64,/9j/');
+});
+test('when a game ends the table comes off the list and closes to spectators, until the next game', () => {
+  const o = table(['Ana', 'Bob']); o.R.list = true; fan(o); assert.ok(o.room.about().going); assert.equal(o.room.canWatch(), true); o.act(0, { t: 'life', seat: 1, d: -99 });
+  assert.ok(o.R.g.end); assert.equal(o.room.about(), null); assert.equal(o.room.canWatch(), false); assert.equal(o.room.watch('f2', 'Eve'), 'That game is over.');
+  const bye = o.box.f1.bye; assert.ok(bye.over); assert.match(bye.text, /Ana won on turn/); assert.ok(o.see(1).live.over, 'the players still see the table');
+  o.say(1, { k: 'leave' }); assert.ok(o.R.g.end); assert.equal(o.room.alone(), true); o.say(0, { k: 'lobby' }); assert.equal(o.room.about().going, false); assert.equal(o.room.canWatch(), true);
+});
+test('taking back the move that ended a game puts the table back on the list', () => {
+  const o = table(['Ana', 'Bob']); o.R.list = true; o.act(0, { t: 'life', seat: 1, d: -99 }); assert.equal(o.room.about(), null); o.say(0, { k: 'undo' }); assert.ok(!o.R.g.end); assert.ok(o.room.about().going);
 });

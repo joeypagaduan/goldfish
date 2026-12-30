@@ -46,7 +46,7 @@ export function tablesTab() {
 /** The tables going on, wherever the page shows them: the list, a line about them, or how many there are. */
 export function showTables() {
   const l = P.seenTables(), open_ = l.filter(x => !x.going), names = x => x.seats.slice(1).filter(y => !y.bot).map(y => String(y.name)).concat(((n) => (n ? [n === 1 ? 'a computer opponent' : n + ' computer opponents'] : []))(x.seats.filter(y => y.bot).length)), one = x => '<li>' + avatar(x.host, x.photo, 'lg') + '<div><b>' + esc(x.host) + '\u2019s table</b><span>' + esc((FORMATS[x.fmt] || { name: 'Game' }).name) + ' \u00b7 ' + (x.going ? (+x.turn ? 'turn ' + +x.turn : 'just started') + ' \u00b7 ' + x.seats.length + (x.seats.length === 1 ? ' player' : ' players') : x.seats.length + ' of ' + +x.max + ' seats taken') + (+x.fans ? ' \u00b7 ' + +x.fans + ' watching' : '') + '</span><small>' + (names(x).length ? 'With ' + esc(names(x).join(', ')) : x.going ? 'Playing alone' : 'Nobody else yet') + '</small></div>' +
-    (x.v !== APP_VERSION ? '<span class="soft">Different version. Refresh the page.</span>' : (x.going || x.seats.length >= +x.max ? '' : '<button class="go" data-do="take" data-code="' + esc(x.code) + '">Join</button>') + (x.lock ? '<span class="soft">No spectators</span>' : '<button data-do="watch" data-code="' + esc(x.code) + '">Watch</button>')) + '</li>';
+    (x.v !== APP_VERSION ? '<span class="soft">This table has a newer version of Goldfish. Refresh the page to join.</span>' : (x.going || x.seats.length >= +x.max ? '' : '<button class="go" data-do="take" data-code="' + esc(x.code) + '">Join</button>') + (x.lock ? '<span class="soft">No spectators</span>' : '<button data-do="watch" data-code="' + esc(x.code) + '">Watch</button>')) + '</li>';
   document.querySelectorAll('[data-live]').forEach(e => {
     const k = e.dataset.live, t = k === 'count' ? (L && L.info ? L.info.seats.length + '/' + L.info.max + (chatNew() ? ' \u2022' : '') : !L && l.length ? String(l.length) : '') : k === 'line' && L ? '' : k === 'line' ? (l.length ? '<p class="nowon"><span>' + esc(open_.length ? open_[0].host + (open_.length > 1 ? ' and ' + (open_.length - 1) + ' more have' : ' has') + ' a table with room for you.' : l[0].host + (l.length > 1 ? ' and ' + (l.length - 1) + ' more are' : ' is') + ' playing right now.') + '</span><button data-do="tables">' + (open_.length ? 'See tables' : 'See games') + '</button></p>' : '') : l.length ? '<ul class="tables">' + l.map(one).join('') + '</ul>' : '<div class="box"><p class="soft">' + (cloud() ? 'Nobody has a table open. Open one, and others will see it here.' : 'Can\u2019t reach the list of tables right now. An invite link still works.') + '</p></div>';
     if (e._was !== t) { e._was = t; e.innerHTML = t; }
@@ -74,6 +74,9 @@ async function forget() { const m = mine(); keep(null); if (m && m.host) await s
 export async function back() { const m = mine(); if (!m) return; if (!m.host) return join(m.code, m.token); const R = await getKv('room').catch(() => null); if (!R || R.code !== m.code) { keep(null); toast('That table is gone.'); return home('tables'); } host(R); }
 
 /* ---------- connecting ---------- */
+/** Hosting alone with nobody touching the page for a while: the list leaves your table out until you're back. */
+let touched = 0, dozed = false; const NAP = 15 * 60000, dozing = () => dozed = !!L && !!L.room && L.room.alone() && Date.now() - touched > NAP;
+['pointerdown', 'pointermove', 'keydown'].forEach(k => addEventListener(k, () => { touched = Date.now(); if (dozed) { dozed = false; P.changed(); } }, { passive: true }));
 function host(R) {
   // news: the host's own updates, in order. Browsers don't always run timers in the order they were set
   const wires = new Map(), news = []; let t = 0; keep({ code: R.code, host: true }); history.replaceState(null, '', location.pathname);
@@ -90,13 +93,13 @@ function host(R) {
     gone: w => { if (w.token && wires.get(w.token) === w) { wires.delete(w.token); room.left(w.token); } },
   });
   L.end = async close => { room.rest(); clearTimeout(t); P.announce(null); if (close) { room.close('The host closed the table.'); await new Promise(ok => setTimeout(ok, 250)); } else await save(true); net.stop(); };
-  waitScreen('Opening your table\u2026'); room.join('host', R.seats[0].name, who()); P.announce(room.about); lastDeck();
+  waitScreen('Opening your table\u2026'); room.join('host', R.seats[0].name, who()); touched = Date.now(); P.announce(() => (L && L.room === room && !dozing() ? room.about() : null)); lastDeck();
 }
 /** watch: to look on, without a seat. */
 function join(code, token, watch) {
   if (!watch) keep({ code: code, token: token }); history.replaceState(null, '', location.pathname);
   const net = dial(code, { up: w => { status('up'); w.send(Object.assign({ k: 'hi', token: token, name: myName(), v: APP_VERSION, watch: !!me.watch }, who())); voiceBack(); }, down: why => status(why), heard: heard });
-  const me = L = { code: code, token: token, watch: !!watch, defs: {}, state: 'opening', send: m => net.send(m) || (toast('Not connected right now. Trying again\u2026'), false), end: async () => { if (L === me) L = null; net.stop(); } }; voiceAt(m => net.send(m)); chatAt(m => me.send(m)); waitScreen('Looking for the table\u2026');
+  const me = L = { code: code, token: token, watch: !!watch, defs: {}, state: 'opening', send: m => net.send(m) || (toast('Not connected right now. Trying again\u2026'), false), end: async () => { if (L === me) L = null; net.stop(); }, hush: () => { me.state = 'up'; me.send = () => false; net.stop(); } }; voiceAt(m => net.send(m)); chatAt(m => me.send(m)); waitScreen('Looking for the table\u2026');
 }
 /** Someone sat down or left while you were on another tab. */
 function come(was, now) { const names = l => l.seats.filter(x => !x.bot).map(x => x.name), a = names(was), b = names(now), new_ = b.filter(x => !a.includes(x)), gone = a.filter(x => !b.includes(x)); if (new_.length) toast(new_.join(' and ') + ' joined your table', 'Go to table', toTable); else if (gone.length) toast(gone.join(' and ') + ' left your table', 'Go to table', toTable); }
@@ -113,8 +116,12 @@ function heard(m) {
     if (L.G && L.game === m.game && $('.table')) return receive(m); L.game = m.game; const toks = []; if (m.live.me >= 0) toks[m.live.me] = L.toks || []; closeModal(); if ($('.table') && !L.G) { putAway(); if (!$('#coach')) toast('Your table is starting. Your practice game is saved.'); }
     L.G = { state: m.state, defs: L.defs, toks: toks, mats: m.mats, sleeves: m.sleeves || [], info: L.info, live: m.live, link: { send: m2 => !!L && L.send(m2), leave: leave } }; document.title = 'Goldfish'; openTable(L.G, () => leave('pause')); return;
   }
-  if (m.k === 'no') return toast(m.text); if (m.k === 'bye') { const code = L.code, L_in = !!L.info; if (!m.stay && !L.watch) keep(null); stop().then(async () => { await home('tables'); modal('<h2>' + (L_in ? 'You left the table' : 'Couldn\u2019t join') + '</h2><p>' + esc(m.text) + (m.watch ? ' You can watch it instead.' : '') + '</p><div class="row">' + (m.watch ? '<button class="go" data-do="see">Watch</button><button data-do="close">No thanks</button>' : '<button class="go" data-do="close">OK</button>') + '</div>', { see: () => { closeModal(); watchAt(code); } }); }); }
+  if (m.k === 'no') return toast(m.text); if (m.k === 'bye' && decided()) return alone_(); if (m.k === 'bye') { const code = L.code, L_in = !!L.info; if (!m.stay && !L.watch) keep(null); stop().then(async () => { await home('tables'); modal('<h2>' + (m.over ? 'The game is over' : L_in ? 'You left the table' : 'Couldn\u2019t join') + '</h2><p>' + esc(m.text) + (m.watch ? ' You can watch it instead.' : '') + '</p><div class="row">' + (m.watch ? '<button class="go" data-do="see">Watch</button><button data-do="close">No thanks</button>' : '<button class="go" data-do="close">OK</button>') + '</div>', { see: () => { closeModal(); watchAt(code); } }); }); }
 }
+/** You played, and the game is decided: the table stays on your screen until you leave it. */
+const decided = () => !!L && !!L.G && !L.watch && !L.host && !!(L.G.live.over || L.G.state.end);
+/** The host has gone after the game ended. */
+function alone_() { keep(null); const G = L.G; L.hush(); voiceOff(); G.live = Object.assign({}, G.live, { gone: true, more: [], undo: false }); receive(null); bar(); toast('The host closed the table. You can keep looking around.'); }
 /** Away from the table. how: 'pause' to come back later, 'out' to give up, 'close' to end it for everyone, 'lobby' to choose decks again. won: who the host says has won. */
 async function leave(how, won) {
   if (!L) return home(); if (won != null) { L.send({ k: 'won', seat: won }); await new Promise(ok => setTimeout(ok, 60)); } if (how === 'lobby') return L.send({ k: 'lobby' }); if (how === 'out') { L.send({ k: 'leave' }); if (!L.watch) keep(null); await new Promise(ok => setTimeout(ok, 250)); } if (how === 'close') { await stop(true); await forget(); } else await stop(); home('tables');
@@ -125,7 +132,7 @@ addEventListener('beforeunload', e => { if (L && L.host && L.info && L.info.seat
 /* ---------- saying how the connection is ---------- */
 function status(s) { if (!L) return; L.state = s; if (s === 'up') L.met = true; bar(); const w = $('#wait'); if (w) w.textContent = says() || w.textContent; }
 const says = () => ({ nohost: 'Waiting for the host. Their table isn\u2019t open right now, or your connection can\u2019t reach it. Still trying\u2026', offline: L.host ? 'Can\u2019t reach the service that lets friends find your table. Trying again\u2026' : 'Can\u2019t connect. Check your internet. Trying again\u2026', taken: 'Reopening your table. This can take a minute\u2026' }[L.state] || '');
-function bar() { let b = $('#net'); const t = L && L.met && L.state !== 'up' ? says() : L && L.host && L.info && L.state !== 'up' ? says() : ''; if (!t) { if (b) b.remove(); return; } if (!b) { b = document.createElement('div'); b.id = 'net'; b.setAttribute('role', 'status'); document.body.append(b); } b.textContent = t; }
+function bar() { let b = $('#net'); const t = decided() ? '' : L && L.met && L.state !== 'up' ? says() : L && L.host && L.info && L.state !== 'up' ? says() : ''; if (!t) { if (b) b.remove(); return; } if (!b) { b = document.createElement('div'); b.id = 'net'; b.setAttribute('role', 'status'); document.body.append(b); } b.textContent = t; }
 
 /* ---------- the lobby ---------- */
 function waitScreen(t) { setScene('home'); L.wait = t; putAway(); show('tables'); }

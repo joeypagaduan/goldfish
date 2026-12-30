@@ -3,7 +3,7 @@
 import { $, esc, toast, modal, closeModal, avatar } from './ui.js';
 import { cloud, learned } from './account.js';
 import { getKv, setKv } from './decks.js';
-import { APP_VERSION } from './config.js';
+import { APP_VERSION, FIREBASE } from './config.js';
 
 /* ---------- your name and photo ---------- */
 export const myName = () => localStorage.getItem('gf_name') || '', myPhoto = () => localStorage.getItem('gf_photo') || '';
@@ -45,20 +45,28 @@ export const editMe = why => new Promise(ok => {
 
 /* ---------- tables that are going on ---------- */
 const BEAT = 45000, STALE = 150000;
-let about = null, beat = 0, soon = 0, last = '', line = Promise.resolve(), skew = null, tables = [];
+let about = null, beat = 0, soon = 0, last = '', pass = '', line = Promise.resolve(), skew = null, tables = [];
 /** While you host: get() says what others may know about your table, or null to keep it to yourselves. Without get, the table is gone. */
 export function announce(get) { about = get || null; clearInterval(beat); clearTimeout(soon); if (get) beat = setInterval(() => put(true), BEAT); return put(); }
 export function changed() { clearTimeout(soon); soon = setTimeout(put, 900); }
 const put = again => line = line.then(async () => {
   const c = cloud(), x = about && about(); if (!c || !c.prof) return; const text = x ? JSON.stringify(x) : ''; if (text === last && !(again === true && x)) return; const at = c.S.doc(c.db, 'tables', c.uid);
-  if (x) await c.S.setDoc(at, { code: x.code, host: c.prof.name, photo: myPhoto(), v: APP_VERSION, at: c.S.serverTimestamp(), json: text }); else await c.S.deleteDoc(at); last = text;
-}).catch(() => { last = '?'; }); // the next beat tries again
+  if (x) { pass = await c.pass(); await c.S.setDoc(at, { code: x.code, host: c.prof.name, photo: myPhoto(), v: APP_VERSION, at: c.S.serverTimestamp(), json: text }); } else await c.S.deleteDoc(at); last = text;
+}).catch(() => { last = '?'; if (!about) { clearTimeout(soon); soon = setTimeout(put, 5000); } }); // while it's open, the next beat tries again
+/** Closing the page takes your table off the list right away. The page is going, so this can't wait for the database's own code. */
+addEventListener('pagehide', () => {
+  const c = cloud(); if (!c || !about || !last || !pass) return; last = '?';
+  fetch((localStorage.getItem('gf_emulator') ? 'http://127.0.0.1:8181' : 'https://firestore.googleapis.com') + '/v1/projects/' + FIREBASE.projectId + '/databases/(default)/documents/tables/' + c.uid, { method: 'DELETE', headers: { Authorization: 'Bearer ' + pass }, keepalive: true }).catch(() => {});
+});
+addEventListener('pageshow', e => { if (e.persisted && about) put(true); });
+/** Whether version a came before version b. */
+export const older = (a, b) => { const n = v => String(v).split('.').map(Number), x = n(a), y = n(b); for (let k = 0; k < 3; k++) if ((x[k] || 0) !== (y[k] || 0)) return (x[k] || 0) < (y[k] || 0); return false; };
 /** How far this computer's clock is off, so a table isn't taken for an old one. */
 export async function clock() { if (skew != null) return skew; try { const r = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }), d = Date.parse(r.headers.get('date')); skew = d ? d + 1000 * (+r.headers.get('age') || 0) - Date.now() : 0; } catch (e) { return 0; } return Math.abs(skew) < 20000 ? (skew = 0) : skew; }
-/** Everyone else's tables, open ones first. */
+/** Everyone else's tables, open ones first. One left open in an older version is out: nobody can sit down there. */
 export async function findTables() {
   const c = cloud(); if (!c) return tables = []; const now = Date.now() + await clock(), l = await c.S.getDocs(c.S.query(c.S.collection(c.db, 'tables'), c.S.orderBy('at', 'desc'), c.S.limit(40)));
-  tables = l.docs.filter(d => d.id !== c.uid).map(d => { const x = d.data(); try { return x.at && now - x.at.toMillis() < STALE ? Object.assign(JSON.parse(x.json), { code: String(x.code), host: String(x.host), photo: x.photo, v: x.v }) : null; } catch (e) { return null; } }).filter(x => x && Array.isArray(x.seats) && /^[a-z0-9]{8}$/.test(x.code));
+  tables = l.docs.filter(d => d.id !== c.uid).map(d => { const x = d.data(); try { return x.at && now - x.at.toMillis() < STALE ? Object.assign(JSON.parse(x.json), { code: String(x.code), host: String(x.host), photo: x.photo, v: x.v }) : null; } catch (e) { return null; } }).filter(x => x && !older(x.v, APP_VERSION) && Array.isArray(x.seats) && /^[a-z0-9]{8}$/.test(x.code));
   return tables = tables.filter(x => !x.going).concat(tables.filter(x => x.going));
 }
 export const seenTables = () => tables;

@@ -10,7 +10,7 @@ let app = null, A = null, S = null, auth = null, db = null, prof = null, kept = 
 /** Who's signed in: { uid, name, email }, or null. */
 export let me = null;
 /** The online side, for other files: the database, who you are, and what's stored about you. Null when there's no reaching it. */
-export const cloud = () => (me && db && S ? { S: S, db: db, uid: me.uid, prof: prof } : null);
+export const cloud = () => (me && db && S ? { S: S, db: db, uid: me.uid, prof: prof, pass: () => auth.currentUser.getIdToken() } : null);
 /** Your username or photo is known: from online, or because you just changed it. */
 export function learned(x) { Object.assign(prof || {}, x); if (x.name) localStorage.setItem('gf_name', x.name); if (x.photo !== undefined) { if (x.photo) localStorage.setItem('gf_photo', x.photo); else localStorage.removeItem('gf_photo'); } }
 
