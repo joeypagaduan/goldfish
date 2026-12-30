@@ -30,7 +30,7 @@ function rename() { const c = c_(); if (c) pairs.forEach(x => { if (x.names[c.ui
 let looked = 0, timer = 0;
 /** Looks who's online: every half minute where it's shown, otherwise hardly ever. */
 export function lookForPeople(now) {
-  clearTimeout(timer); timer = setTimeout(() => lookForPeople(), 5000); showPeople(); const c = cloud(); if (off || document.hidden || !c || !document.querySelector('.home nav')) return; const shown = document.querySelector('[data-people=all], [data-people=few], [data-people=pals]');
+  clearTimeout(timer); timer = setTimeout(() => lookForPeople(), 5000); showPeople(); const c = cloud(); if (off || document.hidden || !c || !document.querySelector('.home nav')) return; const shown = document.querySelector('[data-people=all], [data-people=few], [data-people=pals], [data-people=invite]');
   if (!now && Date.now() - looked < (!shown ? 300000 : online ? 30000 : 5000)) return; looked = Date.now();
   clock().then(d => c.S.getDocs(c.S.query(c.S.collection(c.db, 'online'), c.S.where('at', '>', c.S.Timestamp.fromMillis(Date.now() + d - STALE)), c.S.orderBy('at', 'desc'), c.S.limit(MOST)))).then(l => { online = l.docs.filter(d => d.id !== c.uid).map(d => ({ uid: d.id, name: String(d.data().name), photo: d.data().photo, doing: d.data().doing })).sort((a, b) => a.name.localeCompare(b.name)); showPeople(); }, () => {});
 }
@@ -107,6 +107,10 @@ const VIEW = {
   pals: () => { const l = list(isPal), q = list(asksMe).length; return (q ? soft(q === 1 ? '1 friend request is waiting.' : q + ' friend requests are waiting.') : '') + (l.length ? ul(l.sort((x, y) => isNew(y) - isNew(x)).slice(0, 4).map(x => li(nameOf(x), here(them(x)), dot(here(them(x))) + does(here(them(x))), write(x)))) : q ? '' : soft('Add people you play with, and write to each other.')) + b('friends', '', 'Open Friends'); },
   mine: () => { const q = list(asksMe), l = list(isPal), w = list(asked); return (q.length ? '<h3>Requests</h3>' + ul(q.map(x => li(nameOf(x), here(them(x)), 'Wants to be your friend', b('palyes', x.id, 'Accept', 'go') + b('palno', x.id, 'Decline')))) : '') + (q.length ? '<h3>Friends</h3>' : '') + (l.length ? ul(l.map(x => li(nameOf(x), here(them(x)), dot(here(them(x))) + does(here(them(x))), write(x) + b('palend', x.id, 'Remove', 'plain')))) : '<div class="box">' + soft('No friends here yet. Add someone who\u2019s online, or type their username.') + '</div>') + (w.length ? '<h3>Waiting for an answer</h3>' + ul(w.map(x => li(nameOf(x), here(them(x)), 'Request sent', x.status === 'ask' ? b('palback', x.id, 'Cancel', 'plain') : ''))) : ''); },
 };
+/** Lists of people that other files draw. */
+export const views = VIEW;
+/** Everyone else who's online, friends first. known: null while nobody has looked yet. */
+export const others = known => (online === null ? (known ? null : []) : online.map(p => Object.assign({ pal: [...pairs.values()].some(x => isPal(x) && them(x) === p.uid) }, p)).sort((a, b) => b.pal - a.pal || a.name.localeCompare(b.name)));
 /** Brings every list of people on the page up to date. */
 export function showPeople() { document.querySelectorAll('[data-people]').forEach(e => { const t = VIEW[e.dataset.people](); if (e._was !== t) { const had = document.activeElement && e.contains(document.activeElement) && document.activeElement.dataset; e._was = t; e.innerHTML = t; if (had) { const n = [...e.querySelectorAll('button')].find(z => z.dataset.do === had.do && z.dataset.u === had.u); if (n) n.focus(); } } }); }
 export function friendsTab() {

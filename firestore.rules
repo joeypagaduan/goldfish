@@ -63,6 +63,20 @@ service cloud.firestore {
       allow create, update: if me(uid) && shape(request.resource.data);
       allow delete: if me(uid);
     }
+    // invites/{to}_{from}: the last invite to a table from one person to another. Only those two see it. The one who's asked says yes or no, and a no stands for that table. Sending another takes half a minute, whoever deletes what.
+    match /invites/{pair} {
+      function mine(d) { return person() && (d.to == request.auth.uid || d.from == request.auth.uid); } // apart, since a search by one doesn't know the other
+      function fine(d) {
+        return d.keys().hasOnly(['to', 'from', 'name', 'photo', 'code', 'fmt', 'status', 'at']) && d.to is string && d.from == request.auth.uid && d.to != d.from && pair == d.to + '_' + d.from
+          && d.name == nameOf(d.from) && d.name != '' && photo(d.photo) && d.code is string && d.code.matches('^[a-z0-9]{8}$') && d.fmt is string && d.fmt.size() <= 20 && d.status == 'ask' && d.at == request.time && exists(/databases/$(database)/documents/online/$(d.to));
+      }
+      function again() { return resource.data.from == request.auth.uid && resource.data.at < request.time - duration.value(30, 's') && !(resource.data.status == 'no' && resource.data.code == request.resource.data.code) && fine(request.resource.data); }
+      function settled() { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && resource.data.status == 'ask' && ((resource.data.to == request.auth.uid && request.resource.data.status in ['yes', 'no']) || (resource.data.from == request.auth.uid && request.resource.data.status == 'off')); }
+      allow get, list: if mine(resource.data);
+      allow create: if person() && fine(request.resource.data);
+      allow update: if person() && (again() || settled());
+      allow delete: if mine(resource.data) && (nameOf(request.auth.uid) == '' || resource.data.at < request.time - duration.value(30, 'm'));
+    }
     // friends/{uid}_{uid}: two people, from the first request on. status: ask, yes, or no. Only the one who was asked can answer. A no stays, so they can't be asked over and over.
     match /friends/{pair} {
       function part(d) { return person() && request.auth.uid in d.who; }

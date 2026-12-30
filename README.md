@@ -95,6 +95,7 @@ GitHub's actions are pinned to exact versions in `.github/workflows`. A host sti
 
 ## Accounts
 People sign in with Google (Firebase Authentication), and their decks and settings are kept in Firestore under their own account. `firestore.rules` lets each person read and write only their own; whoever owns the Firebase project can see everything in its console. Games in progress stay in the browser. The values in `js/config.js` identify the project and aren't secret.
+- Invites to a table are in `invites/{to}_{from}`: the last one from one person to another, which only those two can read. The one who's asked answers it. Sending another takes half a minute, and a no stands for that table.
 
 Firestore: `users/{uid}` (Archidekt username, settings, which decks were added), `own/` (decks they added) and `archidekt/` (copies of their Archidekt decks, plus `index`).
 

@@ -104,6 +104,7 @@ const FEATURES = [
     ['Chat and reactions', 'Type to everyone at the table, or send a quick reaction. Press Enter to start typing.'],
     ['Friends and messages', 'See who\u2019s online, send a friend request, and write to each other once it\u2019s accepted.'],
     ['Usernames and photos', 'Pick the name other players see, and add a photo if you like.'],
+    ['Invite who\u2019s online', 'Open a table, then click Invite next to anyone who\u2019s online. They get a card to join or decline, wherever they are in Goldfish.'],
     ['Watch a game', 'See the games other people are playing, and look on from any side of the table. You can talk and chat with them. Players choose whether spectators may come in, and whether they see a hand.'],
     ['Eliminated, not gone', 'When someone is out, they stay at the table to watch, chat and talk. Their side shrinks, and everyone still playing gets the space.'],
     ['Your stats', 'Every finished game with friends is kept: wins and losses by deck, how long games take, and which commanders beat you.'],
