@@ -71,10 +71,12 @@ export function effects(text) {
     if ((m = t.match(/^return (?:up to one |another )?target (.*?) to its owner.s hand/))) { if (/card|spell/.test(m[1])) return; const o = on(m[1]); if (o) add('bounce', { on: o }); return; }
     if ((m = t.match(new RegExp('deals? ' + N + ' damage to (any target|(?:up to one |another )?target .*?)(?: and .*)?$')))) { if (m[2] === 'any target') return add('dmg', { n: num(m[1]), on: { any: ['creature'], not: [] }, face: true }); if (/target (player|opponent)/.test(m[2])) return add('drain', { n: num(m[1]), one: true, dmg: true }); const o = on(m[2].replace(/^.*?target /, '')); if (o) add('dmg', { n: num(m[1]), on: o }); return; }
     if ((m = t.match(/^(?:up to one )?target (creature[^.]*?) gets -(\d+|x)\/-(\d+|x) until/))) { const o = on(m[1]); if (o) add('shrink', { n: num(m[3]), on: o }); return; }
-    if (/^each (opponent|player|other player) sacrifices (a|an|one) (nontoken )?creature/.test(t)) return add('edict', {}); if (/^target (opponent|player) sacrifices (a|an) (creature|creature or planeswalker|attacking creature)/.test(t)) return add('edict', { one: true });
+    if ((m = t.match(new RegExp('^(each (?:opponent|player|other player)|target (?:opponent|player)) sacrifices ' + N + ' ([a-z ,-]+?)(?: of their choice)?(?: with .*)?$')))) { const what = m[3].replace(/ they control$/, '').replace(/s$/, '').replace(/s or /, ' or '); if (reading(what)) add('edict', Object.assign({ n: num(m[2]) }, what === 'creature' ? {} : { what }, /^target/.test(m[1]) ? { one: true } : m[1] === 'each player' ? { all: true } : {})); return; }
     if ((m = t.match(new RegExp('^(each (?:opponent|other player)|target (?:opponent|player)) discards ' + N + ' cards?')))) return add('discard', { n: num(m[2]), one: /^target/.test(m[1]) });
     // the player's own things; one sentence can hold several
     if ((m = t.match(new RegExp('(?:each opponent loses|deals) ' + N + ' (?:life|damage to each opponent)')))) add('drain', { n: num(m[1]), dmg: /damage/.test(m[0]) });
+    if (/^(?:.*(?:,|and|then) )?you become the monarch$/.test(t)) add('title', { what: 'crown' }); if (/^the ring tempts you$/.test(t)) add('tempt', {}); if ((m = t.match(/^each opponent gets (a|\w+) (poison|rad) counters?$/))) add('mark', { name: m[2] === 'rad' ? 'Rad' : 'Poison', n: num(m[1]) });
+    if ((m = t.match(/gain life equal to the (damage dealt|life lost) this way/)) && out.length) add('gain', { n: 0, way: m[1] === 'life lost' ? 'lost' : 'dmg' });
     if ((m = t.match(new RegExp('(?:^|,? and |then |, )(?:you )?gain ' + N + ' life')))) add('gain', { n: num(m[1]) });
     if ((m = t.match(new RegExp('(?:^|and |then |, )you lose ' + N + ' life')))) add('gain', { n: m[1] === 'x' ? 'x' : -num(m[1]), minus: m[1] === 'x' });
     if ((m = t.match(new RegExp('(?:^|,? and |then |, )(?:you |target player |each player )?(?:may )?draws? ' + N + ' (?:additional )?cards?')))) add('draw', { n: num(m[1]) });
@@ -104,6 +106,7 @@ export function read(def, back) {
   r.cmc = def.faces && back ? 0 : def.cmc || 0; r.x = /\{X\}/.test(r.cost); r.creature = /Creature/.test(type); r.spellType = /Instant|Sorcery/.test(type);
   // mana
   const makes = mtext.split('\n').map(l => l.replace(/^\(|\)$/g, '').match(/^((?:\{[^}]*\},? ?)*\{t\}[^:]*): add (.*?)(?:\.|$)/)).filter(Boolean);
+  const free = makes.filter(m => !/sacrifice/.test(m[1])); if (free.length) makes.splice(0, makes.length, ...free); // what it makes without giving itself up
   if (makes.length) {
     const set = new Set(); let n = 1, sac = true;
     makes.forEach(([, c, w]) => { const syms = w.match(/\{[wubrgc]\}/g) || [], pay = (c.match(/\{(\d|[wubrg])\}/g) || []).length; if (/any (one )?color|any type|any combination|commander/.test(w)) 'WUBRG'.split('').forEach(z => set.add(z)); syms.forEach(z => set.add(z[1].toUpperCase())); const k = / or |any/.test(w) ? (/^two/.test(w) ? 2 : 1) : /^x|for each|equal/.test(w) ? 1 : syms.length || 1; if (!pay) n = Math.max(n, k); if (!/sacrifice/.test(c)) sac = false; });

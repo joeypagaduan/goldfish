@@ -96,7 +96,7 @@ function tally(t, it) {
 }
 /** Who a sentence is about, and the rest of it. */
 function who(t, that) {
-  let m; if ((m = t.match(/^@(\d+)'s controller (.*)$/))) return [{ ctl: +m[1] }, m[2]]; if ((m = t.match(/^@(\d+) (draws?|gains? \d|loses? \d|mills?|discards?|sacrifices?|creates?)\b/))) return [{ slot: +m[1] }, t.slice(t.indexOf(' ') + 1)];
+  let m; if ((m = t.match(/^@(\d+)'s controller (.*)$/))) return [{ ctl: +m[1] }, m[2]]; if ((m = t.match(/^@(\d+) (draws?|gains? \d|loses? \d|mills?|discards?|sacrifices?|creates?|becomes? the monarch|takes? the initiative|gets? (?:an?|\d+) (?:poison|rad|experience|energy) counters?)\b/))) return [{ slot: +m[1] }, t.slice(t.indexOf(' ') + 1)];
   if ((m = t.match(/^that player (.*)$/)) && that != null) return [{ seat: that }, m[1]]; if ((m = t.replace(/^each other player /, 'each opponent ').match(/^(each opponent|each player|you) (.*)$/))) return [m[1] === 'you' ? {} : m[1] === 'each player' ? { all: true } : { foes: true }, m[2]]; return [{}, t];
 }
 const LEND = /^(unblockable|flying|trample|deathtouch|lifelink|haste|vigilance|first strike|double strike|indestructible|hexproof|reach|menace|shroud)$/;
@@ -139,9 +139,11 @@ function does(t, o) {
   if (is('add ((?:\\{[wubrgc]\\}[, and]*)+)')) return [{ k: 'mana', list: m[1].replace(/[^wubrgc]|and/g, '').toUpperCase() }]; if (is('search your library for .+')) { const f = hunt(t); return f && [f]; } if (is("exile (?:all opponents'|each opponent's) graveyards?")) return [{ k: 'purge' }];
   // what players do
   const [w, v] = who(t, o.that), me = !Object.keys(w).length; t = v;
+  if (t === 'the ring tempts you') return [{ k: 'tempt' }]; if (!w.all && !w.foes && (is('becomes? the monarch') || is('takes? the initiative'))) return [{ k: 'title', what: /monarch/.test(t) ? 'crown' : 'lead', who: w }];
+  if (is('gets? ((?:\\{e\\})+)')) return [{ k: 'mark', name: 'Energy', n: m[1].length / 3, who: w }]; if (is('gets? ' + Q + ' (poison|rad|experience|energy) counters?')) return [{ k: 'mark', name: m[2][0].toUpperCase() + m[2].slice(1), n: n(m[1]), who: w }];
   if (is('discards? (?:your|their) hands?')) return [{ k: 'dump', who: w }];
   if (is('draws? ' + Q + ' (?:additional )?cards?')) return [{ k: 'draw', n: n(m[1]), who: w }]; if (is('gains? (\\d+) life')) return [{ k: 'gain', n: +m[1], who: w }]; if (is('loses? (\\d+) life')) return [{ k: 'drain', n: +m[1], who: w }]; if (is('mills? ' + Q + ' cards?')) return [{ k: 'mill', n: n(m[1]), who: w }];
-  if (!me && !w.all && is('discards? ' + Q + ' cards?')) return [{ k: 'discard', n: n(m[1]), who: w }]; if (!me && !w.all && is('sacrifices? (?:a|1) creature(?: or planeswalker)?(?: of their choice)?')) return [{ k: 'edict', who: w }]; if (!me && !w.all && is('sacrifices? ' + Q + ' permanents?(?: of their choice)?')) return [{ k: 'edict', any: true, n: n(m[1]), who: w }];
+  if (!me && !w.all && is('discards? ' + Q + ' cards?')) return [{ k: 'discard', n: n(m[1]), who: w }]; if (is('sacrifices? ' + Q + ' ([a-z ,-]+?)(?: of (?:their|your) choice)?') && !/\bother\b|\b(unless|and|then|with|instead)\b/.test(m[2])) { const what = m[2].replace(/ (?:they|you) control$/, '').replace(/s\b(?! )|s(?= or )/g, '').replace(/\bnon-/g, 'non'); if (reading(what)) return [Object.assign({ k: 'edict', n: n(m[1]), who: w }, what === 'creature' ? {} : { what })]; }
   if (!w.all && !w.foes && !/\bcop(y|ies)\b/.test(t) && is('creates? ' + Q + ' (tapped )?((?:and )?attacking )?([^@]+?) tokens?( with [^@]*?)?' + FATE) && !/ tokens? /.test(m[4] + ' ')) { const def = o.token && o.token(m[4] + (m[5] || '')), atk = /attacking/.test(t); return def ? [Object.assign({ k: 'token', n: n(m[1]), tapped: !!m[2] || atk, def: def, who: w }, atk ? { atk: true } : {})] : null; }
   if (is('create ([a-z\' ,-]+), a legendary (.+?) token( with [^@]*)?')) { const def = o.token && o.token('legendary ' + m[2] + (m[3] || ''), m[1]); return def ? [{ k: 'token', n: 1, def, who: {} }] : null; }
   return null;
@@ -170,6 +172,8 @@ export function parse(text, x, o) {
     const both = c.match(/^you and (@\d+|each opponent) each (.+)$/); if (both) c = 'you ' + both[2] + ' and ' + both[1] + ' ' + both[2].replace(/^(\w+)/, '$1s');
     const go = marches(c, o && o.that); if (go) return fx.push(go);
     if (/^(if|otherwise|when|whenever|unless|at|until|for each|you may|as long as|the next time)\b/.test(c)) return left.push(whole);
+    // life for what an earlier part of the same card did
+    const way = c.match(/^(?:you )?gains? (?:x )?life(?:, where x is| equal to) the (?:total )?(?:amount of )?(damage dealt|life lost) this way$/); if (way) { if (!fx.some(f => /^(drain|dmg|wipe)$/.test(f.k))) return left.push(whole); return fx.push({ k: 'gain', n: 0, way: way[1] === 'life lost' ? 'lost' : 'dmg', who: {} }); }
     // numbers worked out from the board
     let count = null; c = c.replace(/\b(draws?) (?:a|1) cards? for each (.+)$/, '$1 x cards, where x is the number of $2').replace(/\b(gains?|loses?) 1 life for each (.+)$/, '$1 x life, where x is the number of $2').replace(/^(creates?) (?:a|1) ([^,]*?\btoken\b[^,]*?) for each ([^,]+)$/, '$1 x $2, where x is the number of $3').replace(/\b(draws?) cards equal to (.+)$/, '$1 x cards, where x is $2').replace(/\b(gains?|loses?) life equal to (.+)$/, '$1 x life, where x is $2').replace(/\bdeals damage equal to (.+?) to (@\d+|each .+)$/, 'deals x damage to $2, where x is $1');
     const w = x == null || / where x is /.test(c) ? c.match(/^(.*?),? where (?:x|\d+) is (.+)$/) : null; if (w) { count = tally(w[2], it); if (!count) return left.push(whole); c = w[1].replace(/\bx\b/g, LATER); }
@@ -187,6 +191,7 @@ export function aimed(s, p, r, picks, shares) {
   const out = [], seatOf = w => (/^p\d/.test(w) ? +w.slice(1) : s.cards[w] ? s.cards[w].c : null);
   r.fx.forEach(f0 => {
     const f = Object.assign({}, f0), at = f.at, w = f.who; delete f.at; delete f.who; const cp = f.count && f.count.power != null ? (picks[f.count.power] || [])[0] : null; if (f.count && f.count.power != null) { if (!cp) return; f.count = Object.assign({}, f.count, { of: cp }); }
+    if (f.bulk != null) { f.ids = (picks[f.bulk] || []).slice(); delete f.bulk; } // every card chosen, in one step
     if (f.pl != null) { const q = (picks[f.pl] || [])[0]; delete f.pl; if (!q || !/^p\d/.test(q)) return; f.to = +q.slice(1); }
     if (at != null) return (picks[at] || []).forEach((q, j) => { const g = Object.assign({}, f), pl = /^p\d/.test(q); if (g.split) { g.n = shares ? shares[j] : 0; delete g.split; } if (pl) { if (g.k !== 'dmg') return; g.k = 'drain'; g.dmg = true; g.to = +q.slice(1); } else g.tgt = q; out.push(g); });
     if (!w || w.foes) return out.push(f); if (w.seat != null) return out.push(Object.assign(f, { to: w.seat })); if (w.all) return s.seats.forEach((x, k) => { if (!x.lost) out.push(Object.assign({}, f, { to: k })); });

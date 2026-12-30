@@ -30,7 +30,7 @@ export function fly(i, el, from, to, o) {
   const box = document.createElement('div'), inner = document.createElement('div'), c = el.cloneNode(true), W = Math.max(to.w, from.w), end = to.w / W; // drawn at its largest, so it stays sharp
   c.removeAttribute('data-i'); c.className = 'card' + (el.classList.contains('down') ? ' down peek' : ''); c.style.cssText = ''; inner.className = 'spin'; box.className = 'flybox';
   box.style.cssText = '--w:' + W + 'px;left:' + (to.x - W / 2) + 'px;top:' + (to.y - W * .697) + 'px'; inner.append(c);
-  if (o.turn) inner.insertAdjacentHTML('beforeend', '<div class="card back flipside"></div>'); box.append(inner); layer().append(box);
+  if (o.slv != null) box.style.setProperty('--slv', 'var(--slv' + o.slv + ')'); if (o.turn) inner.insertAdjacentHTML('beforeend', '<div class="card back flipside"></div>'); box.append(inner); layer().append(box);
   const dx = from.x - to.x, dy = from.y - to.y, k = from.w / W, dist = Math.hypot(dx, dy), ms = o.ms || Math.min(520, 300 + dist * .22), t = { duration: ms, delay: o.delay || 0, easing: GLIDE, fill: 'both' };
   if (o.turn) inner.animate([{ transform: 'rotateY(180deg)' }, { transform: 'rotateY(0deg)' }], Object.assign({}, t, { easing: 'cubic-bezier(.4, 0, .2, 1)' }));
   if (real) { land(i); flying.set(i, { box: box, el: el }); el.style.opacity = '0'; }

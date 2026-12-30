@@ -9,7 +9,7 @@ export function connect(table, arrows) { T = table; lines = arrows; now = null; 
 export const aiming = () => !!now;
 /** The card being cast, while its targets are being chosen. */
 export const source = () => (now && !now.free ? now.src : null); // a trigger's card may be gone already
-const seatEl = p => $('.life[data-seat="' + p + '"]') || $('[data-opp="' + p + '"] .head');
+const seatEl = p => $('.life[data-seat="' + p + '"]') || $('[data-opp="' + p + '"] .big') || $('[data-opp="' + p + '"] .head');
 export const endOf = w => (/^p\d/.test(w) ? seatEl(+w.slice(1)) : T.el(w));
 
 /**
@@ -22,8 +22,8 @@ export function pickTargets(o) {
 }
 const can = w => legal(T.state(), T.defs(), now.seat, now.src, now.slots[now.k], w, now.picks.flat());
 const every = () => { const s = T.state(); return s.seats.map((x, p) => 'p' + p).concat([...new Set(s.seats.flatMap(x => x.battlefield.concat(x.graveyard)))], s.stack).filter(w => can(w) !== 'no'); };
-/** With one spell on the stack, a counterspell doesn't need to ask. */
-function sole() { const s = now && now.slots[now.k]; if (s && s.kinds[0] === 'spell' && s.min === 1 && s.max === 1) { const l = every(); if (l.length === 1) { now.sure = l[0]; choose(l[0]); } } }
+/** With one spell on the stack, a counterspell doesn't need to ask; nor does "target opponent" in a shared deck game for two. */
+function sole() { const s = now && now.slots[now.k]; if (s && s.kinds[0] === 'spell' && s.min === 1 && s.max === 1) { const l = every(); if (l.length === 1) { now.sure = l[0]; choose(l[0]); } } else if (s && T.state().shared && s.foe && s.kinds.length === 1 && s.kinds[0] === 'player' && s.max === 1) { const l = every(); if (l.length === 1) choose(l[0]); } }
 /** A click on a card or player while aiming. */
 export function choose(w) {
   if (!now) return; const l = now.picks[now.k], slot = now.slots[now.k], ok = can(w); if (l.includes(w)) { l.splice(l.indexOf(w), 1); return show(); }

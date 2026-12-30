@@ -12,7 +12,7 @@ Playtest Magic decks from Archidekt in a browser. Made for a computer screen. Pl
 
 The app doesn't enforce Magic's rules. In combat it reads power, toughness and printed keywords (flying, trample and so on) and works out the damage, which you can change. When you cast a spell or use an ability, it asks for modes, X and targets, and does the effects whose wording it fully understands. Anything else it lists for you to do by hand.
 
-Your own cards go further: kicker, adventures and omens, squad, offspring, echo, encore, unearth, eternalize, chosen creature types, and library searches. The app keeps track of what was chosen, but paying is up to you, and lasting bonuses such as "creatures you control get +1/+1" still have to be added by hand.
+Your own cards go further: kicker, adventures and omens, squad, offspring, echo, encore, unearth, eternalize, chosen creature types, and library searches. The app keeps track of what was chosen, but paying for anything other than spells is up to you, and lasting bonuses such as "creatures you control get +1/+1" still have to be added by hand.
 
 Opponents read common card wordings: mana, removal, counterspells, board wipes, card draw, ramp, tokens, +1/+1 counters, auras, equipment, planeswalkers, and triggers on entering, attacking, casting and each turn. Text they don't recognize is ignored, and spells they can't read at all stay in their hand. They judge your cards by size, cost and amount of text.
 
@@ -28,6 +28,11 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/lesson.js` the tutorial: a practice game with a fixed order of cards, never saved
 - `js/keywords.js` keywords that are really triggers, such as myriad, mobilize, squad and echo
 - `js/rules.js` cards that double or stop triggers, give abilities, or multiply tokens and counters
+- `js/lands.js` whether something enters tapped: its own text, the board, and other cards that change it
+- `js/sleeves.js` card sleeves: finding art, cropping, and painting them; `js/backs.js` what a sleeve may be (a small JPEG or a color), checked by the host and by every guest. `css/back.svg` is the back of a card without sleeves
+- `js/steps.js` the steps of a turn and the places players want to pause (stops). A turn never skips a step: `table.js` walks through them on your own, and `room.js` does at a live table, holding one open (`R.gate`) for whoever paused there
+- `js/tap.js` which lands to tap for a spell: it tries the ways to pay and keeps the one that leaves the most castable. Costs it can't be sure of (convoke, "costs less" with conditions) are left to the player
+- `js/marks.js` counters and titles players have (poison, rad, the Ring, monarch and so on): icons and words. What they do is in `js/engine.js`
 - `js/tokens.js` finds the token a card describes, or makes one
 - `js/dice.js` counters drawn as dice, and thrown dice and coins
 - `js/sound.js` sound effects, made in code (no audio files): which sounds a move makes, and how each is made
@@ -61,6 +66,11 @@ The Shared deck format is for Dandân and decks like it. `state.shared` is set, 
 - A card belongs to whoever takes it out of a shared pile, until it goes back.
 - A hand with fewer than two lands or fewer than two spells is a free mulligan, until that player has paid for one.
 - At a table, everyone plays the host's deck. No player's browser gets the shared library, not even the host's own screen, until that player looks or searches. Then only they get those cards, and they can move only what they saw. The host's browser itself still holds the whole game, as always.
+- The Dandân list never changes, so `js/pool.js` has its cards by name: the steps each takes, the lands' abilities, and how the computer plays them. A step that needs a choice waits in `state.todo` (the player, what is asked, and the steps still to do) until a `decide` action answers it. Nothing else resolves meanwhile, and at a table only that player gets the cards shown.
+- The Sneaky Snacker deck is in `js/snack.js` in the same way, with the engine keeping count of each turn: `drawn`, `third` (what was in the graveyard at a player's third draw), `tossed` (discards) and `thieves` (Plagiarize). A spell cast from the shared graveyard is marked `dug` and is exiled wherever else it would go. Cards given up to pay for a spell come along with the `cast` action in `costs`.
+- A card gets a new `nth` each time it is cast, enters the battlefield or goes to the shared graveyard, and targets remember it. So a second Memory Lapse aimed at a spell that is already back on the library, or was drawn and cast again, finds nothing.
+- Magical Hack and Crystal Spray are kept on the card (`hack`) and change how its type and text read everywhere. `extra` holds extra turns, and `turn.over` means Day's Undoing ended the turn.
+- Players draw for the turn themselves (`sharedAuto` turns that off), and the computer waits before its draw when a player holds something that could change it. The computer orders cards by who draws next, and only uses what it has seen (`knows`).
 
 ## Friends and messages
 - Anyone signed in with a username is listed while Goldfish is open: `online/{uid}` is written again every minute, and other browsers read the list every half minute while it's on screen.

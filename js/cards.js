@@ -45,3 +45,9 @@ export async function searchCards(q, tokensOnly) {
   if (!r.ok) throw new Error('Scryfall answered ' + r.status);
   return (await r.json()).data.slice(0, 40).map(trim);
 }
+/** The art of every card with that name (or that fits the search), with who made it. */
+export async function searchArt(q) {
+  const r = await fetch(API + 'cards/search?unique=art&order=name&q=' + encodeURIComponent(q), { headers: { Accept: 'application/json' } }); if (r.status === 404) return []; if (!r.ok) throw new Error('Scryfall answered ' + r.status);
+  const low = q.toLowerCase(), hit = n => (n.toLowerCase() === low ? 0 : n.toLowerCase().startsWith(low) ? 1 : 2);
+  return (await r.json()).data.flatMap(c => (c.image_uris ? [c] : c.card_faces || []).filter(f => f.image_uris && f.image_uris.art_crop).map(f => ({ name: f.name, artist: f.artist || c.artist || 'an unknown artist', art: f.image_uris.art_crop }))).sort((a, b) => hit(a.name) - hit(b.name)).slice(0, 60);
+}
