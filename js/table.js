@@ -136,6 +136,8 @@ const landed = () => { if (ff && ff.G === G && st().turn.seat === ff.seat && st(
 const busy_ = () => showing() || aiming() || !!drag || (modalOpen() && !$('.dlg.lists')) || !$('#menu').hidden;
 /** Someone else's time to respond, so everyone sees the fuse. */
 export function burnt(m) { if (!G || !G.live || !$('.table') || G.live.key !== m.key || asked_() || !st().seats[m.p]) return; if (m.ms) burn(m.key + '/' + m.p, m.ms, mat(m.p)[2], null, null); else quench(); }
+/** On the panel of a spell or trigger you may answer. */
+const HINT = '<p class="hint">Play a card, or pass</p>';
 /** Is the table waiting for your answer? */
 const asked_ = () => !!G.live && !watching() && !!G.live.key && G.live.need.includes(me);
 /** After every change in a live game: say yes for you when there's nothing you could do, or make sure you see the question. */
@@ -145,7 +147,7 @@ function planLive() {
   if (!watching() && L.key && (asked_() || L.later)) {
     const top = s.stack.length ? card(s.stack[s.stack.length - 1]) : null; const step = L.what === 'step' || L.what === 'end', marked_ = (L.halted || []).includes(me); if (!step || (!marked_ && !passing() && wantsStep(opt.prio, s.turn.phase) && !s.shared)) why = answer(s, G.defs, me, L.what === 'stack' ? top : null, L.what === 'fight');
     if (why && opt.mine && s.seats[L.by].bot && (L.what === 'stack' ? !concerns(s, G.defs, top) : L.what === 'trig' ? !touches(s, G.defs, L.by, hungTop().fx) : L.what === 'fight' && !s.combat.atk.some(a => you(a.to)))) why = ''; // computer opponents busy with each other
-    if (myKey !== L.key && !marked_) auto = step ? (why || told_ === L.key ? time('step') : 60) : !opt.auto ? 0 : L.what === 'fight' ? (!why && noBlocks(s, G.defs) ? time('idle') * 1.2 : 0) : why ? time('able') : Math.max(100, time('idle') * (L.what === 'trig' ? .75 : 1) - (Date.now() - since.from));
+    if (myKey !== L.key && !marked_) auto = step ? (why || told_ === L.key ? time('step') : 60) : !opt.auto ? 0 : L.what === 'fight' ? (!why && noBlocks(s, G.defs) ? time('idle') * 1.2 : 0) : why ? time('able') : Math.max(100, time('idle') * (L.what === 'trig' ? .75 : 1) - (Date.now() - Math.max(since.from, actAt))); // playing something gives you that time again
     if (L.later) { if (auto && !why && L.hold == null) okT = setTimeout(() => { if ($('.table') && G && G.live && G.live.key === L.key && G.live.later) okay(true); }, auto); return liveNote(0); } // others go first. With nothing to say, you pass along the way
     if (auto && L.hold == null) { if (auto === 60) { quench(); okT = setTimeout(() => okay(true), 60); } else { auto = Math.round(auto); if (told_ !== L.key) { told_ = L.key; say({ k: 'burn', key: L.key, ms: auto }); } burn(L.key, auto, mat(L.by)[2], busy_, () => { if ($('.table') && asked_()) okay(!why); }); } } else quench();
     if ((!auto || why) && asked !== L.key) { calm = Date.now() + 450; sound('alert', 350); asked = L.key; }
@@ -162,7 +164,7 @@ function liveNote(auto) {
   else if (L.what === 'end' && (you(L.by) || watching() || (me_ && !auto))) { const d = document.createElement('div'); d.className = 'stack ask'; d.style.cssText = tint(L.by); d.innerHTML = !you(L.by) && !watching() ? paused(L.by, true, true, true) : '<b>' + (you(L.by) ? 'Ending your turn' : esc(st().seats[L.by].name) + ' is ending their turn') + '</b>' + (me_ ? '<div class="row"><button class="go" data-do="lok" title="Space">Go ahead</button></div>' : ''); $('#md').append(d); }
   if (L.what === 'trig' && hungTop()) {
     const x = hungTop(), t = abilityOf(x, G.defs), by = st().seats[x.seat], c = card(x.i), d = document.createElement('div'), text = (by.bot && describe(st(), G.defs, x.fx)) || (t ? cap(t.label.replace(/~/g, 'this')) : 'its trigger'), at = (x.aims || []).map(w => (w.p != null ? (you(w.p) ? 'you' : st().seats[w.p].name) : card(w.i) ? f(card(w.i)).name : '')).filter(Boolean).join(', ');
-    d.className = 'stack ask'; d.style.cssText = tint(x.seat); d.innerHTML = '<b>' + (you(x.seat) ? 'Your trigger' : esc(by.name)) + '</b><p>' + esc(nameOf(x)) + ': ' + esc(text) + (at ? ' <em>On ' + esc(at) + '.</em>' : '') + '</p><div class="cards"></div>' + (me_ ? '<div class="row"><button class="go" data-do="lok" title="Space">Let it happen</button><button data-do="lstop">I counter it</button></div>' : '');
+    d.className = 'stack ask'; d.style.cssText = tint(x.seat); d.innerHTML = '<b>' + (you(x.seat) ? 'Your trigger' : esc(by.name)) + '</b><p>' + esc(nameOf(x)) + ': ' + esc(text) + (at ? ' <em>On ' + esc(at) + '.</em>' : '') + '</p><div class="cards"></div>' + (me_ ? HINT + '<div class="row"><button class="go" data-do="lok" title="Space">Pass</button><button data-do="lstop">I counter it</button></div>' : '');
     if (c) $('.cards', d).append(cardEl(x.i, true)); $('#md').append(d); $('#md').classList.add('stacking'); fit();
   }
   const box = $('.stack.ask') || $('.stack') || $('#ft .bar'), wait = L.hold != null ? [L.hold] : L.need.length ? L.need.filter(p => !you(p)) : L.slow.filter(p => !you(p)); if (!box) return;
@@ -332,7 +334,7 @@ function waiting() { const s = st(); if (s.todo) return ''; const top = s.stack[
 /** An opponent's trigger that affects you, shown before it happens. */
 function asking() {
   const s_ = st(), old = $('.stack.ask'); if (old) old.remove(); if (!coming || !coming.ask) return; if (coming.pause) { const e = document.createElement('div'); e.className = 'stack ask'; e.style.cssText = tint(coming.who); e.innerHTML = paused(coming.who, true, coming.may_ && s_.turn.phase === 'end', coming.may_); $('#md').append(e); return; } const c = card(coming.act.id) || { d: coming.act.d2, face: coming.act.face }, d = document.createElement('div');
-  d.className = 'stack ask'; d.style.cssText = tint(coming.who); d.innerHTML = '<b>' + esc(st().seats[coming.who].name) + '</b><p>' + esc(f(c).name) + ': ' + esc(coming.ask) + '</p><div class="cards"></div><div class="row"><button class="go" data-do="allow" title="Space">Let it happen</button><button data-do="stop">I stop it</button></div>';
+  d.className = 'stack ask'; d.style.cssText = tint(coming.who); d.innerHTML = '<b>' + esc(st().seats[coming.who].name) + '</b><p>' + esc(f(c).name) + ': ' + esc(coming.ask) + '</p><div class="cards"></div>' + HINT + '<div class="row"><button class="go" data-do="allow" title="Space">Pass</button><button data-do="stop">I stop it</button></div>';
   if (coming.act.t === 'draw') d.innerHTML = '<b>' + esc(st().seats[coming.who].name) + '</b><p>Is about to draw for the turn. You can still change what’s on top.</p><div class="row"><button class="go" data-do="allow" title="Space">Let them draw</button></div>';
   if (c.i) $('.cards', d).append(cardEl(c.i, true)); $('#md').append(d); $('#md').classList.add('stacking'); fit();
 }
@@ -346,7 +348,7 @@ const nextWords = () => drawWaiting(st()) ? ['drawnow', 'Draw', 'D'] : ['next', 
 /** The big button: on to the next step of your turn, or your answer when the game waits for you. [what it does, its words, its title] */
 function forward() {
   const s = st(), T = s.turn, L = G.live; if (!s.started || ended() || my().lost) return ['none', ended() ? 'Game over' : my().lost ? 'You\u2019re out' : 'Opening hands', ''];
-  if (L ? asked_() && L.what !== 'fight' : waiting() && !/^fight/.test(waiting())) return [L ? 'lok' : coming && coming.ask ? 'allow' : 'resolve', 'Pass', 'Let it happen (Space)'];
+  if (L ? asked_() && L.what !== 'fight' : waiting() && !/^fight/.test(waiting())) return [L ? 'lok' : coming && coming.ask ? 'allow' : 'resolve', 'Pass', 'Pass (Space)'];
   if (L && L.later) return ['lok', 'Pass', 'Pass ahead of time (Space)']; if (theirs() || !you(T.seat)) return ['none', L && you(T.seat) ? 'Waiting for others' : 'Not your turn', '']; if (L && L.key) return ['none', 'Waiting for others', '']; if (s.combat) return ['none', 'In combat', '']; if (s.stack.length) return L ? ['none', 'Waiting for others', ''] : ['resolve', 'Resolve', 'Space'];
   if (drawWaiting(s)) return ['drawnow', 'Draw', 'D']; const k = at(T.phase); return walking() || (coming && coming.walk) ? ['none', 'Moving on\u2026', ''] : ['nextphase', k >= 5 ? 'End turn' : 'Go to ' + { upkeep: 'upkeep', draw: 'draw', main1: 'main phase', combat: 'combat', main2: 'main phase 2', end: 'end step' }[STEPS[k + 1]], 'Next phase (Space or P)'];
 }
@@ -856,7 +858,7 @@ function render() {
   if (s.stack.length) {
     const d = document.createElement('div'); d.className = 'stack'; 
     const top = card(s.stack[s.stack.length - 1]), by = s.seats[top.c], t = aimsOf(top).map(w => (/^p\d/.test(w) ? (you(+w.slice(1)) ? 'you' : s.seats[+w.slice(1)].name) : card(w) ? f(card(w)).name : '')).filter(Boolean).join(', '), yours = isHuman(by);
-    d.style.cssText = tint(top.c); d.innerHTML = '<b>' + (yours ? 'Stack: ' + s.stack.length : esc(by.name)) + '</b>' + (yours && !t && top.x == null ? '' : '<p>' + esc(f(top).name) + (top.x != null ? ', X = ' + top.x : '') + (t ? ' on ' + esc(t) : '') + '</p>') + '<div class="cards"></div>' + (s.todo ? '' : G.live ? (asked_() ? '<div class="row"><button class="go" data-do="lok" title="Space">Let it happen</button><button data-do="counterspell">I counter it</button></div>' : '') : '<div class="row"><button class="go" data-do="resolve" title="Space">' + (yours ? 'Resolve' : 'Let it happen') + '</button><button data-do="counterspell">' + (yours ? 'Counter' : 'I counter it') + '</button></div>');
+    d.style.cssText = tint(top.c); d.innerHTML = '<b>' + (yours ? 'Stack: ' + s.stack.length : esc(by.name)) + '</b>' + (yours && !t && top.x == null ? '' : '<p>' + esc(f(top).name) + (top.x != null ? ', X = ' + top.x : '') + (t ? ' on ' + esc(t) : '') + '</p>') + '<div class="cards"></div>' + (s.todo ? '' : G.live ? (asked_() ? HINT + '<div class="row"><button class="go" data-do="lok" title="Space">Pass</button><button data-do="counterspell">I counter it</button></div>' : '') : (yours ? '' : HINT) + '<div class="row"><button class="go" data-do="resolve" title="Space">' + (yours ? 'Resolve' : 'Pass') + '</button><button data-do="counterspell">' + (yours ? 'Counter' : 'I counter it') + '</button></div>');
     $('.cards', d).append(...s.stack.map(i => cardEl(i))); $('#md').append(d);
   }
   const lg = $('#lg'); lg.innerHTML = s.log.slice(-150).map(l => '<p' + (/^Turn \d/.test(l.text) ? ' class="t"' : '') + ' style="--ac:' + mat(l.p)[2] + '">' + (decks > 1 && !/^Turn \d/.test(l.text) ? '<b>' + esc(s.seats[l.p].name.slice(0, 22).trim()) + '</b> ' : '') + esc(l.text) + (l.by != null && s.seats[l.by] ? ' <em>(by ' + esc(s.seats[l.by].name) + ')</em>' : '') + '</p>').join(''); lg.scrollTop = 1e6;
@@ -1041,6 +1043,8 @@ function drop(e) {
     document.querySelectorAll('.board .card').forEach(x => { const q = x.getBoundingClientRect(); if (q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top) sel.add(x.dataset.i); });
     endDrag(); return marks();
   }
+  // or on the stack itself, to answer what's there
+  if (d.ids.length === 1 && st().started && document.elementsFromPoint(e.clientX, e.clientY).some(x => x.closest('.stack'))) { const c = card(d.i); if (c && /^(hand|command)$/.test(c.z) && c.o === me && rowOf(f(c)) !== 2) { endDrag(); return play(d.i); } }
   const z = dropAt(e); const ids = d.ids.filter(i => card(i)); endDrag(); if (!z || !ids.length) return;
   const to = z.dataset.drop, c = card(ids[0]);
   if (to === 'lane') { if (c.z === 'battlefield' && isHuman(st().seats[c.c]) && c.c !== st().combat.seat) blockWith(ids[0], z.dataset.id); return; }
@@ -1275,7 +1279,7 @@ function again() {
   openTable({ state: newGame(start.seats, Object.assign({}, start.opts, start.opts.rolled ? { first: able[crypto.getRandomValues(new Uint32Array(1))[0] % able.length] } : {}, { seed: seed })), defs: G.defs, toks: G.toks, mats: G.mats, start: G.start, lesson: G.lesson }, leave);
 }
 function help() {
-  const k = [['D', 'Draw'], ['Space', 'Let it happen, resolve, confirm combat, or go to the next phase'], ['N', 'Next turn'], ['P', 'Next phase'], ['Shift+Space', 'Fast-forward: pass until your next turn'], ['U', 'Untap everything'], ['S', 'Shuffle'], ['Y', 'Look at the top cards'], ['/', 'Search your library'], ['M', 'Mill'], ['W', 'Make tokens'], ['R', 'Roll a d20'], ...(G.live ? [['I', 'Mute or unmute your mic'], ['Enter', 'Chat']] : []), ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Esc', 'Clear selection'],
+  const k = [['D', 'Draw'], ['Space', 'Pass, resolve, confirm combat, or go to the next phase'], ['N', 'Next turn'], ['P', 'Next phase'], ['Shift+Space', 'Fast-forward: pass until your next turn'], ['U', 'Untap everything'], ['S', 'Shuffle'], ['Y', 'Look at the top cards'], ['/', 'Search your library'], ['M', 'Mill'], ['W', 'Make tokens'], ['R', 'Roll a d20'], ...(G.live ? [['I', 'Mute or unmute your mic'], ['Enter', 'Chat']] : []), ['Ctrl Z', 'Undo'], ['Ctrl Y', 'Redo'], ['Esc', 'Clear selection'],
     ['T', 'Tap or untap'], ['H', 'To hand'], ['B', 'To battlefield'], ['G', 'To graveyard'], ['E', 'Exile'], ['L', 'Top of library'], ['K', 'Bottom of library'], ['C', 'To command zone'], ['+ \u2212', 'Counters (loyalty on planeswalkers)'], ['O', 'Every kind of counter'], ['Z', 'Hold to enlarge a card'], ['A', 'Attach or detach'], ['F', 'Turn over'], ['V', 'Face down'], ['X', 'Copy'], ['Q', 'Use an ability on a target'], ['J', 'Goad']];
   modal('<h2>Keyboard shortcuts</h2><p class="soft">From T on, they act on the card you\u2019re pointing at, or on all selected cards. Drag a box, or Shift-click, to select.</p><div class="keys">' + k.map(x => '<div><span>' + esc(x[1]) + '</span><kbd>' + esc(x[0]) + '</kbd></div>').join('') + '</div><button class="go" data-do="close">Close</button>');
 }

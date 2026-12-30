@@ -448,3 +448,4 @@ body:has(.table) #invited { left: 12px; right: auto; width: 228px; } body:has(.t
 @media (max-height: 800px) { .opiles { --ow: clamp(24px, 4vh, 58px); gap: 2px; } .opiles:has(.exile_) { --ow: clamp(20px, 2.9vh, 58px); gap: 0; } .opiles:has(.exile_) .exile_ { line-height: 14px; } }
 /* messages don't get in the way of the cards under them */
 #toast { pointer-events: none; } #toast button { pointer-events: auto; }
+.stack p.hint { font-size: 12.5px; color: var(--soft); margin: 16px 0 8px; text-align: center; white-space: nowrap; }

@@ -26,5 +26,5 @@ export const SACS = ['creature', 'permanent', 'nonland permanent', 'land', 'arti
 /** Seconds to respond, for Short, Normal, Long and No limit. idle: nothing in hand or on the board that could. able: something could. step: before the turn moves on, the same for everyone. 0 waits for an answer. */
 const SECS = { idle: [3, 5, 9, 5], able: [15, 30, 60, 0], step: [10, 10, 10, 10] };
 export const allowed = (kind, reply) => (SECS[kind][reply] == null ? SECS[kind][1] : SECS[kind][reply]) * 1000;
-/** Whether someone wants to be asked before this step ends, on another player's turn. prio: 0 for every step, 1 for combat and the end step, 2 for none. */
-export const wantsStep = (prio, phase) => (prio === 0 ? phase !== 'untap' : prio === 1 && /^(combat|end)$/.test(phase));
+/** Whether someone wants to be asked before this step ends, on another player's turn. prio: 0 for every step but the draw, 1 for combat and the end step, 2 for none. */
+export const wantsStep = (prio, phase) => (prio === 0 ? !/^(untap|draw)$/.test(phase) : prio === 1 && /^(combat|end)$/.test(phase));
