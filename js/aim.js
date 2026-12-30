@@ -7,6 +7,10 @@ let now = null, T = null, lines = () => [], raf = 0, mouse = { x: 0, y: 0 };
 /** T: { state(), defs(), el(id), color(seat), name(id) } from the table. arrows() gives [{ from, to, color }], where each end is an element. */
 export function connect(table, arrows) { T = table; lines = arrows; now = null; }
 export const aiming = () => !!now;
+/** Already picked as a target? */
+export const chosen = w => !!now && now.picks.flat().includes(w);
+/** Where the pointer is. */
+export const pointer = () => mouse;
 /** The card being cast, while its targets are being chosen. */
 export const source = () => (now && !now.free ? now.src : null); // a trigger's card may be gone already
 const seatEl = p => $('.life[data-seat="' + p + '"]') || $('[data-opp="' + p + '"] .big') || $('[data-opp="' + p + '"] .head');
@@ -56,7 +60,7 @@ function keep() { if (!raf) raf = requestAnimationFrame(tick); }
 function tick() {
   raf = 0; const l = $('.table') ? lines() : []; if (now) { const from = T.el(now.src), c = T.color(now.seat); now.picks.flat().forEach(w => l.push({ from: from, to: endOf(w), color: c })); if (now.slots[now.k].kinds[0] !== 'card') l.push({ from: from, to: mouse, color: c, loose: true }); }
   let v = $('#arrows'); if (!l.length) { if (v) v.remove(); return; } if (!v) { v = document.createElementNS(NS, 'svg'); v.id = 'arrows'; document.body.append(v); }
-  v.innerHTML = l.map(draw).join(''); keep();
+  const h = l.map(draw).join(''); if (v._was !== h) { v._was = h; v.innerHTML = h; } keep();
 }
 const mid = e => { if (e.x != null && !e.getBoundingClientRect) return e; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: Math.min(r.width, r.height) * .3 }; };
 const chance = seed => { let s = (seed * 2654435761) >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; };

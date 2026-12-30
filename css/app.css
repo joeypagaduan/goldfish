@@ -449,3 +449,10 @@ body:has(.table) #invited { left: 12px; right: auto; width: 228px; } body:has(.t
 /* messages don't get in the way of the cards under them */
 #toast { pointer-events: none; } #toast button { pointer-events: auto; }
 .stack p.hint { font-size: 12.5px; color: var(--soft); margin: 16px 0 8px; text-align: center; white-space: nowrap; }
+/* pointing attackers at a player, and tokens stacked on one place */
+.card.charge.ready { --ac: #fff; } .opp.struck, .table .opp.struck { box-shadow: inset 0 0 0 3px var(--ac), 0 0 34px color-mix(in srgb, var(--ac) 60%, #0000); cursor: crosshair; }
+.some_ { display: flex; align-items: center; gap: 6px; } .some_ button { width: 30px; height: 30px; padding: 0; font-size: 18px; } .some_ b { min-width: 58px; text-align: center; font-size: 13.5px; }
+.heap .under_ { position: absolute; left: 50%; bottom: 0; width: var(--w); height: calc(var(--w) * 1.394); margin-left: calc(var(--w) / -2); border-radius: 6px; background: #1b2126; box-shadow: 0 0 0 1px #ffffff4d; translate: 5px -5px; }
+.heap .times { position: absolute; z-index: 6; left: 50%; bottom: 4px; transform: translateX(-50%); padding: 1px 9px; border-radius: 20px; background: var(--koi); color: var(--koi-ink); font-size: clamp(13px, calc(var(--w, 100px) * .23), 24px); line-height: 1.25; font-weight: 850; pointer-events: none; box-shadow: 0 2px 8px #000a; white-space: nowrap; }
+.hand .heap_ { position: absolute; right: 0; top: 92px; font-size: 12.5px; padding: 5px 9px; display: inline-flex; align-items: center; gap: 6px; color: #ffffffa8; } .heap_ svg { width: 15px; height: 15px; } .hand .heap_[aria-pressed=true] { color: var(--koi-ink); background: var(--koi); }
+#ft > .bar { position: relative; z-index: 86; } #ft > .bar:first-child { margin: -8px -12px; padding: 8px 12px; border-radius: 16px; background: color-mix(in srgb, var(--m2), #000 45%); } .charge .times { z-index: 6; }

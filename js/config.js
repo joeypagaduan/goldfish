@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.41.0';
+export const APP_VERSION = '0.42.0';
 export const APP_URL = 'https://joeypagaduan.github.io/goldfish/';
 export const MAKER = 'whathappened?';
 /** The Firebase project that people sign in to. These aren't secrets: firestore.rules decides who can read what. */
