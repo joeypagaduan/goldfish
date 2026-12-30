@@ -2,7 +2,8 @@
 // Everything (even shuffles) comes from the state, so the same actions always give the same game. That is what will let
 // simulated opponents and live games send actions instead of touching the screen.
 // Card details ("defs", from Scryfall) live outside the state; the state only holds their ids.
-import { fits, matches, ofKind } from './read.js';
+import { reading, fits, matches, ofKind } from './read.js';
+import { waved } from './steps.js';
 import { fired, finished } from './triggers.js';
 import { minted, counted } from './rules.js';
 import { arrive, open } from './lands.js';
@@ -207,7 +208,7 @@ function startTurn(s, a) {
   seat.battlefield.map(i => s.cards[i]).forEach(c => { if (c.tapped && c.counters.stun) { if (!--c.counters.stun) delete c.counters.stun; } else if (!c.frozen) c.tapped = false; });
   Object.values(s.cards).forEach(c => { if (c.dmg) c.dmg = 0; if (c.fresh) c.fresh = 0; if (c.lent) c.lent = null; if (c.hack) c.hack = c.hack.filter(h => !h.eot); if (c.eot) { c.mod = [c.mod[0] - c.eot[0], c.mod[1] - c.eot[1]]; c.eot = null; } });
   s.clock = (s.clock || 0) + 1; s.combat = null; seat.ups = [seat.ups ? seat.ups[1] : 0, s.clock]; // when their last two turns began
-  Object.assign(s.turn, { drew: false, phase: 'upkeep', land: false, fought: false, acted: {}, done: [], seen: {}, casts: {}, drawn: {}, once: [], fires: {}, lored: false, gained: {}, died: 0, raided: {}, tossed: {}, third: {}, thieves: [], over: false, extra: !!a.extra });
+  Object.assign(s.turn, { drew: false, phase: 'upkeep', land: false, fought: false, acted: {}, done: [], seen: {}, casts: {}, drawn: {}, once: [], fires: {}, lored: false, past: [], gained: {}, died: 0, raided: {}, tossed: {}, third: {}, thieves: [], over: false, extra: !!a.extra });
   log(s, s.turn.seat, 'Turn ' + s.turn.n + ': ' + seat.name + (a.extra ? ', an extra turn' : ''));
   if (!a.stopAtUpkeep) { s.turn.phase = 'draw'; if (drawStep(s, a.manualDraw)) s.turn.phase = 'main1'; reach(s); }
 }
@@ -263,6 +264,16 @@ function mint(s, p, src, def, n, o, defs) {
     const c = make(s, d, p, 'battlefield'); c.token = true; c.since = o.haste ? -1 : s.clock; c.fresh = s.nextId++; c.tapped = !!(o.tapped || o.atk); if (d === def) c.face = o.face || 0; if (o.fate) c.fate = o.fate; if (o.size && d === def) c.size = o.size; s.seats[p].battlefield.push(c.i); out.push(c);
     if (o.atk && cb && cb.seat === p && to != null) cb.atk.push({ id: c.i, to, by: [] });
   } }); return out;
+}
+/** What a player could sacrifice for "a nonland permanent" and the like, as cards. */
+export function offered(s, p, what, defs) { const on = reading(what); return on ? s.seats[p].battlefield.map(i => s.cards[i]).filter(c => fits(on, facts(s, c, defs[c.d]))) : []; }
+/** "Two lands", "a creature". */
+export const amount = (n, what) => { const [w, ...r] = what.split(' or '), s_ = x => (n === 1 ? x : x + 's'); return (n === 1 ? (/^[aeiou]/.test(what) ? 'an ' : 'a ') : n + ' ') + [w, ...r].map(s_).join(' or '); };
+/** A player has to sacrifice something. People choose for themselves (seat.owe); the computer gives up what it will miss least. */
+function demand(s, p, n, what, by, defs, nm) {
+  const x = s.seats[p], why = by ? ' (' + by + ')' : '', l = offered(s, p, what, defs); if (x.lost) return; if (!l.length) return log(s, p, 'Has no ' + what + ' to sacrifice' + why); if (isHuman(x)) { (x.owe = x.owe || []).push({ k: s.nextId++, n: Math.min(n, l.length), what, by }); return; }
+  const v = c => { const d = defs[c.d] || {}, q = stats(c, d); return (c.token ? 0 : isLand(c, d) ? 3.5 : 1 + (d.cmc || 0)) + (c.cmd ? 5 : 0) + (isCreature(c, d) ? (q.p + q.q) / 10 : 0); }, out = l.sort((a, b) => v(a) - v(b)).slice(0, n), names = out.map(nm).join(', ');
+  out.forEach(c => { if (s.cards[c.i]) perish(s, c, null, true); }); log(s, p, 'Sacrificed ' + names + why);
 }
 /** Counts something for a spell: { field | grave: with on, hand, best, or of: a card whose power it is }. */
 export function tally(s, p, w, defs, src) {
@@ -357,7 +368,7 @@ function ask(s, p, text) { log(s, p, text); s.log[s.log.length - 1].seq = s.next
 /** One effect of a card. bot.js picks targets for opponents; spells.js reads what a player's card does. */
 function effect(s, p, src, fx, defs, nm) {
   s.by = p;
-  const me = s.seats[p], say = t => log(s, p, nm(src) + ': ' + t), t = fx.tgt && s.cards[fx.tgt], foes = () => s.seats.map((x, k) => k).filter(k => !s.seats[k].lost && (fx.to == null ? k !== p : k === fx.to)); if (fx.count) { const v = tally(s, p, fx.count, defs, src); fx = Object.assign({}, fx); [...fx.count.f].forEach(k => { fx[k] = fx.count.neg ? -v : v; }); if (!v) return; }
+  const me = s.seats[p], say = t => log(s, p, nm(src) + ': ' + t), t = fx.tgt && s.cards[fx.tgt], foes = () => s.seats.map((x, k) => k).filter(k => !s.seats[k].lost && (fx.to == null ? k !== p || !!fx.all : k === fx.to)); if (fx.count) { const v = tally(s, p, fx.count, defs, src); fx = Object.assign({}, fx); [...fx.count.f].forEach(k => { fx[k] = fx.count.neg ? -v : v; }); if (!v) return; }
   const crew = k => s.seats[k].battlefield.map(i => s.cards[i]).filter(c => isCreature(c, defs[c.d]));
   if (fx.k === 'tuck') { // onto a library, or under it
     if (!t || !/^(battlefield|graveyard|stack)$/.test(t.z)) return say('nothing happens, its target is gone'); const n = nm(t); put(s, t, t.cmd && s.seats[t.o].bot ? 'command' : 'library', { pos: fx.pos === 'bottom' ? 'bottom' : 0 }); if (s.shared) s.seats.forEach(x => { x.knows = (x.knows || []).concat(t.i); }); return say(n + ' went ' + (fx.pos === 'bottom' ? 'to the bottom' : 'on top') + ' of the library');
@@ -392,10 +403,7 @@ function effect(s, p, src, fx, defs, nm) {
   if (fx.k === 'gain' && fx.way) { const n = (s.way || {})[fx.way] || 0; if (n) { me.life += n; say('gained ' + n + ' life (' + me.life + ')'); } return; }
   const hurt_ = (n, lost) => { s.way = s.way || { dmg: 0, lost: 0 }; s.way.dmg += lost && !fx.dmg ? 0 : n; if (lost) s.way.lost += n; }; // for "the damage dealt this way"
   if (fx.k === 'drain') return foes().forEach(k => { hurt_(fx.n, true); s.seats[k].life -= fx.n; log(s, k, 'Lost ' + fx.n + ' to ' + nm(src) + ' (life ' + s.seats[k].life + ')'); });
-  if (fx.k === 'edict' && fx.any) return foes().forEach(k => { // annihilator: the permanents they'd miss least
-    if (isHuman(s.seats[k])) return ask(s, k, 'Sacrifice ' + fx.n + (fx.n === 1 ? ' permanent (' : ' permanents (') + nm(src) + ')'); const v = c => (c.token ? 0 : isLand(c, defs[c.d]) ? 3.5 : 1 + ((defs[c.d] || {}).cmc || 0)) + (c.cmd ? 5 : 0), l = s.seats[k].battlefield.map(i => s.cards[i]).sort((a, b) => v(a) - v(b)).slice(0, fx.n); if (!l.length) return; const names = l.map(nm).join(', '); l.forEach(c => { if (s.cards[c.i]) perish(s, c, null, true); }); log(s, k, 'Sacrificed ' + names);
-  });
-  if (fx.k === 'edict') return foes().forEach(k => { const l = crew(k).sort((a, b) => stats(a, defs[a.d]).p + stats(a, defs[a.d]).q - stats(b, defs[b.d]).p - stats(b, defs[b.d]).q); if (!l.length) return; if (isHuman(s.seats[k])) return ask(s, k, 'Sacrifice a creature (' + nm(src) + ')'); const n = nm(l[0]); perish(s, l[0], null, true); log(s, k, 'Sacrificed ' + n); });
+  if (fx.k === 'edict') return foes().forEach(k => demand(s, k, fx.n || 1, fx.what || (fx.any ? 'permanent' : 'creature'), nm(src), defs, nm));
   if (fx.k === 'discard') return foes().forEach(k => { const h = s.seats[k].hand; if (!h.length) return; if (isHuman(s.seats[k])) return ask(s, k, 'Discard ' + Math.min(fx.n, h.length) + ' (' + nm(src) + ')'); for (let j = 0; j < fx.n && h.length; j++) put(s, s.cards[h[Math.floor(rnd(s) * h.length)]], 'graveyard', {}); log(s, k, 'Discarded to ' + nm(src)); });
   if (fx.k === 'goad' && fx.on) { const l = s.seats.flatMap(x => x.battlefield).map(i => s.cards[i]).filter(c => isCreature(c, defs[c.d]) && (!fx.on.foe || c.c !== p) && fits(fx.on, facts(s, c, defs[c.d]))); l.forEach(c => command(c, { goad: true, by: p, to: null, until: 'next' })); return say('goaded ' + l.length + (l.length === 1 ? ' creature' : ' creatures')); }
   if (/^(pump|turn|count|steal|goad|must)$/.test(fx.k)) {
@@ -531,7 +539,7 @@ function step(state, a, defs) {
   switch (a.t) {
     case 'draw': {
       const forTurn = drawWaiting(s) && p === s.turn.seat; if (forTurn && s.shared && (s.stack.length || (s.hung || []).length)) return state; // someone's response could still change what's on top
-      drawCards(s, p, a.n || 1); if (forTurn) { s.turn.drew = true; s.turn.phase = 'main1'; reach(s); } break;
+      drawCards(s, p, a.n || 1); if (forTurn) { s.turn.drew = true; if (!a.linger) { s.turn.phase = 'main1'; reach(s); } } break;
     }
     case 'shuffle': shuffle(s, seat.library); log(s, p, 'Shuffled'); break;
     case 'mulligan':
@@ -611,6 +619,9 @@ function step(state, a, defs) {
       if (!PHASES.some(x => x[0] === a.to)) return state;
       if (a.to !== s.turn.phase) s.seats.forEach(x => { x.mana = {}; });
       s.turn.phase = a.to; if (a.to === 'draw') drawStep(s, a.manualDraw); reach(s); break;
+    case 'wave': if (waved(s)) return state; s.turn.past = (s.turn.past || []).concat(s.turn.phase); break; // everyone who paused here lets the turn go on
+    case 'edict': if (!reading(a.what) || seat.kind !== 'deck' || seat.lost) return state; demand(s, p, a.n || 1, a.what, a.by || '', defs, nm); break;
+    case 'waive': if (!(seat.owe || []).some(x => x.k === a.k)) return state; seat.owe = seat.owe.filter(x => x.k !== a.k); log(s, p, 'Didn\u2019t sacrifice anything'); break;
     case 'nextTurn': {
       if (!s.started) return state; if (!(s.turn.seen || {}).end) { fates(s, 'end'); reign(s); }
       let n = s.turn.seat; if ((s.extra || []).some(q => !s.seats[q].lost)) { s.turn.seat = nextUp(s); s.extra = s.extra.slice(0, s.extra.lastIndexOf(s.turn.seat)); relent(s, s.turn.seat); startTurn(s, Object.assign({}, a, { extra: true })); break; }
@@ -690,7 +701,7 @@ function step(state, a, defs) {
       if (a.life) seat.life -= a.life; if (a.d) c.counters.loyalty = Math.max(0, (c.counters.loyalty || 0) + a.d);
       a.fx.forEach(fx => effect(s, p, c, fx, defs, nm)); if (s.cards[c.i] && (a.sac || (a.d && !c.counters.loyalty)) && c.z === 'battlefield') perish(s, c, null, !!a.sac); break;
     }
-    case 'sac': { const l = cards.filter(c => c.z === 'battlefield'); if (!l.length) return state; log(s, p, 'Sacrificed ' + names(l)); l.forEach(c => { if (s.cards[c.i]) perish(s, c, null, true); }); break; }
+    case 'sac': { const l = cards.filter(c => c.z === 'battlefield'); if (!l.length) return state; if (a.owe != null) { const o = (seat.owe || []).find(x => x.k === a.owe), ok = o ? offered(s, p, o.what, defs) : []; if (!o || l.length !== Math.min(o.n, ok.length) || l.some(c => !ok.includes(c))) return state; seat.owe = seat.owe.filter(x => x !== o); } log(s, p, 'Sacrificed ' + names(l)); l.forEach(c => { if (s.cards[c.i]) perish(s, c, null, true); }); break; }
     case 'quiet': if (!!s.quiet === !!a.val) return state; s.quiet = !!a.val; if (a.val) s.trig = (s.trig || []).filter(x => !isHuman(s.seats[x.seat])); break; // the player wants no help with triggers
     /* triggers wait in s.trig: { k, i, d, face, seat, n, to, at, by, ab }. See triggers.js. Players answer theirs at the table, opponents in bot.js */
     case 'await': (s.trig = s.trig || []).push(...a.list.map(x => Object.assign({ k: s.nextId++ }, x))); break;

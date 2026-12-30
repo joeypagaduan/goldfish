@@ -1,6 +1,6 @@
 // Simulated opponents. Each pilots a real deck: read.js turns its cards into things it can do, and think() looks at the
 // state and answers with the next engine action. It needs no screen and no memory, so undo and saved games just work.
-import { reworded, landHeld, isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack } from './engine.js';
+import { reworded, landHeld, isHuman, isCreature, isLand, has, stats, canBlock, combatResult, drawWaiting, faceOf, facts, wiped, isPermanent, forced, canAttack, offered, amount } from './engine.js';
 import { read, fits, playable, effects } from './read.js';
 import { abilityOf, outcome } from './triggers.js';
 import { aimed, legal } from './spells.js';
@@ -75,8 +75,8 @@ function ready(s, defs, p, src, list, o) {
     if (f.k === 'counter') ok = false;
     else if (/^(kill|exile|bounce|dmg|shrink)$/.test(f.k)) {
       const m = mark(s, defs, p, f, o.among), low = f.face && foes(s, p).find(k => s.seats[k].life <= f.n); if (low != null && low !== false && low !== undefined) { f.k = 'drain'; f.to = low; hit = 99; } else if (m && m.v >= (o.picky || 0) + (f.k === 'bounce' ? 1.5 : 0)) { f.tgt = m.c.i; hit = Math.max(hit, m.v); } else ok = false;
-    } else if (f.one) { const l = foes(s, p).sort((a, b) => crew(s, defs, b).length - crew(s, defs, a).length || luck(s, 'one' + a) - .5); f.to = l[0]; if (f.to == null) ok = false; else if (f.k === 'edict' && !crew(s, defs, f.to).length) ok = false; }
-    else if (f.k === 'edict') ok = foes(s, p).some(k => crew(s, defs, k).length);
+    } else if (f.one) { const l = foes(s, p).sort((a, b) => crew(s, defs, b).length - crew(s, defs, a).length || luck(s, 'one' + a) - .5); f.to = l[0]; if (f.to == null) ok = false; else if (f.k === 'edict' && !offered(s, f.to, f.what || 'creature', defs).length) ok = false; }
+    else if (f.k === 'edict') ok = foes(s, p).some(k => offered(s, k, f.what || 'creature', defs).length);
     else if (f.k === 'token') { f.def = tokenOf(f.what, defs, (defs[src.d] || NONE).tokens); ok = !!f.def; }
     else if (f.k === 'raise') { const l = pile(s, p, 'graveyard').filter(c => isCreature(c, D(c)) && playable(D(c))).sort((a, b) => (D(b).cmc || 0) - (D(a).cmc || 0)); ok = l.length > 0; if (ok) f.tgt = l[0].i; }
     else if (f.k === 'ramp') { const own = pile(s, p, 'battlefield').map(c => D(c).name), l = pile(s, p, 'library').filter(c => know(c, defs).land && (!f.basic || /Basic/.test(D(c).type)) && (f.basic || /Forest|Plains|Island|Swamp|Mountain/.test(D(c).type))).sort((a, b) => own.filter(n => n === D(a).name).length - own.filter(n => n === D(b).name).length); f.ids = l.slice(0, f.n).map(c => c.i); ok = l.length > 0; }
@@ -250,7 +250,7 @@ export const concerns = (s, defs, c) => touches(s, defs, c.c, c.fx || []);
 /** A trigger in words, for asking the player about it. */
 export function describe(s, defs, fx) {
   const nm = i => { const c = s.cards[i]; return c ? (faceOf(defs[c.d] || NONE, c) || NONE).name : 'its target'; }, who = f => (f.to == null ? 'each opponent' : s.seats[f.to].name);
-  return fx.map(f => ({ kill: 'destroy ' + nm(f.tgt), exile: 'exile ' + nm(f.tgt), bounce: 'return ' + nm(f.tgt) + ' to hand', dmg: f.n + ' damage to ' + nm(f.tgt), shrink: nm(f.tgt) + ' gets -' + f.n + '/-' + f.n, wipe: 'board wipe', drain: who(f) + ' loses ' + f.n + ' life', edict: who(f) + ' sacrifices a creature', discard: who(f) + ' discards ' + f.n, draw: 'draw ' + f.n, gain: (f.n > 0 ? 'gain ' : 'lose ') + Math.abs(f.n) + ' life', token: 'make ' + f.n + ' ' + (defs[f.def] || NONE).name, clone: 'copy ' + (f.tgt ? nm(f.tgt) : 'itself'), myriad: 'myriad', turn: (f.val ? 'tap ' : 'untap ') + nm(f.tgt), steal: 'take ' + nm(f.tgt), count: f.n + ' ' + f.name + ' on ' + nm(f.tgt), goad: 'goad ' + (f.tgt ? nm(f.tgt) : 'creatures') })[f.k]).filter(Boolean).join(', ');
+  return fx.map(f => ({ kill: 'destroy ' + nm(f.tgt), exile: 'exile ' + nm(f.tgt), bounce: 'return ' + nm(f.tgt) + ' to hand', dmg: f.n + ' damage to ' + nm(f.tgt), shrink: nm(f.tgt) + ' gets -' + f.n + '/-' + f.n, wipe: 'board wipe', drain: who(f) + ' loses ' + f.n + ' life', edict: who(f) + ' sacrifices ' + amount(f.n || 1, f.what || (f.any ? 'permanent' : 'creature')), discard: who(f) + ' discards ' + f.n, draw: 'draw ' + f.n, gain: (f.n > 0 ? 'gain ' : 'lose ') + Math.abs(f.n) + ' life', token: 'make ' + f.n + ' ' + (defs[f.def] || NONE).name, clone: 'copy ' + (f.tgt ? nm(f.tgt) : 'itself'), myriad: 'myriad', turn: (f.val ? 'tap ' : 'untap ') + nm(f.tgt), steal: 'take ' + nm(f.tgt), count: f.n + ' ' + f.name + ' on ' + nm(f.tgt), goad: 'goad ' + (f.tgt ? nm(f.tgt) : 'creatures') })[f.k]).filter(Boolean).join(', ');
 }
 /**
  * What happens next without a player: { act, ms, who } to do after a pause, { next: true } when a player's turn can end, or null to

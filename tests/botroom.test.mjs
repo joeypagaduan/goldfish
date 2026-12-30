@@ -26,7 +26,7 @@ test('its hand stays hidden, and its spells wait for every person', () => {
   o.run(); assert.equal(o.R.g.stack.length, 1); assert.deepEqual(o.see(0).live.need, [0, 1]); o.ok(0); o.run(); assert.equal(o.R.g.stack.length, 1); o.ok(1); assert.equal(o.R.g.stack.length, 0); o.act(1, { t: 'discard', seat: 2 }); assert.equal(o.box.t1.no, undefined); o.act(1, { t: 'fire', k: 1, seat: 2 }); assert.match(o.box.t1.no.text, /Only Computer/);
 });
 test('it blocks, and a person deals the damage', () => {
-  const o = table(['Ana', 'Bob'], 1, { inter: 0 }); o.go(); o.turn(0); const a = o.put(0, 'abear'), b = o.put(2, 'wwall'), c = o.put(0, 'abear'); o.act(0, { t: 'attack', seat: 0, list: [{ id: a, to: 2 }, { id: c, to: 1 }] }, { t: 'blocked', seat: 0 }); assert.equal(o.R.g.combat.step, 'declare'); assert.equal(o.see(1).live.what, ''); o.tick(); assert.equal(o.R.g.combat.step, 'damage'); assert.deepEqual(o.R.g.combat.atk[0].by, [b]);
+  const o = table(['Ana', 'Bob'], 1, { inter: 0 }); o.go(); o.turn(0); const a = o.put(0, 'abear'), b = o.put(2, 'wwall'), c = o.put(0, 'abear'); o.act(0, { t: 'attack', seat: 0, list: [{ id: a, to: 2 }, { id: c, to: 1 }] }, { t: 'blocked', seat: 0 }); assert.equal(o.R.g.combat.step, 'declare'); assert.equal(o.see(1).live.what, ''); while (o.R.g.combat.step === 'declare' && o.tick()); assert.equal(o.R.g.combat.step, 'damage'); assert.deepEqual(o.R.g.combat.atk[0].by, [b]);
   o.act(0, { t: 'damage', seat: 0 }); assert.ok(o.R.g.combat); o.run(); assert.equal(o.R.g.seats[2].life, 43, 'its block trigger happened'); o.ok(1); o.act(0, { t: 'damage', seat: 0 }); assert.equal(o.R.g.combat, null); assert.equal(o.R.g.seats[1].life, 38);
 });
 test('it attacks: everyone answers, then it deals the damage and ends its turn', () => {

@@ -5,10 +5,12 @@ import { aimed } from '../js/spells.js';
 const T = { land: ['Island', 'Basic Land \u2014 Island', '({T}: Add {U}.)'], bear: ['Bear', 'Creature \u2014 Bear', '', 2, 2], zap: ['Zap', 'Instant', 'Draw a card.'], helper: ['Helper', 'Creature', 'When this creature enters, draw a card.', 1, 1], guard: ['Guard', 'Creature', 'Whenever this creature blocks, you gain 3 life.', 1, 4], boss: ['Boss', 'Legendary Creature', 'Haste', 3, 3], end: ['Clock', 'Enchantment', 'At the beginning of your end step, you gain 1 life.'] };
 /** Everyone's cards have their own ids, so a card that reaches the wrong player shows. */
 const deck = k => { const cards = {}; Object.entries(T).forEach(([i, [name, type, text, p, q]]) => { cards[k + i] = { id: k + i, name: k + ' ' + name, type, text, cost: '{1}', cmc: 1, p: p == null ? null : String(p), q: q == null ? null : String(q) }; }); return { id: k, name: k + ' deck', commanders: [k + 'boss'], main: [].concat(Array(35).fill(k + 'land'), Array(30).fill(k + 'bear'), Array(12).fill(k + 'zap'), Array(12).fill(k + 'helper'), Array(5).fill(k + 'guard'), Array(5).fill(k + 'end')), tokens: [], cards }; };
+/** Steps that go by on their own do so at once here. */
+const quick = (f, ms) => { if (ms < 1000) { f(); return () => {}; } const t = setTimeout(f, ms); return () => clearTimeout(t); };
 let seed = 1; const roll = n => { seed = (seed * 48271) % 2147483647; return seed % n; };
 function table(names, go = true) {
   const box = {}, out = [], defs = {}, R = newRoom('test', names[0]), all = names.map((n, k) => (k ? 't' + k : 'host'));
-  const room = openRoom(R, (t, m) => { const x = JSON.parse(JSON.stringify(m)); (box[t] = box[t] || {})[x.k] = x; out.push([t, x]); if (x.defs) Object.assign(defs[t] = defs[t] || {}, x.defs); }, () => {}, roll);
+  const room = openRoom(R, (t, m) => { const x = JSON.parse(JSON.stringify(m)); (box[t] = box[t] || {})[x.k] = x; out.push([t, x]); if (x.defs) Object.assign(defs[t] = defs[t] || {}, x.defs); }, () => {}, roll, quick);
   all.forEach((t, k) => { room.join(t, names[k]); room.handle(t, { k: 'deck', deck: deck('abcd'[k]) }); }); const o = { R, room, box, out, defs, all, say: (k, m) => room.handle(all[k], m), act: (k, ...a) => room.handle(all[k], { k: 'act', acts: a }), see: k => box[all[k]].state };
   if (go) { room.handle('host', { k: 'start' }); room.handle('host', { k: 'begin', yes: true }); all.forEach((t, k) => o.act(k, { t: 'keep', seat: k, ids: [] })); R.g.turn.seat = 0; R.g.first = 0; o.act(0, { t: 'draw', seat: 0 }); } return o;
 }
@@ -76,7 +78,7 @@ test('random games: nothing hidden gets out, and nobody gets stuck', () => {
       seen();
     }
     // from any mess, answering what you're asked always gets the game going again
-    for (let turn = 0; turn < 4; turn++) { const was = o.R.g.clock; for (let k = 0; k < 400 && o.R.g.clock === was; k++) { const p = k % n, L = o.see(p).live, s = o.see(p).state, x = (s.trig || []).filter(y => y.seat === p); if (x.length) o.act(p, { t: 'pass', ks: x.map(y => y.k), seat: p }); else if (L.need.includes(p)) ok(o, p); else if (s.turn.seat === p && s.combat) o.act(p, { t: 'damage', seat: p }); else if (s.turn.seat === p && !L.what) o.act(p, { t: 'nextTurn' }); } assert.notEqual(o.R.g.clock, was, 'stuck in game ' + g); seen(); }
+    for (let turn = 0; turn < 4; turn++) { const was = o.R.g.clock; for (let k = 0; k < 400 && o.R.g.clock === was; k++) { const p = k % n, L = o.see(p).live, s = o.see(p).state, x = (s.trig || []).filter(y => y.seat === p); if (x.length) o.act(p, { t: 'pass', ks: x.map(y => y.k), seat: p }); else if (L.need.includes(p)) ok(o, p); else if (s.turn.seat === p && s.combat) o.act(p, { t: 'damage', seat: p }); else if (s.turn.seat === p && !L.what) o.act(p, s.turn.phase === 'draw' && !s.turn.drew ? { t: 'draw', seat: p } : { t: 'nextTurn' }); } assert.notEqual(o.R.g.clock, was, 'stuck in game ' + g); seen(); }
     o.all.forEach((t, p) => { Object.keys(o.defs[t]).forEach(i => assert.ok(i === DOWN.id || i[0] === 'abcd'[p] || open.has(i), t + ' was shown ' + i)); });
     o.out.filter(x => x[1].k === 'state').forEach(([t, m]) => { const p = o.all.indexOf(t); Object.values(m.state.cards).forEach(c => assert.ok(c.o === p || !/^(hand|library)$/.test(c.z))); });
   }
