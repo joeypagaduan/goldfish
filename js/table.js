@@ -1024,7 +1024,8 @@ document.addEventListener('pointermove', e => {
   drag.mv.to(e.clientX, e.clientY);
   document.querySelectorAll('.over').forEach(x => x.classList.remove('over')); const z = dropAt(e); if (z) z.classList.add('over');
 });
-const dropAt = e => { const t = document.elementFromPoint(e.clientX, e.clientY); return t && t.closest('[data-drop]'); };
+const dropAt = e => { const t = document.elementFromPoint(e.clientX, e.clientY); if (!t) return null; const z = t.closest('[data-drop]'); if (z || !t.closest('.stack')) return z;
+  const u = document.elementsFromPoint(e.clientX, e.clientY).find(x => !x.closest('.stack')); return u && u.closest('[data-drop]'); }; // the board goes on under the panel of what's happening
 function endDrag() { document.querySelectorAll('.over').forEach(x => x.classList.remove('over')); document.querySelectorAll('.away').forEach(x => x.classList.remove('away')); if (drag && drag.g) { const w = drag.g.offsetWidth; dropped = { ids: drag.ids, at: Object.assign(drag.mv.stop(), { w: w * 1.06 }) }; drag.g.remove(); } if (drag && drag.m) drag.m.remove(); drag = null; }
 document.addEventListener('pointerup', e => { drop(e); settle(); });
 function drop(e) {

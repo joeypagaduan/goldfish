@@ -446,3 +446,5 @@ body:has(.table) #invited { left: 12px; right: auto; width: 228px; } body:has(.t
 @container (max-width: 310px) { .others .opp > .handfan { --fw: 28px; --gap: min(15px, 120px / var(--n)); width: 180px; margin-left: -90px; } .others .opp > .handfan ~ .head { margin-top: 25px; } }
 @media (max-height: 800px) { .table { --pw: min(clamp(54px, 11.7vh, 124px), calc((var(--side_) - 34px) / 2)); } .piles { gap: 5px; padding-bottom: 224px; } .track { padding: 7px 8px 8px; } .track #np { padding: 8px 6px; margin-bottom: 6px; } .fuse { height: 24px; margin: 2px 2px 4px; } }
 @media (max-height: 800px) { .opiles { --ow: clamp(24px, 4vh, 58px); gap: 2px; } .opiles:has(.exile_) { --ow: clamp(20px, 2.9vh, 58px); gap: 0; } .opiles:has(.exile_) .exile_ { line-height: 14px; } }
+/* messages don't get in the way of the cards under them */
+#toast { pointer-events: none; } #toast button { pointer-events: auto; }

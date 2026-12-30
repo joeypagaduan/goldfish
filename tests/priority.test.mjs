@@ -48,3 +48,9 @@ test('tapping lands during a step keeps your place, and removing your mark gives
   const o = table(['Ana', 'Bob'], { prio: 0 }); main(o); arm(o, 1); o.act(0, { t: 'phase', to: 'combat', seat: 0 }); o.act(1, { t: 'tap', ids: [o.R.g.seats[1].battlefield[0]], seat: 1 }); assert.equal(o.phase(), 'main1'); assert.deepEqual(o.live(0).need, [1]); o.say(1, { k: 'prefs', prio: 2 }); assert.equal(o.phase(), 'combat');
 });
 test('the time at a step is the same for everyone', () => { assert.equal(new Set([0, 1, 2, 3].map(r => allowed('step', r))).size, 1); assert.ok(allowed('step', 0) >= 10000); });
+test('you can move your own cards around your board at any time, and nobody else\u2019s', () => {
+  const o = table(['Ana', 'Bob']); main(o); arm(o, 0); arm(o, 1); arm(o, 1); const g = () => o.R.g, [b, c] = g().seats[1].battlefield, a = g().seats[0].battlefield[0];
+  o.act(1, { t: 'layout', seat: 1, free: true, at: { [b]: .2 } }); o.act(1, { t: 'order', ids: [b], row: 1, at: { [b]: .8 }, seat: 1 }); assert.deepEqual([g().cards[b].at, g().cards[b].row], [.8, 1]); assert.equal(o.box.host.state.state.cards[b].at, .8, 'everyone sees it'); assert.ok(!o.box.t1.no);
+  o.act(1, { t: 'order', ids: [c], row: 2, before: b, seat: 1 }); assert.deepEqual(g().seats[1].battlefield, [c, b]); o.act(1, { t: 'order', ids: [a], row: 2, at: { [a]: .5 }, seat: 1 }); assert.match(o.box.t1.no.text, /control/); o.act(1, { t: 'order', ids: [b], row: 9, seat: 1 }); assert.equal(g().cards[b].row, 1); assert.equal(g().cards[a].at, undefined);
+  const life = g().seats[0].life; o.act(0, { t: 'life', seat: 0, d: -1 }); o.act(1, { t: 'order', ids: [b], row: 1, at: { [b]: .1 }, seat: 1 }); assert.ok(o.live(0).undo, 'Ana can still take back that move'); o.say(0, { k: 'undo' }); assert.equal(g().seats[0].life, life);
+});
