@@ -12,7 +12,7 @@ Playtest Magic decks from Archidekt in a browser. Made for a computer screen. Pl
 
 The app doesn't enforce Magic's rules. In combat it reads power, toughness and printed keywords (flying, trample and so on) and works out the damage, which you can change. When you cast a spell or use an ability, it asks for modes, X and targets, and does the effects whose wording it fully understands. Anything else it lists for you to do by hand.
 
-Your own cards go further: kicker, adventures and omens, squad, offspring, echo, encore, unearth, eternalize, chosen creature types, and library searches. The app keeps track of what was chosen, but paying for anything other than spells is up to you, and lasting bonuses such as "creatures you control get +1/+1" still have to be added by hand.
+Your own cards go further: kicker, adventures and omens, squad, offspring, echo, encore, unearth, eternalize, chosen creature types, and library searches. The app keeps track of what was chosen, but paying for anything other than spells is up to you. Lasting bonuses (Equipment, Auras, "creatures you control get +1/+1", "for each artifact you control") are followed too, except for wordings the app can't read, which have to be added by hand.
 
 Opponents read common card wordings: mana, removal, counterspells, board wipes, card draw, ramp, tokens, +1/+1 counters, auras, equipment, planeswalkers, and triggers on entering, attacking, casting and each turn. Text they don't recognize is ignored, and spells they can't read at all stay in their hand. They judge your cards by size, cost and amount of text.
 
@@ -23,7 +23,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/answers.js` whether a player could respond right now, so the game only stops when they can
 - `js/spells.js` reads the player's own spells and abilities: targets, modes, X, and which effects are certain; `js/aim.js` choosing targets, and the arrows
 - `js/triggers.js` triggers on every player's cards, sagas included: which ones a move sets off, and what each does
-- `js/rules.js` what cards do to other cards all the time: keywords they give, abilities they take away, doubled triggers, tokens and counters, and who can't gain life. After every move the engine writes the keywords a card is given into `c.got`, and `has()` reads them
+- `js/rules.js` what cards do to other cards all the time: keywords they give, abilities they take away, doubled triggers, tokens and counters, and who can't gain life. After every move the engine writes the keywords a card is given into `c.got`, which `has()` reads, and the power and toughness it's given into `c.plus`, which `ptOf()` adds. `c.mod` is only for changes made by hand or until end of turn
 - `js/levels.js` Classes and Talents: the level counter, and which lines of the card count at that level
 - `js/dig.js` cards that look at or exile from the top of another library, and who may cast what they find; `js/rooms.js` Rooms, their doors, and which cards lie sideways
 - `js/fuse.js` the lightning fuse under the steps: how long you have to respond

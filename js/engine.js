@@ -5,7 +5,7 @@
 import { reading, fits, matches, ofKind } from './read.js';
 import { waved } from './steps.js';
 import { fired, finished } from './triggers.js';
-import { minted, counted, lending, gaining, inPlay } from './rules.js';
+import { minted, counted, lending, gaining, inPlay, swellsHost } from './rules.js';
 import { isClass, levelOf, upTo, after } from './levels.js';
 import { arrive, open } from './lands.js';
 import { bearer } from './marks.js';
@@ -226,7 +226,7 @@ function drift(s, p) {
 /** Takes back the power and toughness an opponent's aura or equipment gave. */
 function unboost(s, x) { const h = x.boost && s.cards[x.boost.to]; if (h) h.mod = [h.mod[0] - x.boost.p, h.mod[1] - x.boost.q]; x.boost = null; }
 function boost(s, x, h, b) { unboost(s, x); x.att = h.i; h.mod = [h.mod[0] + b.p, h.mod[1] + b.q]; x.boost = { to: h.i, p: b.p, q: b.q }; }
-function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null, aims: null, x: null, left: null, must: null, fate: null, lent: null, saga: null, half: null, adv: null, kick: null, kind: null, size: null, held: null, back: false, hack: null, base: null, dug: null, slip: null, got: null, hush: false, upon: null, door: null, bear: null, eyes: null, may: null, open: null, at: null, out: null }); }
+function clean(c) { Object.assign(c, { tapped: false, counters: {}, mod: [0, 0], att: null, row: null, down: false, face: 0, c: c.o, frozen: false, dmg: 0, tgt: null, fx: null, enter: null, boost: null, aura: false, eot: null, aims: null, x: null, left: null, must: null, fate: null, lent: null, saga: null, half: null, adv: null, kick: null, kind: null, size: null, held: null, back: false, hack: null, base: null, dug: null, slip: null, got: null, plus: null, hush: false, upon: null, door: null, bear: null, eyes: null, may: null, open: null, at: null, out: null }); }
 /** Nobody knows where in the shared library these are any more. Whoever placed them is told afterwards. */
 function forget(s, l) { s.seats.forEach(x => { if (x.knows) x.knows = x.knows.filter(i => !l.includes(i)); }); }
 function put(s, c, to, a) {
@@ -629,11 +629,12 @@ export function reduce(state, a, defs) {
   for (let k = 0; k < 6; k++) { const l = s.started ? finished(s, defs) : []; if (!l.length) break; const was = structuredClone(s); l.forEach(c => { log(s, c.c, 'Sacrificed ' + (face(defs[c.d], c).name || 'a saga') + ': its last chapter is done'); perish(s, c, null, true); }); watch(was, s, { t: 'sac' }, defs); }
   lend(s, defs); return s;
 }
-/** Works out which keywords every permanent has from other cards. A second look, since one can depend on another. */
+/** Works out which keywords every permanent has from other cards, and how much bigger or smaller they make it. A second look, since one can depend on another. */
 function lend(s, defs) {
+  s.seats.forEach(x => x.battlefield.forEach(i => { const c = s.cards[i]; if (c.boost && swellsHost(defs[c.d], c)) unboost(s, c); })); // its text is followed from here on, so it isn't counted twice
   for (let k = 0; k < 3; k++) {
-    const { got, hush } = lending(s, defs); let same_ = true;
-    s.seats.forEach(x => x.battlefield.forEach(i => { const c = s.cards[i], l = got[i] || null; if (String(c.got || '') !== String(l || '')) { c.got = l; same_ = false; } if (!!c.hush !== hush.has(i)) { c.hush = hush.has(i); same_ = false; } })); if (same_) return;
+    const { got, plus, hush } = lending(s, defs); let same_ = true;
+    s.seats.forEach(x => x.battlefield.forEach(i => { const c = s.cards[i], l = got[i] || null; if (String(c.got || '') !== String(l || '')) { c.got = l; same_ = false; } const z = plus[i] && (plus[i][0] || plus[i][1]) ? plus[i] : null; if (String(c.plus || '') !== String(z || '')) { c.plus = z; same_ = false; } if (!!c.hush !== hush.has(i)) { c.hush = hush.has(i); same_ = false; } })); if (same_) return;
   }
 }
 /** Puts the triggers a move set off in line. */
@@ -871,7 +872,7 @@ function step(state, a, defs) {
 export function ptOf(c, def) {
   const f = c.down ? { p: '2', q: '2' } : c.size ? { p: String(c.size[0]), q: String(c.size[1]) } : face(def, c);
   const n = (c.counters['+1/+1'] || 0) - (c.counters['-1/-1'] || 0);
-  if (f.p == null) return null;
+  if (f.p == null) return null; const [bp, bq] = (c.z === 'battlefield' && c.plus) || [0, 0]; // from other cards
   const add = (v, d) => (/^-?\d+$/.test(v) ? String(+v + d) : d ? v + (d > 0 ? '+' : '') + d : v);
-  return { p: add(f.p, n + c.mod[0]), q: add(f.q, n + c.mod[1]), changed: !!(n || c.mod[0] || c.mod[1] || c.size) };
+  return { p: add(f.p, n + c.mod[0] + bp), q: add(f.q, n + c.mod[1] + bq), changed: !!(n || c.mod[0] || c.mod[1] || bp || bq || c.size) };
 }

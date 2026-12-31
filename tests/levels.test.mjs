@@ -42,7 +42,7 @@ test('opponents level their Classes with spare mana', () => {
 });
 test('lifelink from an Aura or Equipment, and gone again with it', () => {
   for (const [d, words] of [['ghost', ['lifelink']], ['link', ['lifelink']], ['collar', ['lifelink', 'deathtouch']], ['hammer', ['lifelink', 'trample']]]) {
-    let s = game(), b = put(s, 0, 'bear'), x = put(s, 0, d); s = go(s, { t: 'attach', id: x, to: b, seat: 0 }); words.forEach(w => assert(k(s, b, w), d + ' ' + w)); const f = go(s, { t: 'attack', seat: 0, list: [{ id: b, to: 1 }] }); assert.equal(combatResult(f, defs).gain[0], 2); const e = go(f, { t: 'damage', seat: 0 }); assert.deepEqual([e.seats[0].life, e.seats[1].life], [42, 38]);
+    let s = game(), b = put(s, 0, 'bear'), x = put(s, 0, d); s = go(s, { t: 'attach', id: x, to: b, seat: 0 }); words.forEach(w => assert(k(s, b, w), d + ' ' + w)); const f = go(s, { t: 'attack', seat: 0, list: [{ id: b, to: 1 }] }); const n = { ghost: 3, hammer: 5 }[d] || 2; assert.equal(combatResult(f, defs).gain[0], n); const e = go(f, { t: 'damage', seat: 0 }); assert.deepEqual([e.seats[0].life, e.seats[1].life], [40 + n, 40 - n]);
     s = go(s, { t: 'move', ids: [x], to: 'graveyard', seat: 0 }); assert(!k(s, b, 'lifelink')); assert(!s.cards[b].got);
   }
 });
