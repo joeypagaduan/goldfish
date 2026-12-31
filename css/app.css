@@ -466,3 +466,7 @@ body:has(.table) #invited { left: 12px; right: auto; width: 228px; } body:has(.t
 .card.phased .veil::after { content: ""; position: absolute; inset: -20% -60%; background: linear-gradient(105deg, #fff0 42%, #d9f4ff73 50%, #fff0 58%); animation: drift 5.200s ease-in-out infinite; }
 .card.phased .away_ { position: absolute; inset: 50% 0 auto; translate: 0 -50%; padding: .35em 0; text-align: center; background: linear-gradient(90deg, #0c1a2400, #0c1a24d9 18% 82%, #0c1a2400); color: #d5f1ff; font-size: min(calc(var(--w, 100px) * .155), 15px); font-weight: 700; letter-spacing: .01em; line-height: 1.2; white-space: nowrap; pointer-events: none; }
 @keyframes drift { 0%, 20% { translate: -55% 0; } 80%, 100% { translate: 55% 0; } } @media (prefers-reduced-motion: reduce) { .card.phased .veil::after { animation: none; opacity: 0; } }
+
+/* the privacy notice, a page of its own */
+a { color: var(--ac); } .splash a { color: inherit; } .legal { max-width: 78ch; margin: 0 auto; padding: 32px 24px 72px; font-size: 16px; line-height: 1.6; } .legal h1 { margin: 20px 0 4px; font-size: 38px; letter-spacing: -.03em; } .legal h2 { margin: 34px 0 8px; font-size: 21px; } .legal p + p { margin-top: 10px; } .legal ul { margin: 0; padding-left: 22px; } .legal li { margin: 6px 0; } .legal ul + p, .legal .wide + p { margin-top: 12px; }
+.legal .wide { overflow-x: auto; } .legal table { border-collapse: collapse; min-width: 600px; font-size: 15px; } .legal th, .legal td { text-align: left; vertical-align: top; padding: 10px 14px 10px 0; border-bottom: 1px solid var(--edge); }

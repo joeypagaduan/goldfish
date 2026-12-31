@@ -107,6 +107,7 @@ People sign in with Google (Firebase Authentication), and their decks and settin
 Firestore: `users/{uid}` (Archidekt username, settings, which decks were added), `own/` (decks they added) and `archidekt/` (copies of their Archidekt decks, plus `index`).
 
 - Publish the rules after changing them: `firebase deploy --only firestore:rules --project goldfish-b49fc`
+- `privacy.html` is the privacy notice, linked from the sign-in screen, Settings (Account and About) and Google's consent screen. Keep it true: when the app starts to keep, share or send something new, or uses a new service, change the notice and its date. `everything()` in `js/account.js` is what Download my data gives, and `erase()` what deleting an account removes, so new places to store things go in both.
 - Test locally: `firebase emulators:start --project demo-goldfish`, and set `gf_emulator` to `1` in the browser's localStorage. For a local run of the page, `localhost` has to be an authorized domain in Firebase.
 
 ## Decks from Archidekt

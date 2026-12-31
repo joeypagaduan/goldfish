@@ -97,6 +97,16 @@ export async function follow(name) {
   if (!prof) await soon(refresh(), 6000); await S.setDoc(at(), { archidekt: name, asked: S.serverTimestamp() }, { merge: true }); prof.archidekt = name; prof.asked = (await S.getDoc(at())).data().asked.toMillis();
   if (!name) { const l = await S.getDocs(S.collection(db, 'users', me.uid, 'archidekt')); await Promise.all(l.docs.map(d => S.deleteDoc(d.ref))); }
 }
+/** Times as text, all the way down, so a copy can be read without this app. */
+const readable = v => (v && typeof v.toDate === 'function' ? v.toDate().toISOString() : Array.isArray(v) ? v.map(readable) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'json' && typeof x === 'string' ? JSON.parse(x) : readable(x)])) : v);
+/** A copy of everything kept about you, online and the game in progress in this browser. */
+export async function everything() {
+  const uid = me.uid, rows = async q => (await S.getDocs(q)).docs.map(d => Object.assign({ id: d.id }, readable(d.data()))), one = async (...p) => { const x = await S.getDoc(S.doc(db, ...p)); return x.exists() ? readable(x.data()) : null; }, mine = k => rows(S.collection(db, 'users', uid, k)), where = (c, k, op) => rows(S.query(S.collection(db, c), S.where(k, op, uid)));
+  const [account, archidekt, games, table, online, sent, got, friends, own, game] = await Promise.all([one('users', uid), mine('archidekt'), mine('games'), one('tables', uid), one('online', uid), where('invites', 'from', '=='), where('invites', 'to', '=='), where('friends', 'who', 'array-contains'), Promise.all(Object.keys((prof || {}).own || {}).map(async id => Object.assign({ id: id }, await one('users', uid, 'own', id)))), D.getKv('game')]);
+  for (const p of friends) if (p.status === 'yes') { p.messages = []; for (let last = null; ;) { const c = S.collection(db, 'friends', p.id, 'messages'), l = (await S.getDocs(last ? S.query(c, S.orderBy('at'), S.startAfter(last), S.limit(100)) : S.query(c, S.orderBy('at'), S.limit(100)))).docs; p.messages.push(...l.map(d => readable(d.data()))); if (l.length < 100) break; last = l[l.length - 1]; } }
+  if (account && typeof account.prefs === 'string') try { account.prefs = JSON.parse(account.prefs); } catch (e) { /* as it is */ }
+  return { made: new Date().toISOString(), signIn: { id: uid, name: me.name, email: me.email, photo: auth.currentUser.photoURL, since: auth.currentUser.metadata.creationTime, last: auth.currentUser.metadata.lastSignInTime }, account, decks: own, archidekt, games, table, online, invites: { sent, received: got }, friends, gameInProgress: game || null };
+}
 /** Deletes everything stored online and in this browser, and the sign-in itself. */
 export async function erase() {
   const uid = me.uid, [l, games] = await Promise.all(['archidekt', 'games'].map(x => S.getDocs(S.collection(db, 'users', uid, x)))), own = Object.keys((prof || {}).own || {}).concat(W.saved().map(x => x.id)), name = (prof || {}).name; prof = null; // nothing is saved from here on
