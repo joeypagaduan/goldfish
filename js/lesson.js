@@ -1,5 +1,6 @@
 // The tutorial: a short practice game on a real table, with someone pointing. It's never saved, so a game in progress stays as it was.
 import { $, modal, closeModal } from './ui.js';
+import { touch, compact, fingered } from './touch.js';
 import { newGame } from './engine.js';
 import { botSeat } from './bot.js';
 import { openTable, closeTable, peekTable } from './table.js';
@@ -21,19 +22,19 @@ const named = (z, n) => [...document.querySelectorAll(z + ' .card')].find(e => {
 /** The steps. on: what to point at. until: what moves the lesson along by itself; without it there's a Next button. */
 export const STEPS = [
   { on: () => $('.dlg [data-do=keep]'), say: 'This is a practice game, already a few turns in. You start with seven cards. Click <b>Keep</b>.', below: true, until: t => t.state.started },
-  { on: () => $('#pv'), say: 'Point at any card to read it here. Hold <kbd>Z</kbd> to make it even bigger.' },
+  { on: () => (touch() ? named('#hd', 'Grizzly Bears') : $('#pv')), say: 'Point at any card to read it here. Hold <kbd>Z</kbd> to make it even bigger.', tap: 'Press and hold any card to read it, and to see what it can do. Close it again with the \u00d7.' },
   { on: () => named('#hd', 'Forest'), say: 'Your hand is down here. Click a <b>Forest</b> to play it.', until: t => t.state.seats[0].battlefield.length > 2 },
-  { on: () => named('#hd', 'Grizzly Bears'), say: 'Now click <b>Grizzly Bears</b> to cast it. You keep track of mana yourself: click a land to tap it, if you like.', until: t => count(t.state, 0, 'Grizzly Bears') > 0, wait: t => t.state.stack.length > 0 && 'It\u2019s waiting on the stack. Press <kbd>Space</kbd> to let it resolve.' },
-  { on: () => $('#nx'), say: 'New creatures can\u2019t attack until your next turn. Click <b>Next turn</b> at the bottom right, or press <kbd>N</kbd>. The big button above it goes one phase at a time.', until: t => t.state.turn.n > 1 || t.state.turn.seat !== 0 },
-  { on: () => $('.opp') || $('#ot'), say: 'Your opponent plays now. If the game stops to ask you something, <kbd>Space</kbd> lets it happen.', until: t => t.state.turn.seat === 0 && t.state.turn.n > 1 },
+  { on: () => named('#hd', 'Grizzly Bears'), say: 'Now click <b>Grizzly Bears</b> to cast it. You keep track of mana yourself: click a land to tap it, if you like.', until: t => count(t.state, 0, 'Grizzly Bears') > 0, wait: t => t.state.stack.length > 0 && (touch() ? 'It\u2019s waiting on the stack. Tap <b>Resolve</b>.' : 'It\u2019s waiting on the stack. Press <kbd>Space</kbd> to let it resolve.') },
+  { on: () => $('#nx'), say: 'New creatures can\u2019t attack until your next turn. Click <b>Next turn</b> at the bottom right, or press <kbd>N</kbd>. The big button above it goes one phase at a time.', tap: 'New creatures can\u2019t attack until your next turn. Tap <b>Next turn</b> at the bottom right. The big button above it goes one phase at a time.', until: t => t.state.turn.n > 1 || t.state.turn.seat !== 0 },
+  { on: () => (compact() && $('.tab_')) || $('.opp') || $('#ot'), say: 'Your opponent plays now. If the game stops to ask you something, <kbd>Space</kbd> lets it happen.', tap: 'Your opponent plays now, and a note says what they do. If the game stops to ask you something, the orange button lets it happen.', until: t => t.state.turn.seat === 0 && t.state.turn.n > 1 },
   { on: t => (t.aiming ? named('.opp', 'Walking Corpse') : named('#hd', 'Lightning Bolt')), say: 'Your turn again. Cards untap and you draw by yourself. Click <b>Lightning Bolt</b>.', until: t => { const c = at(t.state, 'bolt'); return c.z !== 'hand' && !t.aiming; }, wait: t => t.aiming && 'Now click what it should hit: their <b>Walking Corpse</b>.' },
-  { on: () => $('.stack [data-do=resolve]') || $('.stack'), say: 'Your spell is on the stack, where players can respond to it. Press <kbd>Space</kbd> to resolve it.', until: t => !t.state.stack.length && at(t.state, 'bolt').z !== 'stack' },
+  { on: () => $('.stack [data-do=resolve]') || $('.stack'), say: 'Your spell is on the stack, where players can respond to it. Press <kbd>Space</kbd> to resolve it.', tap: 'Your spell is on the stack, where players can respond to it. Tap <b>Resolve</b>.', until: t => !t.state.stack.length && at(t.state, 'bolt').z !== 'stack' },
   { on: () => $('.phases [data-v=combat]'), say: 'Time to attack. Click <b>Combat</b>, the crossed swords at the bottom right.', until: t => t.state.turn.phase === 'combat' || !!t.state.turn.fought },
-  { on: t => (t.picked ? $('[data-do=attack]') : named('.mine', 'Grizzly Bears')), say: 'Press on <b>Grizzly Bears</b> and drag the lightning to your opponent\u2019s board.', until: t => !!t.state.combat || !!t.state.turn.fought, wait: t => t.picked > 0 && 'Now click <b>Attack</b>, or press <kbd>Space</kbd>.' },
-  { on: () => $('[data-do=damage]') || $('#ft'), say: 'They get to block first. Then press <kbd>Space</kbd> to deal the damage.', until: t => !t.state.combat },
+  { on: t => (t.picked ? $('[data-do=attack]') : named('.mine', 'Grizzly Bears')), say: 'Press on <b>Grizzly Bears</b> and drag the lightning to your opponent\u2019s board.', until: t => !!t.state.combat || !!t.state.turn.fought, wait: t => t.picked > 0 && (touch() ? 'Now tap <b>Attack</b>.' : 'Now click <b>Attack</b>, or press <kbd>Space</kbd>.') },
+  { on: () => $('[data-do=damage]') || $('#ft'), say: 'They get to block first. Then press <kbd>Space</kbd> to deal the damage.', tap: 'They get to block first. Then tap the orange button to deal the damage.', until: t => !t.state.combat },
   { on: () => $('.undo'), say: 'Changed your mind? Click <b>Undo</b>. You can go back as far as you like.', until: t => t.undone > 0 },
-  { on: () => named('.mine', 'Forest') || $('.mine'), say: 'For anything the game doesn\u2019t do by itself, <b>right-click a card</b>: counters, tokens, moving it and more. Try it.', until: () => !$('#menu').hidden },
-  { on: () => null, say: 'That\u2019s it! Press <kbd>?</kbd> in a game to see every shortcut. You can take this tutorial again from Settings.', last: true },
+  { on: () => named('.mine', 'Forest') || $('.mine'), say: 'For anything the game doesn\u2019t do by itself, <b>right-click a card</b>: counters, tokens, moving it and more. Try it.', tap: 'For anything the game doesn\u2019t do by itself, <b>press and hold a card</b>: counters, moving it and more. Try it.', until: () => !$('#menu').hidden },
+  { on: () => null, say: 'That\u2019s it! Press <kbd>?</kbd> in a game to see every shortcut. You can take this tutorial again from Settings.', tap: 'That\u2019s it! The menu at the top (<b>Menu</b>, or <b>More</b> on a big tablet) has everything else. You can take this tutorial again from Settings.', last: true },
 ];
 
 /** Starts the lesson. done(finished) runs when it ends, is skipped, or the player quits the table. */
@@ -43,7 +44,7 @@ export function startLesson(done) {
   let shown = '';
   function look() {
     if (over) return; const t = peekTable(); if (!t || !t.lesson) { over = true; clearInterval(timer); box.remove(); ring.remove(); return; } const s = STEPS[k]; if (s.until && Date.now() - since > 500 && s.until(t)) return go(k + 1);
-    const text = (s.wait && s.wait(t)) || s.say; if (text !== shown) { shown = text; box.innerHTML = '<p aria-live="polite">' + text + '</p><div class="row"><small>' + (k + 1) + ' of ' + STEPS.length + '</small>' + (s.last ? '<button class="go" data-c="end">Finish</button>' : (s.until ? '<button class="plain" data-c="next">Skip this step</button>' : '<button class="go" data-c="next">Next</button>') + '<button class="plain" data-c="quit">End tutorial</button>') + '</div>'; }
+    const w = s.wait && s.wait(t), text = (w && touch() ? fingered(w) : w) || (touch() && (s.tap || fingered(s.say))) || s.say; if (text !== shown) { shown = text; box.innerHTML = '<p aria-live="polite">' + text + '</p><div class="row"><small>' + (k + 1) + ' of ' + STEPS.length + '</small>' + (s.last ? '<button class="go" data-c="end">Finish</button>' : (s.until ? '<button class="plain" data-c="next">Skip this step</button>' : '<button class="go" data-c="next">Next</button>') + '<button class="plain" data-c="quit">End tutorial</button>') + '</div>'; }
     const e = s.on(t), r = e && e.isConnected ? e.getBoundingClientRect() : null, W = box.offsetWidth, H = box.offsetHeight, gap = 16; ring.hidden = !r || !r.width; if (!r || !r.width) { box.style.left = (innerWidth - W) / 2 + 'px'; box.style.top = Math.max(20, innerHeight * .3) + 'px'; return; }
     ring.style.cssText = 'left:' + (r.left - 5) + 'px;top:' + (r.top - 5) + 'px;width:' + (r.width + 10) + 'px;height:' + (r.height + 10) + 'px';
     // above, below, or beside it: wherever it fits

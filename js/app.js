@@ -17,6 +17,7 @@ import { statsPage } from './stats.js';
 import { lookInside } from './deckview.js';
 import { startLesson, offerLesson } from './lesson.js';
 import { APP_VERSION, MAKER } from './config.js';
+import { fingers, installCard } from './touch.js';
 
 const app = $('#app');
 let decks = [], index = { players: [] }, precons = [], busy = '', saved = null, find = '', tab = 'home', page = '', loaded = false, chip = '', games = null, picking = false, picked = new Set(), all = []; // all: every folder of decks, hidden ones too
@@ -43,7 +44,7 @@ async function home(to) {
 }
 const TABS = [['home', 'Home'], ['play', 'Play'], ['tables', 'Tables'], ['friends', 'Friends'], ['stats', 'Stats'], ['add', 'Decks and Sleeves'], ['settings', 'Settings']];
 /** The pages inside a tab. The first one is where the tab opens. */
-const SUBS = { add: [['', ['Add Decks', 'Sleeves']]], settings: [['Settings', ['Account', 'Decks to show', 'Options', 'Sound']], ['Help', ['FAQ', 'Features']], ['Goldfish', ['Share', 'About']]] };
+const SUBS = { add: [['', ['Add Decks', 'Sleeves']]], settings: [['Settings', ['Account', 'Decks to show', 'Options', 'Sound']], ['Help', ['FAQ', 'Features']], ['Goldfish', ['Install', 'Share', 'About']]] };
 const subs = (t, cls) => '<div class="' + cls + '" role="group" aria-label="' + TABS.find(x => x[0] === t)[1] + '">' + SUBS[t].map(([g, l]) => (g ? '<b>' + g + '</b>' : '') + l.map(n => '<button data-do="page" data-page="' + n + '" aria-pressed="' + (n === page) + '">' + titleOf(n) + '</button>').join('') + (g === 'Help' ? '<button data-do="lesson">Tutorial</button>' : '')).join('') + '</div>';
 const FOOT = '<footer>Goldfish ' + APP_VERSION + ', created by ' + esc(MAKER) + '. Card data and images come from Scryfall, decks from Archidekt, precon decklists from MTGJSON. Unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. \u00a9Wizards of the Coast LLC.</footer>';
 const every = () => all.flatMap(s => s.decks), cmdOf = d => d.cmd.map(n => n.split(' // ')[0]).join(' + '), count = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
@@ -56,7 +57,7 @@ const redraw = () => { if ($('.home nav', app) && !(app.contains(document.active
 /** The home screen: what you can do now, and who's around. */
 function homeTab() {
   const at = atTable(), seat = !at && seated();
-  return '<section class="splash in"><div class="say"><h2>' + (named() ? 'Ready to play, ' + esc(myName()) + '?' : 'Ready to play?') + '</h2><div class="row"><button class="go" data-do="' + (saved ? 'resume' : 'in') + '">' + (saved ? 'Resume game' : 'Play') + '</button>' + (saved ? '<button data-do="in">Your decks</button>' : '') + '<button data-do="' + (seat ? 'rejoin' : 'tables') + '">' + (at ? 'Go to your table' : seat ? 'Back to your table' : 'Play with friends') + '</button></div><p class="by">Created by <b>' + esc(MAKER) + '</b></p></div>' + SCENE + '</section>' +
+  return '<section class="splash in"><div class="say"><h2>' + (named() ? 'Ready to play, ' + esc(myName()) + '?' : 'Ready to play?') + '</h2><div class="row"><button class="go" data-do="' + (saved ? 'resume' : 'in') + '">' + (saved ? 'Resume game' : 'Play') + '</button>' + (saved ? '<button data-do="in">Your decks</button>' : '') + '<button data-do="' + (seat ? 'rejoin' : 'tables') + '">' + (at ? 'Go to your table' : seat ? 'Back to your table' : 'Play with friends') + '</button></div><p class="by">Created by <b>' + esc(MAKER) + '</b></p></div>' + SCENE + '</section>' + installCard() +
     '<div class="trio"><section class="box"><h2>Tables</h2>' + (at ? '<p class="soft">Your table is open while you look around. It\u2019s on the Tables tab.</p><button data-do="tables">Go to your table</button>' : '<div data-live="list"></div><button data-do="tables">See all tables</button>') + '</section><section class="box"><h2>Online now</h2><div data-people="few"></div></section><section class="box"><h2>Friends</h2><div data-people="pals"></div></section></div>';
 }
 function draw() {
@@ -64,7 +65,7 @@ function draw() {
   app.onclick = click; app.onsubmit = submit; app.onchange = change; app.oninput = e => { if (e.target.id === 'dq') { find = e.target.value; sift(); } };
   app.innerHTML = '<div class="home"><header><h1>gold<i>fish</i></h1><nav aria-label="Main">' + TABS.map(([k, n]) => '<button data-do="tab" data-tab="' + k + '"' + (k === tab ? ' aria-current="page"' : '') + '>' + n + (k === 'tables' ? '<i data-live="count"></i>' : k === 'friends' ? '<i data-people="count"></i>' : '') + '</button>').join('') + '</nav></header><main class="tab-' + tab + '">' +
     VIEWS[tab]() + '</main><p class="soft say" role="status">' + esc(busy) + '</p>' + FOOT + '</div>';
-  app.querySelectorAll('img').forEach(i => { i.onerror = () => { i.hidden = true; }; }); if ($('#hn')) parts(); if (tab === 'tables') tableDrawn(); const pc = $('.precons', app); if (pc) $('summary', pc).onclick = () => localStorage.setItem('gf_precons', pc.open ? 'shut' : 'open'); sift(); lookForTables(); lookForPeople();
+  app.querySelectorAll('img').forEach(i => { i.onerror = () => { i.hidden = true; }; }); if ($('#hn')) parts(); if (tab === 'tables') tableDrawn(); const pc = $('.precons', app); if (pc) $('summary', pc).onclick = () => localStorage.setItem('gf_precons', pc.open ? 'shut' : 'open'); sift(); lookForTables(); lookForPeople(); fingers(app); const at = $('.home nav [aria-current]', app), nav = at && at.parentNode; if (nav && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = at.offsetLeft - nav.offsetLeft - (nav.clientWidth - at.offsetWidth) / 2;
 }
 
 /* ---------- play ---------- */

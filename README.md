@@ -1,6 +1,6 @@
 # Goldfish
 
-Playtest Magic decks from Archidekt in a browser. Made for a computer screen. Plain HTML, CSS and JavaScript, with nothing to build.
+Playtest Magic decks from Archidekt in a browser. Made for computers, tablets and phones. Plain HTML, CSS and JavaScript, with nothing to build.
 
 **Run it:** `python3 -m http.server 8080 --bind 127.0.0.1`, then open http://localhost:8080. **Test it:** `npm test`.
 
@@ -48,6 +48,8 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/music.js` background music: original tunes written as notes, the instruments that play them, and which one plays when
 - `js/room.js` a live game as the host runs it: whose move is allowed, who still has to answer, and what each player may see; `js/net.js` connections; `js/voice.js` voice chat; `js/chat.js` text chat and reactions; `js/live.js` the Tables tab and lobby
 - `js/people.js` usernames, photos, the list of tables going on, and saved results; `js/stats.js` the Stats tab
+- `js/touch.js` phones and tablets: which layout, full screen, keeping the screen on, installing
+- `js/seats.js` whose board shows when there's room for one, and what its player just did
 - `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
 - `js/library.js` every deck by Archidekt folder, which are hidden, favorites, and folders people make themselves; `js/icons.js` the badges for how opponents play

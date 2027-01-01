@@ -1,4 +1,5 @@
 // Card movement. The table redraws at once; this then plays each card from where it was to where it is now.
+import { compact } from './touch.js';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const GLIDE = 'cubic-bezier(.22, .9, .28, 1)', flying = new Map();
 const mid = r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
@@ -62,11 +63,11 @@ let onstage = null;
 export const showing = () => !!(onstage && !onstage.seen);
 /**
  * Brings a card from where it was to the middle of the screen, large, then shrinks it into its place.
- * o: { ac: the player's color, sparks: [colors], who, verb, chief: a commander, hold: ms, stay(): keep it up a little longer? }
+ * o: { ac: the player's color, sparks: [colors], who, verb, chief: a commander, hold: ms, stay(): keep it up a little longer?, home(): where it goes when its board isn't showing }
  */
 export function spotlight(i, el, from, o) {
   if (calm.matches) return; if (onstage) onstage.clear(); land(i);
-  const H = Math.min(innerHeight * .7, innerWidth * .5), W = H / 1.394, cx = innerWidth / 2, cy = innerHeight * .48, start = from || { x: cx, y: innerHeight + H / 2, w: W * .4, rot: 0 };
+  const small = compact(), H = small ? Math.min(innerHeight * .66, innerWidth * .62) : Math.min(innerHeight * .7, innerWidth * .5), W = H / 1.394, cx = innerWidth * (small ? .3 : .5), cy = innerHeight * .48, /* on a phone, beside what you can answer with */ start = from || { x: cx, y: innerHeight + H / 2, w: W * .4, rot: 0 };
   const stage = document.createElement('div'), box = document.createElement('div'), inner = document.createElement('div'), c = el.cloneNode(true), src = c.querySelector('img');
   stage.className = 'stage' + (o.chief ? ' chief' : ''); stage.style.cssText = '--ac:' + (o.chief ? '#ffd36b' : o.ac) + ';--x:' + cx + 'px;--y:' + cy + 'px;--h:' + H + 'px'; stage.innerHTML = '<div class="rays"></div><div class="ring"></div><div class="ring two"></div>';
   c.removeAttribute('data-i'); c.className = 'card'; c.style.cssText = ''; c.querySelectorAll('.tags, .pt').forEach(x => x.remove()); c.insertAdjacentHTML('beforeend', '<div class="sheen"></div>');
@@ -85,8 +86,8 @@ export function spotlight(i, el, from, o) {
   const leave = () => {
     me.seen = true; if (!box.isConnected) return; if (o.stay && o.stay()) { t = setTimeout(leave, 100); return; }
     stage.classList.add('off'); const r = el.isConnected && el.getBoundingClientRect(); if (!r || !r.width) return land(i);
-    const to = mid(r), out = box.animate([{ transform: 'translate(0,0) rotate(0deg) scale(1)' }, { transform: 'translate(0,-14px) rotate(2deg) scale(1.05)', offset: .2 }, { transform: 'translate(' + (to.x - cx) + 'px,' + (to.y - cy) + 'px) rotate(' + (el._rot || 0) + 'deg) scale(' + el.offsetWidth / W + ')' }], { duration: 460, easing: 'cubic-bezier(.5, 0, .2, 1)', fill: 'both' });
-    out.onfinish = () => { if (!flying.get(i) || flying.get(i).box !== box) return; land(i); thud(el, o.chief ? '#ffd36b' : o.ac); if (o.down) o.down(); };
+    const away = o.home && o.home(), hr = away && away.getBoundingClientRect(), to = hr && hr.width ? mid(hr) : mid(r), k = hr && hr.width ? 24 : el.offsetWidth, out = box.animate([{ transform: 'translate(0,0) rotate(0deg) scale(1)' }, { transform: 'translate(0,-14px) rotate(2deg) scale(1.05)', offset: .2 }, { transform: 'translate(' + (to.x - cx) + 'px,' + (to.y - cy) + 'px) rotate(' + (el._rot || 0) + 'deg) scale(' + k / W + ')' }], { duration: 460, easing: 'cubic-bezier(.5, 0, .2, 1)', fill: 'both' });
+    out.onfinish = () => { if (!flying.get(i) || flying.get(i).box !== box) return; land(i); thud(hr && hr.width ? away : el, o.chief ? '#ffd36b' : o.ac); if (o.down) o.down(); };
   };
   t = setTimeout(leave, IN + o.hold);
 }
