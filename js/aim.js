@@ -43,10 +43,10 @@ export const skipTargets = () => now && finish(null);
 export function cancelAim() { if (!now) return; now = null; closeModal(); show(); toast(''); }
 /** Lights up what can be chosen. Runs after every redraw. */
 export function show() {
-  document.querySelectorAll('.legal, .aimed').forEach(x => x.classList.remove('legal', 'aimed')); const old = $('#aimbar'), tb = $('.table'); if (tb && tb.classList.contains('aiming') !== !!now) { tb.classList.toggle('aiming', !!now); if (tb.classList.contains('foe_')) T.fit(); } if (!now) { if (old) old.remove(); return keep(); }
+  document.querySelectorAll('.legal, .aimed').forEach(x => x.classList.remove('legal', 'aimed')); const old = $('#aimbar'), tb = $('.table'); if (tb && tb.classList.contains('aiming') !== !!now) { tb.classList.toggle('aiming', !!now); if (tb.classList.contains('foe_')) T.fit(); } if (!now) { if (old) old.remove(); T.seek(); return keep(); }
   const slot = now.slots[now.k], l = now.picks[now.k], b = old || document.createElement('div'), all = every(), cards = slot.kinds[0] === 'card', many = slot.max > 1 || !slot.min; all.forEach(w => { const e = spotOf(w); if (e) e.classList.add('legal'); }); now.picks.flat().forEach(w => { const e = spotOf(w); if (e) e.classList.add('aimed'); });
   b.id = 'aimbar'; b.style.setProperty('--ac', T.color(now.seat)); b.innerHTML = '<div><b>' + esc(now.name) + '</b><span>' + (all.length || slot.loose ? 'Choose ' : 'Nothing here is ') + esc(slot.label) + (now.slots.length > 1 ? ' (' + (now.k + 1) + ' of ' + now.slots.length + ')' : '') + '</span></div>' + (many ? '<button class="go" data-aim="next"' + (l.length || !slot.min ? '' : ' disabled') + '>Done' + (l.length ? ' (' + l.length + ')' : '') + '</button>' : '') + '<button data-aim="skip" title="Esc">No target</button><button class="plain" data-aim="cancel">Cancel</button>';
-  fingers(b); b.onclick = e => { const x = e.target.closest('[data-aim]'); if (x) ({ next, skip: skipTargets, cancel: cancelAim })[x.dataset.aim](); }; if (!old) document.body.append(b);
+  T.seek(); fingers(b); b.onclick = e => { const x = e.target.closest('[data-aim]'); if (x) ({ next, skip: skipTargets, cancel: cancelAim })[x.dataset.aim](); }; if (!old) document.body.append(b);
   if (cards) graves(all); keep();
 }
 /** Targets in graveyards are chosen from a list. */

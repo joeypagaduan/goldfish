@@ -14,7 +14,7 @@ import { opt, keepOpts, openSettings, optionChanged, mixer, speaker, mute } from
 import { temper, driven, goaded } from './icons.js';
 import { answer, noBlocks, mostX } from './answers.js';
 import { barred, because, crowd as crowdOf, crowded, notes } from './evade.js';
-import { ways, xOf, parse, aimed, auraOf, startsWith, abilities, legal, kicked, asksType, withType } from './spells.js';
+import { ALONE, ways, xOf, parse, aimed, auraOf, startsWith, abilities, legal, kicked, asksType, withType } from './spells.js';
 import { heaps } from './heap.js';
 import { connect, chosen, pointer, aiming, source, endOf, pickTargets, choose, next as nextTarget, skipTargets, cancelAim, show as lightUp, askWay, askKick, askKind, askModes, askX, askShares } from './aim.js';
 import { again as reuse } from './snack.js';
@@ -75,7 +75,7 @@ export function openTable(game, onLeave) {
   walk = null; walkAt = -1; reveal = null; known = new Set(Object.keys(G.defs)); myKey = sent = ''; sentSlv = null; dress(); came = {}; gone = {}; redo_ = null; clearTimeout(okT);
   me = G.live ? Math.max(0, G.live.me) : Math.max(0, st().seats.findIndex(s => s.kind === 'deck' && !s.kept)); if (st().started && !G.live) me = isHuman(st().seats[st().turn.seat]) ? st().turn.seat : st().seats.findIndex(isHuman);
   if (!G.toks) G.toks = []; flash = null; marked = []; tried.clear(); chain = 0; clearTimeout(pumpT);
-  connect({ state: st, defs: () => G.defs, el: i => { const e = els[i]; const v = e && e.isConnected ? inView(e) : null; return v && v.offsetWidth ? v : null; }, fit: () => fit(), own: i => { const e = els[i]; return e && e.isConnected ? e : null; }, color: p => mat(p)[2], name: w => (/^p\d/.test(w) ? st().seats[+w.slice(1)].name : f(card(w)).name), copy: i => { const e = cardEl(i, true); e.onmouseenter = () => preview(i); return e; } }, arrows);
+  connect({ state: st, defs: () => G.defs, el: i => { const e = els[i]; const v = e && e.isConnected ? inView(e) : null; return v && v.offsetWidth ? v : null; }, fit: () => fit(), seek, own: i => { const e = els[i]; return e && e.isConnected ? e : null; }, color: p => mat(p)[2], name: w => (/^p\d/.test(w) ? st().seats[+w.slice(1)].name : f(card(w)).name), copy: i => { const e = cardEl(i, true); e.onmouseenter = () => preview(i); return e; } }, arrows);
   stageAt({ name: p => (st().seats[p] || {}).name || 'Someone', tint, face: p => dot(p).replace('<button', '<i').replace('</button', '</i') + face(p), home: placeOf, pile: p => { const e = shared() ? $('[data-pile="library"]') : p === me && !watching() ? $('[data-pile="library"]') : $('[data-opile="' + p + ' library"]'); return e && e.offsetWidth ? e : null; }, middle: () => $('#md').getBoundingClientRect(), card: frontOf, slim: () => modalOpen() || aiming() || !!drag || !!sel.size && !!viewer, ready: () => !showing() && !!$('#md'), shared, whose: p => (p === me && !watching() ? 'your' : (st().seats[p] || {}).name + '\u2019s') });
   app.onsubmit = null; app.onclick = click; app.onchange = e => { optionChanged(e.target); };
   app.innerHTML = '<div class="table' + (G.live ? ' live' : '') + (watching() ? ' watch' : '') + '"><div class="top" id="tp"></div><aside class="side"><button class="shutside" data-do="side">Close</button><div class="preview" id="pv"><p>' + (touch() ? 'Tap a card to see it here.' : 'Point at a card to see it here.') + (watching() ? '' : '<br><br>' + (touch() ? 'Press and hold it' : 'Right-click') + ' for everything you can do.') + '</p></div><div class="cardtext" id="pt"></div>' + (G.live ? logAndChat() + voiceBox() : '<div class="log" id="lg" aria-label="Game log"></div>') + '<details class="snd"' + (opt.mixer ? ' open' : '') + '><summary>Sound</summary>' + mixer(!!G.live) + '</details></aside><section class="mid" id="md"><div class="tabs" id="sb" role="group" aria-label="Opponents" hidden></div><div class="fallen" id="fl" aria-label="Eliminated players" hidden></div><div class="others" id="ot"></div><div id="ft" hidden></div><div class="mine" id="mn"></div><div class="hand" id="hd" data-drop="hand"></div></section><aside class="piles" id="pl"></aside><section id="ph" class="track" aria-label="The turn"></section></div>';
@@ -457,6 +457,7 @@ function decide(t) {
     const got = t.ids.slice().sort((a, b) => (/Add \{.\}\{/.test(def(card(b)).text) ? 1 : 0) - (/Add \{.\}\{/.test(def(card(a)).text) ? 1 : 0)).slice(0, t.n), m = open('untap up to ' + t.n + ' lands', 'Click a land to choose it or leave it.', grid + done, { ok: () => send({ ids: got }) });
     const draw = () => $('.grid', m).replaceChildren(...t.ids.map(i => { const at = got.indexOf(i); return pic(i, at >= 0, () => { if (at >= 0) got.splice(at, 1); else { if (got.length >= t.n) got.shift(); got.push(i); } draw(); }, at < 0 ? '' : 'Untap'); })); return draw();
   }
+  if (t.what === 'trek') { const m = open('explored', (card(t.at) ? f(card(t.at)).name + ' found a nonland card. ' : '') + 'Leave it on top of your library, or put it into your graveyard.', grid + '<div class="row"><button class="go" data-do="top">Leave on top</button><button data-do="bin">Graveyard</button></div>', { top: () => send({ ids: t.ids.slice() }), bin: () => send({ ids: [] }) }); $('.grid', m).append(pic(t.ids[0], false, null, '')); return; }
   if (t.what === 'home') { const m = open('return a land to your hand', 'Click the land to take back.', grid, {}); $('.grid', m).append(...t.ids.map(i => pic(i, false, () => send({ ids: [i] }), card(i).tapped ? 'Tapped' : ''))); return; }
   if (t.what === 'pluck' || t.what === 'peek') { // their hand, with what may be taken from it
     const ok = t.ok || [], m = open((you(t.foe) ? 'your' : st().seats[t.foe].name + '’s') + ' hand', ok.length ? 'Choose an instant or sorcery for them to discard.' : t.what === 'pluck' ? 'There is no instant or sorcery to discard.' : 'This is what’s left of it.', grid + (ok.length ? '' : done), { ok: () => send({ ids: [] }) }); $('.grid', m).append(...t.ids.filter(i => card(i)).map(i => pic(i, false, ok.includes(i) ? () => send({ ids: [i] }) : null, ok.includes(i) ? 'Discard' : ''))); return;
@@ -467,7 +468,7 @@ function decide(t) {
     const draw = () => $('.grid', m).replaceChildren(...ids.map((i, k) => { const w = pic(i, false, null, spots[k]); w.insertAdjacentHTML('beforeend', '<div class="row"><button data-do="l" data-k="' + k + '" aria-label="Move left"' + (k ? '' : ' disabled') + '>←</button><button data-do="r" data-k="' + k + '" aria-label="Move right"' + (ids[k + 1] ? '' : ' disabled') + '>→</button></div>'); return w; })); return draw();
   }
   if (t.what === 'back' || t.what === 'toss') {
-    const got = [], back = t.what === 'back', m = open(back ? 'put ' + cards_(t.n) + ' on top' : 'discard ' + cards_(t.n), back ? 'Click them in order: the first one ends up on top. ' + who + ' next.' : name === 'Chart a Course' ? 'You didn’t attack this turn.' : t.n === 1 ? 'Click the card to discard.' : 'Click the cards to discard.', grid + done, { ok: () => send({ ids: got }) });
+    const got = [], back = t.what === 'back', m = open(back ? 'put ' + cards_(t.n) + ' on top' : 'discard ' + cards_(t.n), back ? 'Click them in order: the first one ends up on top. ' + who + ' next.' : name === 'Chart a Course' ? 'You didn’t attack this turn.' : t.at && card(t.at) ? f(card(t.at)).name + ' connives: each nonland card you discard puts a +1/+1 counter on it.' : t.n === 1 ? 'Click the card to discard.' : 'Click the cards to discard.', grid + done, { ok: () => send({ ids: got }) });
     const draw = () => { $('.grid', m).replaceChildren(...hand.map(i => { const at = got.indexOf(i); return pic(i, at >= 0, () => { if (at >= 0) got.splice(at, 1); else { if (got.length >= t.n) got.pop(); got.push(i); } draw(); }, at < 0 ? '' : back ? (at ? '2nd from the top' : 'On top') : 'Discard'); })); $('.go', m).disabled = got.length !== t.n; }; return draw();
   }
   if (t.what === 'name') {
@@ -570,7 +571,7 @@ function abilityMenu(i) {
 function useAbility(i, a, that) {
   const c = card(i); if (!c || c.z !== 'battlefield' || aiming()) return; const seat = c.c, name = f(c).name, cost = a && a.cost || '', x = a && /\{x\}|^.?x$/.test(cost) ? { per: (cost.match(/\{x\}/g) || []).length } : null;
   askX(name, x, x ? (x.per ? mostX(st(), G.defs, seat, cost, 0, x.per) : c.counters.loyalty || 0) : 0, v => {
-    const r = a ? parse(that == null ? a.text.replace(/\battacks that player\b/, 'attacks target player') : a.text, v, { ability: true, token: tokenBy(def(c)), that: that }) : { slots: [{ kinds: ['perm', 'player', 'spell'], on: { any: [], not: [], all: true }, label: 'anything', min: 1, max: 1 }], fx: [], left: [] };
+    const r = a ? parse(that == null ? a.text.replace(/\battacks that player\b/, 'attacks target player') : a.text, v, { ability: true, token: tokenBy(def(c)), that: that, self: ALONE.test(a.text) ? i : undefined }) : { slots: [{ kinds: ['perm', 'player', 'spell'], on: { any: [], not: [], all: true }, label: 'anything', min: 1, max: 1 }], fx: [], left: [] };
     settleTargets(i, seat, name, r, null, (fx, aims) => { if (!fx) return; flash = { src: i, aims: aims, seat: seat, until: Date.now() + 1900 }; const left = r.left; if (left.length) marked = aims.filter(z => z.i).map(z => z.i); act({ t: 'use', id: i, seat: seat, fx: fx, aims: aims, left: left, x: v, d: a && a.d ? +a.d.replace(/x/, v) : 0, tap: /\{t\}/.test(cost), sac: /sacrifice ~/.test(cost) }); });
   });
 }
@@ -832,7 +833,7 @@ function fitTwo(b) {
 }
 /** Sizes cards to the space there is, and overlaps them when a row is full. */
 function fit() {
-  const small = compact(), LANE = small ? [Math.max(44, Math.min(88, innerHeight * .135)), Math.max(38, Math.min(70, innerHeight * .11))] : [88, 70]; document.querySelectorAll('.lane').forEach(l => { l.style.setProperty('--lw', LANE[0] + 'px'); l.style.setProperty('--bw', LANE[1] + 'px'); place(l.firstChild, LANE[0]); l.querySelectorAll('.by .slot').forEach(x => place(x, LANE[1])); });
+  const small = compact(), LANE = $('.table.seek') ? [small ? Math.max(40, innerHeight * .1) : 62, small ? 34 : 50] : small ? [Math.max(44, Math.min(88, innerHeight * .135)), Math.max(38, Math.min(70, innerHeight * .11))] : [88, 70]; document.querySelectorAll('.lane').forEach(l => { l.style.setProperty('--lw', LANE[0] + 'px'); l.style.setProperty('--bw', LANE[1] + 'px'); place(l.firstChild, LANE[0]); l.querySelectorAll('.by .slot').forEach(x => place(x, LANE[1])); });
   document.querySelectorAll('.board').forEach(b => {
     if (!b.clientHeight) return; if (b.classList.contains('duo_')) return fitTwo(b); const mid = b.children[1], slim = !!mid && !mid.querySelector('.slot'), rowH = b.clientHeight / (slim ? 2.4 : 3), carried = Math.min(2, Math.max(0, ...[...b.querySelectorAll('.slot')].map(x => x._att))), w = Math.max(26, Math.min(150, (rowH - 6) / (1.394 + carried * .15))); b.style.setProperty('--w', w + 'px'); if (mid) mid.style.flexGrow = slim ? .4 : 1; // an empty middle row leaves its room to the cards
     const loose = !!(st().seats[+b.dataset.p] || {}).free; b.classList.toggle('loose', loose); if (loose) return b.querySelectorAll('.brow').forEach(r => strew(r, w));
@@ -1109,7 +1110,7 @@ document.addEventListener('pointermove', e => {
   unlit(); const z = dropAt(e); if (z) { z.classList.add('over'); const x = z.classList.contains('lane') && drag && card(drag.ids[0]); if (x && x.z === 'battlefield' && x.c !== st().combat.seat) z.classList.toggle('shut', !!barred(st(), G.defs, x, card(z.dataset.id))); }
 });
 const unlit = () => document.querySelectorAll('.over').forEach(x => x.classList.remove(...(pick ? ['over'] : ['over', 'shut'])));
-const dropAt = e => { const t = document.elementFromPoint(e.clientX, e.clientY); if (!t) return null; const z = t.closest('[data-drop]'); if (z || !t.closest('.stack')) return z;
+const dropAt = e => { const t = document.elementFromPoint(e.clientX, e.clientY); if (!t) return null; const z = t.closest('[data-drop]'); if (!z && t.closest('.board')) { const far = r => Math.hypot(Math.max(r.left - e.clientX, 0, e.clientX - r.right), Math.max(r.top - e.clientY, 0, e.clientY - r.bottom)); return [...t.closest('.board').querySelectorAll('[data-drop]')].map(x => [x, far(x.getBoundingClientRect())]).sort((a, b) => a[1] - b[1]).map(x => x[0])[0] || null; } /* between the rows: the nearest one */ if (z || !t.closest('.stack')) return z;
   const u = document.elementsFromPoint(e.clientX, e.clientY).find(x => !x.closest('.stack')); return u && u.closest('[data-drop]'); }; // the board goes on under the panel of what's happening
 function endDrag() { unlit(); document.querySelectorAll('.away').forEach(x => x.classList.remove('away')); if (drag && drag.g) { const w = drag.g.offsetWidth; dropped = { ids: drag.ids, at: Object.assign(drag.mv.stop(), { w: w * 1.06 }) }; drag.g.remove(); } if (drag && drag.m) drag.m.remove(); drag = null; }
 document.addEventListener('pointerup', e => {
@@ -1232,10 +1233,16 @@ function tabs_(solo, alive, dead) {
 }
 /** While choosing a target, a tap on a name shows that board first when there's something to choose on it. */
 const looksFirst = p => p !== seen && (!!$('.opp[data-opp="' + p + '"] .card.legal') || !$('.tab_[data-opp="' + p + '"] .legal'));
+/** A fight hides or squeezes the other boards. While there's something to choose on one of them, they come back, and what has nothing to choose makes room. */
+function seek() {
+  const t = $('.table'); if (!t) return; const on = aiming() && !!$('#md.fight'), at = on ? [...document.querySelectorAll('.opp .board .card.legal, .opp .field .card.legal')].map(e => +e.closest('.opp').dataset.opp) : [], was = t.className;
+  t.classList.toggle('seek', at.length > 0); t.classList.toggle('far', at.length > 0 && !$('.mine .legal')); t.classList.toggle('both', at.length > 0 && !!$('.lanes .card.legal')); if (t.className === was) return;
+  if (at.length && $('.opp.off_') && !at.includes(seen)) { seen = at[0]; pinned = true; return render(); } fit();
+}
 /** Shows a player's board. Tapping the one that's showing opens what else you can do with that player. */
 function see(p) {
   const t = $('.table'); if (away_(st().seats[p])) return st().seats[p].kind === 'deck' ? decklists(p) : undefined; if (atk && atk.g.size && foes_().includes(p)) return charge([...atk.g], p);
-  if (compact() && st().combat) { if (seen === p && t.classList.contains('scout')) return t.classList.remove('scout'); t.classList.add('scout'); if (seen === p) return fit(); }
+  if (compact() && st().combat && !t.classList.contains('seek')) { if (seen === p && t.classList.contains('scout')) return t.classList.remove('scout'); t.classList.add('scout'); if (seen === p) return fit(); }
   else if (seen === p) return (t.classList.toggle('foe_'), fit()); seen = p; pinned = true; t.classList.remove('foe_'); render(); const b = $('.opp[data-opp="' + p + '"]'); if (b) b.animate([{ opacity: .3 }, { opacity: 1 }], { duration: 180 });
 }
 /** What the buttons around the table do on a bigger screen. */
@@ -1269,7 +1276,7 @@ function cardMenu(i, x, y) {
   menu(x, y, [
     finger && /^(battlefield|hand)$/.test(c.z) && !sel.has(i) && ['Select, then tap others', '', () => { unit(i).forEach(q => sel.add(q)); marks(); }],
     bf && unit(i).length > 1 && !unit(i).every(q => sel.has(q)) && ['Select all ' + unit(i).length, '', () => { sel.clear(); unit(i).forEach(q => sel.add(q)); marks(); }],
-    bf && isHuman(st().seats[c.c]) && ['Target\u2026', 'Q', () => abilityMenu(i)],
+    bf && isHuman(st().seats[c.c]) && [/: [^\n"]*(\b(connives|explores)\b|[Dd]raws? [^.\n]*cards?, then discards? )/.test(f(c).text || '') ? 'Abilities and targets\u2026' : 'Target\u2026', 'Q', () => abilityMenu(i)],
     shared() && bf && !c.down && !(c.tapped && usesOf(d) && usesOf(d).tap) && isHuman(st().seats[c.c]) && usesOf(d) && [cap([usesOf(d).cost.replace(/[{}]/g, ''), usesOf(d).sac ? 'sacrifice' : 'tap'].filter(Boolean).join(', ')) + ': ' + usesOf(d).says, '', () => useLand(i)],
     shared() && c.z === 'hand' && cycling(d) && ['Cycle (' + cycling(d).replace(/[{}]/g, '') + ')', '', () => act({ t: 'cycle', id: i, seat: c.o })],
     ...(bf && canTurn(i) ? others(i).map(p => ['Attack ' + (p === me ? 'you' : st().seats[p].name) + ' instead', '', () => turnTo(unit(i), p)]) : []),

@@ -50,6 +50,7 @@ Opponents read common card wordings: mana, removal, counterspells, board wipes, 
 - `js/people.js` usernames, photos, the list of tables going on, and saved results; `js/stats.js` the Stats tab
 - `js/touch.js` phones and tablets: which layout, full screen, keeping the screen on, installing
 - `js/seats.js` whose board shows when there's room for one, and what its player just did
+- `js/venture.js` connive and explore: the steps, and what the computer picks
 - `js/motion.js` card movement: each redraw is played from where cards were to where they are
 - `js/table.js` the table; `js/app.js` home and game setup; `js/ui.js` dialogs and menus
 - `js/library.js` every deck by Archidekt folder, which are hidden, favorites, and folders people make themselves; `js/icons.js` the badges for how opponents play

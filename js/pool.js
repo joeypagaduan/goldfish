@@ -1,5 +1,6 @@
 // The cards of Dandân (Forgetful Fish), played from one shared library: what each does, step by step, and how the computer plays them.
 // The list never changes, so these are written out by name instead of read from the card. engine.js does the steps; a step that needs a choice waits in s.todo.
+import { shed, wanted } from './venture.js';
 import { settled } from './dig.js';
 import { isHuman, isCreature, landHeld, faceOf, nextUp } from './engine.js';
 import { ways, parse, aimed, legal } from './spells.js';
@@ -55,6 +56,7 @@ export function laid(s, defs, p, l) { const o = best(s, defs, p, l), at = soon(s
 export function choose(s, defs) {
   const t = s.todo, p = t.p, base = { t: 'decide', seat: p, k: t.k }, hand = pile(s, p, 'hand'), C = l => (l || []).map(i => s.cards[i]).filter(Boolean), ids = l => l.map(c => c.i);
   if (t.what === 'dig') return Object.assign(base, settled(t, s, defs));
+  if (t.what === 'trek') return Object.assign(base, { ids: wanted(s, p, t.ids[0], defs) ? t.ids.slice() : [] }); if (!s.shared && t.what === 'toss') return Object.assign(base, { ids: shed(s, p, t.n, defs, !!t.at) }); if (!s.shared && t.what === 'sift') return Object.assign(base, { ids: t.ids.slice(), off: [] });
   const q = snackChoice(s, defs, t, base); if (q) return q; if (t.what === 'order') return Object.assign(base, { ids: ids(laid(s, defs, p, C(t.ids))) });
   if (t.what === 'tell') { const o = best(s, defs, p, C(t.ids)), keep = o.shift(), l = soon(s, defs, p) || before(s, p) === 0 ? o : o.reverse(); return Object.assign(base, { ids: ids([keep].concat(l)) }); }
   if (t.what === 'back') return Object.assign(base, { ids: ids(laid(s, defs, p, best(s, defs, p, hand).slice(-t.n))) });
